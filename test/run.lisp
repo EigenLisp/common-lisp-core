@@ -61,7 +61,7 @@ its exit status is 0."
   "Return the pathname of the file NAME of this repository."
   (merge-pathnames name (uiop:getcwd)))
 
-(defparameter *core-files* (list "src/02-macros.lisp")
+(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun core-boot-parts (table)

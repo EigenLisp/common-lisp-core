@@ -1,0 +1,488 @@
+;;;; 03-numbers.lisp
+;;;; Numbers: fixnums, bignums and double floats, and generic arithmetic.
+;;;;
+;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+;;;;
+;;;; An integer is a fixnum when it is in the range of fixnums, and a bignum
+;;;; otherwise. A bignum is an object with the widetag #x8F, whose first slot
+;;;; holds the number of its digits and whose second its sign, 1 or -1,
+;;;; followed by the digits of its magnitude, 30 bits each in 32-bit words,
+;;;; least significant first.
+;;;;
+;;;; In the arithmetic below, magnitudes are lists of digits, least significant
+;;;; first, without zero digits at the most significant end; zero is NIL.
+;;;;
+;;;; Once this file redefines +, -, *, < and the other operators of the
+;;;; bootstrap layer, every caller uses the generic operators; the definitions
+;;;; here therefore use the fixnum primitives only.
+;;;;
+;;;; Ratios and complex numbers are not part of the proof of concept: / of two
+;;;; integers that do not divide signals an error.
+
+(setq *inline-primitives*
+      (append *inline-primitives*
+              '((%double-high-bits 1 (double-bits drop))
+                (%double-low-bits 1 (double-bits swap drop)))))
+
+(defconstant most-positive-fixnum 4611686018427387903)
+(defconstant most-negative-fixnum (%fixnum-sub (%fixnum-sub 0 4611686018427387903) 1))
+
+(defconstant +digit-mask+ 1073741823)
+(defconstant +digit-base+ 1073741824)
+
+;;; Fixnums of magnitude below this add and subtract without overflow.
+(defconstant +half-fixnum+ 2305843009213693952)
+
+(defun %small-p (n)
+  (and (%fixnum-less n +half-fixnum+)
+       (%fixnum-less (%fixnum-sub 0 +half-fixnum+) n)))
+
+;;; Types
+
+(defun bignump (object) (%fixnum-equal (%widetag-of object) 143))
+(defun double-float-p (object) (%fixnum-equal (%widetag-of object) 111))
+(defun integerp (object) (or (fixnump object) (bignump object)))
+(defun floatp (object) (double-float-p object))
+(defun rationalp (object) (integerp object))
+(defun realp (object) (or (integerp object) (double-float-p object)))
+(defun numberp (object) (realp object))
+
+;;; EQL compares numbers of the same type by value, and other objects by
+;;; identity.
+(defun eql (a b)
+  (cond ((eq a b) t)
+        ((and (bignump a) (bignump b)) (%fixnum-equal (%integer-compare a b) 0))
+        ((and (double-float-p a) (double-float-p b))
+         (and (%fixnum-equal (%double-high-bits a) (%double-high-bits b))
+              (%fixnum-equal (%double-low-bits a) (%double-low-bits b))))
+        (t nil)))
+
+(defun %not-a-number (object) (error "Not a number:" object))
+(defun %division-by-zero (dividend) (error "Division by zero:" dividend))
+
+;;; Magnitudes
+
+(defun %mag-length (mag)
+  (if (null mag) 0 (%fixnum-add 1 (%mag-length (cdr mag)))))
+
+(defun %mag-normalize (mag) (reverse (%drop-zeros (reverse mag))))
+(defun %drop-zeros (digits)
+  (if (and digits (%fixnum-equal (car digits) 0)) (%drop-zeros (cdr digits)) digits))
+
+;;; The magnitude of the fixnum N: N may be negative, and its remainders keep
+;;; its sign, so that MOST-NEGATIVE-FIXNUM is never negated.
+(defun %fixnum-mag (n)
+  (if (%fixnum-equal n 0)
+      nil
+      (let ((digit (%fixnum-remainder n +digit-base+)))
+        (cons (if (%fixnum-less digit 0) (%fixnum-sub 0 digit) digit)
+              (%fixnum-mag (%fixnum-quotient n +digit-base+))))))
+
+(defun %mag-add (a b carry)
+  (if (and (null a) (null b))
+      (if (%fixnum-equal carry 0) nil (list carry))
+      (let ((sum (%fixnum-add (%fixnum-add (if a (car a) 0) (if b (car b) 0)) carry)))
+        (cons (%fixnum-logand sum +digit-mask+)
+              (%mag-add (cdr a) (cdr b) (%fixnum-shift sum -30))))))
+
+;;; A minus B, where A is not less than B.
+(defun %mag-sub (a b) (%mag-normalize (%mag-sub-1 a b 0)))
+(defun %mag-sub-1 (a b borrow)
+  (if (null a)
+      nil
+      (let ((difference (%fixnum-sub (%fixnum-sub (car a) (if b (car b) 0)) borrow)))
+        (if (%fixnum-less difference 0)
+            (cons (%fixnum-add difference +digit-base+) (%mag-sub-1 (cdr a) (cdr b) 1))
+            (cons difference (%mag-sub-1 (cdr a) (cdr b) 0))))))
+
+;;; -1, 0 or 1 as A is less than, equal to or greater than B.
+(defun %mag-compare (a b)
+  (let ((la (%mag-length a)) (lb (%mag-length b)))
+    (cond ((%fixnum-less la lb) -1)
+          ((%fixnum-less lb la) 1)
+          (t (%digits-compare (reverse a) (reverse b))))))
+(defun %digits-compare (a b)
+  (cond ((null a) 0)
+        ((%fixnum-less (car a) (car b)) -1)
+        ((%fixnum-less (car b) (car a)) 1)
+        (t (%digits-compare (cdr a) (cdr b)))))
+
+(defun %mag-mul-digit (a digit carry)
+  (if (null a)
+      (if (%fixnum-equal carry 0) nil (list carry))
+      (let ((product (%fixnum-add (%fixnum-mul (car a) digit) carry)))
+        (cons (%fixnum-logand product +digit-mask+)
+              (%mag-mul-digit (cdr a) digit (%fixnum-shift product -30))))))
+
+(defun %mag-mul (a b)
+  (if (or (null a) (null b))
+      nil
+      (%mag-normalize
+       (%mag-add (%mag-mul-digit b (car a) 0)
+                 (let ((rest (%mag-mul (cdr a) b)))
+                   (if rest (cons 0 rest) nil))
+                 0))))
+
+;;; The magnitude shifted left by COUNT bits.
+(defun %mag-shift-left (mag count)
+  (cond ((null mag) nil)
+        ((%fixnum-less-equal 30 count) (cons 0 (%mag-shift-left mag (%fixnum-sub count 30))))
+        ((%fixnum-equal count 0) mag)
+        (t (%mag-normalize (%mag-shift-left-1 mag count 0)))))
+(defun %mag-shift-left-1 (mag count carry)
+  (if (null mag)
+      (list carry)
+      (let ((shifted (%fixnum-logior (%fixnum-shift (car mag) count) carry)))
+        (cons (%fixnum-logand shifted +digit-mask+)
+              (%mag-shift-left-1 (cdr mag) count (%fixnum-shift shifted -30))))))
+
+;;; Divides the magnitude A by the digit DIGIT; returns the quotient and the
+;;; remainder, as two values.
+(defun %mag-divide-digit (a digit)
+  (let ((quotient nil) (remainder 0))
+    (dolist (d (reverse a))
+      (let ((current (%fixnum-add (%fixnum-shift remainder 30) d)))
+        (setq quotient (cons (%fixnum-quotient current digit) quotient))
+        (setq remainder (%fixnum-remainder current digit))))
+    (values (%mag-normalize quotient) remainder)))
+
+;;; Divides the magnitude A by the magnitude B, bit by bit; returns the
+;;; quotient and the remainder, as two values.
+(defun %mag-divide (a b)
+  (if (null (cdr b))
+      (multiple-value-bind (quotient remainder) (%mag-divide-digit a (car b))
+        (values quotient (%fixnum-mag remainder)))
+      (let ((quotient nil) (remainder nil))
+        (dolist (d (reverse a))
+          (let ((bit 29))
+            (loop
+              (when (%fixnum-less bit 0) (return))
+              (setq remainder (%mag-add (%mag-shift-left remainder 1)
+                                        (%fixnum-mag (%fixnum-logand (%fixnum-shift d (%fixnum-sub 0 bit)) 1))
+                                        0))
+              (setq quotient (%mag-shift-left quotient 1))
+              (unless (%fixnum-less (%mag-compare remainder b) 0)
+                (setq remainder (%mag-sub remainder b))
+                (setq quotient (%mag-add quotient (list 1) 0)))
+              (setq bit (%fixnum-sub bit 1)))))
+        (values (%mag-normalize quotient) (%mag-normalize remainder)))))
+
+;;; Integers as signs and magnitudes
+
+(defun %integer-sign (n)
+  (if (fixnump n)
+      (if (%fixnum-less n 0) -1 1)
+      (%object-ref n 1)))
+
+(defun %integer-mag (n)
+  (if (fixnump n)
+      (%fixnum-mag n)
+      (%bignum-digits n 0 (%object-ref n 0))))
+(defun %bignum-digits (bignum index count)
+  (if (%fixnum-equal index count)
+      nil
+      (cons (%raw-ref32 bignum index) (%bignum-digits bignum (%fixnum-add index 1) count))))
+
+;;; The integer of SIGN and MAG: a fixnum when it is in range.
+(defun %make-integer (sign mag)
+  (let* ((mag (%mag-normalize mag))
+         (count (%mag-length mag)))
+    (cond ((null mag) 0)
+          ((or (%fixnum-less count 3)
+               (and (%fixnum-equal count 3) (%fixnum-less (caddr mag) 4)))
+           (let ((value (%fixnum-add (car mag)
+                                     (%fixnum-add (%fixnum-shift (if (cdr mag) (cadr mag) 0) 30)
+                                                  (%fixnum-shift (if (cddr mag) (caddr mag) 0) 60)))))
+             (if (%fixnum-less sign 0) (%fixnum-sub 0 value) value)))
+          ((and (%fixnum-less sign 0) (%fixnum-equal count 3) (%fixnum-equal (caddr mag) 4)
+                (%fixnum-equal (car mag) 0) (%fixnum-equal (cadr mag) 0))
+           most-negative-fixnum)
+          (t (%make-bignum sign mag count)))))
+
+(defun %make-bignum (sign mag count)
+  (let ((bignum (%allocate-object 143 2 (%fixnum-add 2 (%fixnum-shift (%fixnum-add count 1) -1))))
+        (index 0))
+    (%object-set bignum 0 count)
+    (%object-set bignum 1 sign)
+    (dolist (digit mag)
+      (%raw-set32 bignum index digit)
+      (setq index (%fixnum-add index 1)))
+    bignum))
+
+(defun %integer-add (a b)
+  (let ((sa (%integer-sign a)) (sb (%integer-sign b))
+        (ma (%integer-mag a)) (mb (%integer-mag b)))
+    (cond ((%fixnum-equal sa sb) (%make-integer sa (%mag-add ma mb 0)))
+          ((%fixnum-less (%mag-compare ma mb) 0) (%make-integer sb (%mag-sub mb ma)))
+          (t (%make-integer sa (%mag-sub ma mb))))))
+
+(defun %integer-negate (n)
+  (cond ((and (fixnump n) (not (%fixnum-equal n most-negative-fixnum))) (%fixnum-sub 0 n))
+        (t (%make-integer (%fixnum-sub 0 (%integer-sign n)) (%integer-mag n)))))
+
+(defun %integer-mul (a b)
+  (%make-integer (%fixnum-mul (%integer-sign a) (%integer-sign b))
+                 (%mag-mul (%integer-mag a) (%integer-mag b))))
+
+(defun %integer-compare (a b)
+  (let ((sa (%integer-sign a)) (sb (%integer-sign b)))
+    (cond ((and (fixnump a) (fixnump b))
+           (cond ((%fixnum-less a b) -1) ((%fixnum-less b a) 1) (t 0)))
+          ((%fixnum-less sa sb) -1)
+          ((%fixnum-less sb sa) 1)
+          (t (%fixnum-mul sa (%mag-compare (%integer-mag a) (%integer-mag b)))))))
+
+;;; The quotient and remainder of A by B, truncated toward zero.
+(defun %integer-truncate (a b)
+  (cond ((eql b 0) (%division-by-zero a))
+        ((and (fixnump a) (fixnump b)
+              (not (and (%fixnum-equal a most-negative-fixnum) (%fixnum-equal b -1))))
+         (values (%fixnum-quotient a b) (%fixnum-remainder a b)))
+        (t (multiple-value-bind (quotient remainder) (%mag-divide (%integer-mag a) (%integer-mag b))
+             (values (%make-integer (%fixnum-mul (%integer-sign a) (%integer-sign b)) quotient)
+                     (%make-integer (%integer-sign a) remainder))))))
+
+;;; Doubles
+
+(defun %double (n)
+  (cond ((double-float-p n) n)
+        ((fixnump n) (%double-from-fixnum n))
+        ((bignump n)
+         (let ((result (%double-from-fixnum 0))
+               (base (%double-from-fixnum +digit-base+)))
+           (dolist (digit (reverse (%integer-mag n)))
+             (setq result (%double-add (%double-mul result base) (%double-from-fixnum digit))))
+           (if (%fixnum-less (%integer-sign n) 0)
+               (%double-sub (%double-from-fixnum 0) result)
+               result)))
+        (t (%not-a-number n))))
+
+;;; The integer toward zero from the double X, exactly.
+(defun %double-to-integer (x)
+  (if (and (%double-less (%double (%fixnum-sub 0 +half-fixnum+)) x)
+           (%double-less x (%double +half-fixnum+)))
+      (%double-truncate x)
+      (let* ((high (%double-high-bits x))
+             (low (%double-low-bits x))
+             (exponent (%fixnum-sub (%fixnum-logand (%fixnum-shift high -20) 2047) 1075))
+             (mantissa (%fixnum-logior (%fixnum-shift (%fixnum-logior (%fixnum-logand high 1048575)
+                                                                      1048576)
+                                                      32)
+                                       low))
+             (magnitude (ash mantissa exponent)))
+        (if (%fixnum-equal (%fixnum-logand high 2147483648) 0)
+            magnitude
+            (%integer-negate magnitude)))))
+
+;;; Generic operations of two arguments
+
+(defun %add2 (a b)
+  (cond ((and (fixnump a) (fixnump b) (%small-p a) (%small-p b)) (%fixnum-add a b))
+        ((and (integerp a) (integerp b)) (%integer-add a b))
+        (t (%double-add (%double a) (%double b)))))
+
+(defun %sub2 (a b)
+  (cond ((and (fixnump a) (fixnump b) (%small-p a) (%small-p b)) (%fixnum-sub a b))
+        ((and (integerp a) (integerp b)) (%integer-add a (%integer-negate b)))
+        (t (%double-sub (%double a) (%double b)))))
+
+(defun %mul2 (a b)
+  (cond ((and (fixnump a) (fixnump b)
+              (%fixnum-less a 2147483648) (%fixnum-less -2147483648 a)
+              (%fixnum-less b 2147483648) (%fixnum-less -2147483648 b))
+         (%fixnum-mul a b))
+        ((and (integerp a) (integerp b)) (%integer-mul a b))
+        (t (%double-mul (%double a) (%double b)))))
+
+(defun %div2 (a b)
+  (cond ((and (integerp a) (integerp b))
+         (multiple-value-bind (quotient remainder) (%integer-truncate a b)
+           (if (eql remainder 0)
+               quotient
+               (error "Ratios are not supported in the proof of concept:" (list '/ a b)))))
+        (t (let ((divisor (%double b)))
+             (if (%double-equal divisor (%double-from-fixnum 0))
+                 (%division-by-zero a)
+                 (%double-div (%double a) divisor))))))
+
+;;; -1, 0 or 1 as A is less than, equal to or greater than B.
+(defun %compare2 (a b)
+  (cond ((and (integerp a) (integerp b)) (%integer-compare a b))
+        (t (let ((x (%double a)) (y (%double b)))
+             (cond ((%double-less x y) -1) ((%double-less y x) 1) (t 0))))))
+
+;;; The generic operators
+
+;;; The functions below are defined before the operators that use them: the
+;;; compiler calls the operators as soon as they are redefined.
+(defun %fold (function initial numbers)
+  (if (null numbers)
+      initial
+      (%fold-1 function (%check-number (car numbers)) (cdr numbers))))
+(defun %fold-1 (function result numbers)
+  (if (null numbers)
+      result
+      (%fold-1 function (funcall function result (car numbers)) (cdr numbers))))
+(defun %check-number (object) (if (numberp object) object (%not-a-number object)))
+
+(defun + (&rest numbers) (%fold #'%add2 0 numbers))
+(defun * (&rest numbers) (%fold #'%mul2 1 numbers))
+
+(defun - (number &rest numbers)
+  (if (null numbers)
+      (if (double-float-p number) (%double-mul number (%double -1)) (%sub2 0 number))
+      (%fold-1 #'%sub2 number numbers)))
+
+(defun / (number &rest numbers)
+  (if (null numbers)
+      (%div2 1 number)
+      (%fold-1 #'%div2 number numbers)))
+
+;;; Comparisons: each pair of adjacent arguments satisfies TEST, a predicate
+;;; of the result of %COMPARE2.
+(defun %compare-all (test numbers)
+  (cond ((null (cdr numbers)) (%check-number (car numbers)) t)
+        ((funcall test (%compare2 (car numbers) (cadr numbers))) (%compare-all test (cdr numbers)))
+        (t nil)))
+(defun = (number &rest numbers)
+  (%compare-all (lambda (c) (%fixnum-equal c 0)) (cons number numbers)))
+(defun < (number &rest numbers)
+  (%compare-all (lambda (c) (%fixnum-equal c -1)) (cons number numbers)))
+(defun > (number &rest numbers)
+  (%compare-all (lambda (c) (%fixnum-equal c 1)) (cons number numbers)))
+(defun <= (number &rest numbers)
+  (%compare-all (lambda (c) (not (%fixnum-equal c 1))) (cons number numbers)))
+(defun >= (number &rest numbers)
+  (%compare-all (lambda (c) (not (%fixnum-equal c -1))) (cons number numbers)))
+(defun /= (number &rest numbers)
+  (cond ((null numbers) (%check-number number) t)
+        ((%any-equal number numbers) nil)
+        (t (apply #'/= numbers))))
+(defun %any-equal (number numbers)
+  (cond ((null numbers) nil)
+        ((%fixnum-equal (%compare2 number (car numbers)) 0) t)
+        (t (%any-equal number (cdr numbers)))))
+
+(defun max (number &rest numbers)
+  (%fold-1 (lambda (a b) (if (%fixnum-less (%compare2 a b) 0) b a)) (%check-number number) numbers))
+(defun min (number &rest numbers)
+  (%fold-1 (lambda (a b) (if (%fixnum-less 0 (%compare2 a b)) b a)) (%check-number number) numbers))
+
+(defun 1+ (number) (%add2 number 1))
+(defun 1- (number) (%sub2 number 1))
+(defun zerop (number) (%fixnum-equal (%compare2 number 0) 0))
+(defun plusp (number) (%fixnum-equal (%compare2 number 0) 1))
+(defun minusp (number) (%fixnum-equal (%compare2 number 0) -1))
+(defun abs (number) (if (minusp number) (- number) number))
+(defun signum (number)
+  (cond ((zerop number) number)
+        ((double-float-p number) (if (minusp number) (%double -1) (%double 1)))
+        ((minusp number) -1)
+        (t 1)))
+(defun evenp (integer)
+  (%fixnum-equal (%fixnum-logand (if (fixnump integer) integer (car (%integer-mag integer))) 1) 0))
+(defun oddp (integer) (not (evenp integer)))
+
+;;; Division
+
+(defun truncate (number &optional (divisor 1))
+  "Returns the quotient of NUMBER by DIVISOR toward zero, and the remainder."
+  (if (and (integerp number) (integerp divisor))
+      (%integer-truncate number divisor)
+      (let ((quotient (%double-to-integer (%double (%div2 number divisor)))))
+        (values quotient (%sub2 number (%mul2 quotient divisor))))))
+
+(defun floor (number &optional (divisor 1))
+  "Returns the quotient of NUMBER by DIVISOR toward negative infinity, and the
+remainder."
+  (multiple-value-bind (quotient remainder) (truncate number divisor)
+    (if (and (not (zerop remainder)) (not (eq (minusp remainder) (minusp divisor))))
+        (values (%sub2 quotient 1) (%add2 remainder divisor))
+        (values quotient remainder))))
+
+(defun ceiling (number &optional (divisor 1))
+  "Returns the quotient of NUMBER by DIVISOR toward positive infinity, and the
+remainder."
+  (multiple-value-bind (quotient remainder) (truncate number divisor)
+    (if (and (not (zerop remainder)) (eq (minusp remainder) (minusp divisor)))
+        (values (%add2 quotient 1) (%sub2 remainder divisor))
+        (values quotient remainder))))
+
+(defun round (number &optional (divisor 1))
+  "Returns the quotient of NUMBER by DIVISOR to the nearest integer, ties to
+even, and the remainder."
+  (multiple-value-bind (quotient remainder) (floor number divisor)
+    (let ((twice (%mul2 remainder 2)))
+      (let ((comparison (%compare2 (abs twice) (abs divisor))))
+        (if (or (%fixnum-equal comparison 1)
+                (and (%fixnum-equal comparison 0) (oddp quotient)))
+            (values (%add2 quotient 1) (%sub2 remainder divisor))
+            (values quotient remainder))))))
+
+(defun mod (number divisor) (nth-value 1 (floor number divisor)))
+(defun rem (number divisor) (nth-value 1 (truncate number divisor)))
+
+;;; Integers
+
+(defun ash (integer count)
+  "Shifts INTEGER left by COUNT bits, or right when COUNT is negative."
+  (cond ((%fixnum-equal count 0) integer)
+        ((%fixnum-less count 0)
+         (if (fixnump integer)
+             (%fixnum-shift integer (if (%fixnum-less count -62) -62 count))
+             (values (floor integer (ash 1 (%fixnum-sub 0 count))))))
+        ((and (fixnump integer) (%fixnum-less count 61)
+              (%fixnum-less integer (%fixnum-shift 1 (%fixnum-sub 61 count)))
+              (%fixnum-less (%fixnum-sub 0 (%fixnum-shift 1 (%fixnum-sub 61 count))) integer))
+         (%fixnum-shift integer count))
+        (t (%make-integer (%integer-sign integer) (%mag-shift-left (%integer-mag integer) count)))))
+
+(defun %check-fixnum (object)
+  (if (fixnump object) object (error "Not supported on bignums in the proof of concept:" object)))
+(defun logand (&rest integers)
+  (%fold (lambda (a b) (%fixnum-logand a (%check-fixnum b))) -1 integers))
+(defun logior (&rest integers)
+  (%fold (lambda (a b) (%fixnum-logior a (%check-fixnum b))) 0 integers))
+(defun logxor (&rest integers)
+  (%fold (lambda (a b) (%fixnum-logxor a (%check-fixnum b))) 0 integers))
+(defun lognot (integer) (%fixnum-sub -1 (%check-fixnum integer)))
+
+(defun gcd (&rest integers)
+  (%fold (lambda (a b) (%gcd2 (abs a) (abs b))) 0 integers))
+(defun %gcd2 (a b) (if (zerop b) a (%gcd2 b (rem a b))))
+
+(defun expt (base power)
+  "BASE raised to POWER, an integer."
+  (cond ((minusp power) (/ 1 (expt base (- power))))
+        ((zerop power) (if (double-float-p base) (%double 1) 1))
+        ((evenp power) (let ((half (expt base (ash power -1)))) (* half half)))
+        (t (* base (expt base (- power 1))))))
+
+(defun isqrt (integer)
+  "The greatest integer whose square is not greater than INTEGER."
+  (if (zerop integer)
+      0
+      (let ((x integer))
+        (loop (let ((y (ash (+ x (floor integer x)) -1)))
+                (when (>= y x) (return x))
+                (setq x y))))))
+
+;;; Floats
+
+(defun float (number &optional prototype) (%double number))
+(defun sqrt (number)
+  (if (minusp number)
+      (error "Complex numbers are not supported in the proof of concept:" (list 'sqrt number))
+      (%double-sqrt (%double number))))
+
+;;; The decimal digits of the integer N, most significant first.
+(defun %decimal-digits (n)
+  (let ((mag (%integer-mag n)) (digits nil))
+    (if (null mag)
+        (list 0)
+        (progn
+          (loop (when (null mag) (return))
+                (multiple-value-bind (quotient remainder) (%mag-divide-digit mag 10)
+                  (setq digits (cons remainder digits))
+                  (setq mag quotient)))
+          digits))))

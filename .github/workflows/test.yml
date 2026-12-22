@@ -1,0 +1,42 @@
+# Builds the seeded kernel of the EigenLisp VLM and runs the tests of EigenLisp
+# Core on it, on SBCL on x86-64 Linux. The repositories are cloned with git
+# directly, since they use SHA-256 object names.
+#
+# Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # The revisions of the Metamachine and the VLM used. The proof of concept of
+  # Core depends on theirs until all are merged.
+  METAMACHINE_REF: proof-of-concept
+  VLM_REF: proof-of-concept
+
+jobs:
+  sbcl:
+    name: SBCL on x86-64 Linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the repositories
+        env:
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git clone -q "$SERVER/$REPOSITORY.git" common-lisp-core
+          git -C common-lisp-core checkout -q "$HEAD"
+          git clone -q -b "$METAMACHINE_REF" "$SERVER/EigenLisp/metamachine.git" metamachine
+          git clone -q -b "$VLM_REF" "$SERVER/EigenLisp/virtual-lisp-machine.git" virtual-lisp-machine
+      - name: Install SBCL
+        run: sudo apt-get update -q && sudo apt-get install -y -q sbcl
+      - name: Run the tests
+        working-directory: common-lisp-core
+        run: sbcl --script test/run.lisp

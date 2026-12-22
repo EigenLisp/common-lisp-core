@@ -311,6 +311,47 @@
 (check 'eval-values '(1 2) (multiple-value-list (eval '(values 1 2))))
 (check 'constantp '(t nil t) (list (constantp 1) (constantp 'x) (constantp :k)))
 
+;;; Files and streams
+(defparameter *test-file* (format nil "/tmp/eigenlisp-test-~D.txt" (%system-call +sys-getpid+)))
+(check 'write-read-file '("first line" "second λ line" nil)
+       (progn (with-open-file (s *test-file* :direction :output :if-exists :supersede)
+                (write-line "first line" s) (write-string "second λ line" s))
+              (with-open-file (s *test-file*)
+                (list (read-line s) (read-line s) (read-line s nil nil)))))
+(check 'file-length 25 (with-open-file (s *test-file*) (file-length s)))
+(check 'read-from-file '(a (b 1) "c")
+       (progn (with-open-file (s *test-file* :direction :output :if-exists :supersede)
+                (format s "a (b 1)~%\"c\""))
+              (with-open-file (s *test-file*) (list (read s) (read s) (read s)))))
+(check 'probe-file '(t nil) (list (and (probe-file *test-file*) t) (probe-file "/no/such/file")))
+(check 'load 42 (progn (with-open-file (s *test-file* :direction :output :if-exists :supersede)
+                         (format s "(defun loaded-function () 42)"))
+                       (load *test-file*)
+                       (loaded-function)))
+(check 'delete-file nil (progn (delete-file *test-file*) (probe-file *test-file*)))
+(check 'string-streams '(#\a "bc" t) (with-input-from-string (s "abc") (list (read-char s) (read-line s) (null (read-char s nil)))))
+(check 'peek-char #\b (with-input-from-string (s "  b") (peek-char t s)))
+
+;;; Pathnames
+(check 'parse-namestring '((:absolute "usr" "lib") "libc" "so" "/usr/lib/libc.so")
+       (let ((p (pathname "/usr/lib/libc.so"))) (list (pathname-directory p) (pathname-name p) (pathname-type p) (namestring p))))
+(check 'merge-pathnames "/a/b/c.lisp" (namestring (merge-pathnames "c.lisp" "/a/b/")))
+(check 'merge-type "/a/b/x.fasl" (namestring (merge-pathnames (make-pathname :type "fasl") "/a/b/x.lisp")))
+(check 'pathname-syntax '("/tmp/x.y" t) (list (namestring #P"/tmp/x.y") (string= (prin1-to-string #P"/tmp/x.y") "#P\"/tmp/x.y\"")))
+(check 'directory t (and (member "passwd" (mapcar #'file-namestring (directory "/etc/*")) :test #'string=) t))
+
+;;; Processes and sockets
+(check 'run-program '(0 "hello world") (multiple-value-bind (status output) (run-program "echo" '("hello" "world") :output :string)
+                                          (list status (string-right-trim (list #\Newline) output))))
+(check 'run-program-status 3 (run-program "sh" '("-c" "exit 3")))
+(check 'run-program-input "ABC" (nth-value 1 (run-program "tr" '("a-z" "A-Z") :input "abc" :output :string)))
+(check 'sockets "hello over TCP"
+       (let* ((listener (socket-listen "127.0.0.1" 0))
+              (client (socket-connect "localhost" (%socket-local-port listener)))
+              (server (socket-accept listener)))
+         (write-line "hello over TCP" client)
+         (prog1 (read-line server) (close client) (close server) (%close-file-descriptor listener))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

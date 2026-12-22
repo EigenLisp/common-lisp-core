@@ -251,13 +251,13 @@
         (%double-less 2 double-flt) (%double-less-equal 2 double-fle)
         (%double-equal 2 double-feq) (%double-from-bits 2 double-from-bits)
         (%bind 2 (bind push-nil)) (%unbind-one 0 ((unbind 1) push-nil))
-        (%unbound 0 push-unbound) (%values-list 1 values-list) (%save-image 2 save-image)
+        (%unbound 0 push-unbound) (%values-list 1 values-list) (%save-image 2 save-image) (%apply-list 2 apply-list)
         (%set-car 2 set-car) (%set-cdr 2 set-cdr)
         (%fixnum-quotient 2 (fixnum-truncate drop))
         (%fixnum-remainder 2 (fixnum-truncate swap drop))))
 
 ;;; The instructions that make values, not one value.
-(setq *multiple-value-instructions* (quote (values-list)))
+(setq *multiple-value-instructions* (quote (values-list apply-list)))
 
 ;;; Arithmetic on constant fixnums is folded at compile time.
 (setq *foldable-primitives* '(%fixnum-add %fixnum-sub %fixnum-mul %fixnum-logand

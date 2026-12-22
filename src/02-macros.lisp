@@ -9,6 +9,19 @@
 ;;;; them, DEFMACRO and DEFUN are those of the bootstrap layer: their lambda
 ;;;; lists are ordinary, and DEFUN makes no block.
 
+;;; Calls
+
+;;; The arguments of APPLY as one list: the last argument is a list of
+;;; arguments.
+(defun %spread (arguments)
+  (if (null (cdr arguments)) (car arguments) (cons (car arguments) (%spread (cdr arguments)))))
+(defun %function (designator)
+  (if (symbolp designator) (%object-ref designator 2) designator))
+(defun apply (function argument &rest arguments)
+  (%apply-list (%function function) (%spread (cons argument arguments))))
+(defun funcall (function &rest arguments)
+  (%apply-list (%function function) arguments))
+
 ;;; Symbols
 
 (defun boundp (symbol) (not (eq (%object-ref symbol 1) (%unbound))))

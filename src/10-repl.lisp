@@ -67,6 +67,11 @@ stores it as the function of NAME when NAME is not NIL."
 (defvar /// nil)
 (defvar - nil)
 
+(defun %reset-standard-input ()
+  "Discards the input buffered when the image was saved."
+  (%discard-input)
+  (setq *reader-pushback* nil))
+
 (defvar *repl-quiet* nil
   "When true, the REPL prints no prompt and no values, and an error that no
 handler resolves ends the program with status 1: the REPL runs a script.")
@@ -75,8 +80,7 @@ handler resolves ends the program with status 1: the REPL runs a script.")
   "Discards the input buffered when the image was saved, then reads, evaluates
 and prints forms from the standard input until its end, and exits with status
 0."
-  (%discard-input)
-  (setq *reader-pushback* nil)
+  (%reset-standard-input)
   (setq *package* (find-package "COMMON-LISP-USER"))
   (loop
     (restart-case

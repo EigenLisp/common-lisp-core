@@ -46,12 +46,23 @@ of text, followed by a newline."
                          (vector 10)))
                  parts)))
 
-(defun run-test (name kernel &rest parts)
-  "Run the program of PARTS on KERNEL, print its output, and return true when
-its exit status is 0."
+(defun run-kernel (kernel arguments octets)
+  "Run KERNEL with the command-line ARGUMENTS and OCTETS as its standard input.
+Return its output, error output and exit status."
+  (uiop:with-temporary-file (:stream stream :pathname pathname
+                             :element-type '(unsigned-byte 8))
+    (write-sequence octets stream)
+    (finish-output stream)
+    (uiop:run-program (cons (namestring kernel) arguments)
+                      :input pathname :output :string :error-output :string
+                      :ignore-error-status t)))
+
+(defun run-test (name kernel arguments &rest parts)
+  "Run the program of PARTS on KERNEL with the command-line ARGUMENTS, print
+its output, and return true when its exit status is 0."
   (format t "~&~A~%" name)
   (multiple-value-bind (output error status)
-      (eigl-vlm:run-program kernel (apply #'program-octets parts))
+      (run-kernel kernel arguments (apply #'program-octets parts))
     (format t "~A" output)
     (unless (zerop status)
       (format t "~A~&exit status ~D~%" error status))
@@ -61,7 +72,7 @@ its exit status is 0."
   "Return the pathname of the file NAME of this repository."
   (merge-pathnames name (uiop:getcwd)))
 
-(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp")
+(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun core-boot-parts (table)
@@ -83,16 +94,21 @@ describes, with the instruction table TABLE."
     (eigl-vlm:write-instruction-table table)
     (let* ((bootstrap (source-file "src/00-bootstrap.lisp"))
            (compiler (source-file "src/01-compiler.lisp"))
+           (image (namestring (merge-pathnames "core.image" *build-directory*)))
            (results
-             (list (run-test "Compiler tests" kernel bootstrap table compiler
+             (list (run-test "Compiler tests" kernel '() bootstrap table compiler
                              (source-file "test/compiler-tests.lisp"))
-                   (run-test "Self-compilation" kernel bootstrap table compiler
+                   (run-test "Self-compilation" kernel '() bootstrap table compiler
                              (source-file "test/self-compile-1.lisp")
                              bootstrap compiler ":end-of-source"
                              (source-file "test/self-compile-2.lisp"))
-                   (apply #'run-test "Core tests" kernel
+                   ;; The boot of Core from source, which saves the image.
+                   (apply #'run-test "Boot of Core" kernel '()
                           (append (core-boot-parts table)
-                                  (list "(%compile-forms)" (source-file "test/core-tests.lisp")))))))
+                                  (list (format nil "(%halt (if (save-image ~S #'%toplevel) 0 1))"
+                                                image))))
+                   (run-test "Core tests, from the image" kernel (list image)
+                             (source-file "test/core-tests.lisp")))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 
 (main)

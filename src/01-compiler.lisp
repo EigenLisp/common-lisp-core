@@ -251,7 +251,7 @@
         (%double-less 2 double-flt) (%double-less-equal 2 double-fle)
         (%double-equal 2 double-feq) (%double-from-bits 2 double-from-bits)
         (%bind 2 (bind push-nil)) (%unbind-one 0 ((unbind 1) push-nil))
-        (%unbound 0 push-unbound) (%values-list 1 values-list)
+        (%unbound 0 push-unbound) (%values-list 1 values-list) (%save-image 2 save-image)
         (%set-car 2 set-car) (%set-cdr 2 set-cdr)
         (%fixnum-quotient 2 (fixnum-truncate drop))
         (%fixnum-remainder 2 (fixnum-truncate swap drop))))

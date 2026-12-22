@@ -169,7 +169,7 @@
 
 ;;; Conversion
 
-(defun special-operator-p (symbol)
+(defun %special-form-p (symbol)
   (memq symbol '(quote function if progn let let* setq block return-from tagbody go
                  catch throw unwind-protect flet labels macrolet symbol-macrolet
                  multiple-value-call multiple-value-prog1 progv the locally eval-when
@@ -210,7 +210,7 @@
 
 (defun convert-compound (form environment)
   (let ((head (car form)))
-    (cond ((special-operator-p head) (convert-special form environment))
+    (cond ((%special-form-p head) (convert-special form environment))
           ((find-macro head environment)
            (convert (funcall (find-macro head environment) form environment) environment))
           ((local-function-p head environment)
@@ -1207,7 +1207,7 @@
         ((and (consp form) (eq (car form) 'eval-when))
          (when (or (memq :execute (cadr form)) (memq :load-toplevel (cadr form)))
            (dolist (subform (cddr form)) (compile-toplevel subform))))
-        ((and (consp form) (symbolp (car form)) (not (special-operator-p (car form)))
+        ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
               (get (car form) 'macro-function))
          (compile-toplevel (funcall (get (car form) 'macro-function) form nil)))
         (t (eval-compiled form))))

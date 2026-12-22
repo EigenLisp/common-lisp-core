@@ -431,7 +431,10 @@
   (cond ((symbolp item) (list (%keyword-of item) item nil nil))
         ((consp (car item)) (list (car (car item)) (cadr (car item)) (cadr item) (caddr item)))
         (t (list (%keyword-of (car item)) (car item) (cadr item) (caddr item)))))
-(defun %keyword-of (symbol) (intern (%colon-name (%object-ref symbol 0))))
+;;; The keyword named NAME. Until the packages of Core exist, keywords are the
+;;; symbols of the seed whose names begin with a colon; Core redefines this.
+(defun %make-keyword (name) (intern (%colon-name name)))
+(defun %keyword-of (symbol) (%make-keyword (%object-ref symbol 0)))
 (defun %colon-name (name)
   (let* ((length (%object-ref name 0))
          (string (%allocate-object 47 1 (+ 1 (ash (+ (* (+ length 1) 4) 7) -3)))))

@@ -24,6 +24,8 @@
 (defun %structure-type (object) (if (%structure-p object) (%object-ref object 0) nil))
 (defun %structure-ref (structure index) (%object-ref structure (+ index 1)))
 (defun %structure-set (structure index value) (%object-set structure (+ index 1) value) value)
+(%set-setf-expander '%structure-ref
+                    (lambda (arguments value) `(%structure-set ,@arguments ,value)))
 
 ;;; Characters
 

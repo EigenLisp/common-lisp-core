@@ -312,6 +312,10 @@ the sign."
 (defun %read-feature-expression ()
   (let ((*package* *keyword-package*)) (%read-required)))
 
+;;; Further dispatching macros: pairs of a character, in upper case, and a
+;;; function of the numeric argument.
+(defvar *extra-dispatch-macros* nil)
+
 (defun %read-dispatch ()
   (let ((code (%reader-next-code)) (argument nil))
     (loop (let ((weight (and (>= code 48) (<= code 57) (- code 48))))
@@ -341,7 +345,10 @@ the sign."
                (if (eq (not (%feature-true-p feature)) (char= character #\-))
                    form
                    *nothing-marker*)))
-            (t (%reader-error "unsupported dispatching macro character" character))))))
+            (t (let ((function (cdr (assoc character *extra-dispatch-macros*))))
+                 (if function
+                     (funcall function argument)
+                     (%reader-error "unsupported dispatching macro character" character))))))))
 
 ;;; The reader of Core
 

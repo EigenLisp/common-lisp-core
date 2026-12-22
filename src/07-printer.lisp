@@ -1,0 +1,449 @@
+;;;; 07-printer.lisp
+;;;; Output streams, the printer, and FORMAT.
+;;;;
+;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+;;;;
+;;;; Streams are structures: a stream to a file descriptor, or a stream that
+;;;; collects characters into a string. The printer prints with escapes or
+;;;; without, in any base, without pretty printing or circularity detection.
+;;;; Double floats print as the shortest decimal that reads back as the same
+;;;; double, with the exponent marker D, since *READ-DEFAULT-FLOAT-FORMAT* is
+;;;; SINGLE-FLOAT.
+
+;;; Output streams: slot 0 is the file descriptor or the list of characters
+;;; written, most recent first; slot 1 is the column.
+
+(defun %make-fd-stream (descriptor)
+  (let ((stream (%make-structure 'fd-stream 2)))
+    (%structure-set stream 0 descriptor)
+    (%structure-set stream 1 0)
+    stream))
+(defun make-string-output-stream ()
+  (let ((stream (%make-structure 'string-output-stream 2)))
+    (%structure-set stream 0 nil)
+    (%structure-set stream 1 0)
+    stream))
+(defun streamp (object)
+  (member (%structure-type object) '(fd-stream string-output-stream string-input-stream)))
+(defun output-stream-p (stream) (member (%structure-type stream) '(fd-stream string-output-stream)))
+(defun get-output-stream-string (stream)
+  (let ((string (coerce (reverse (%structure-ref stream 0)) 'string)))
+    (%structure-set stream 0 nil)
+    string))
+
+(defvar *standard-output* (%make-fd-stream 1))
+(defvar *error-output* (%make-fd-stream 2))
+(defvar *trace-output* *standard-output*)
+(defvar *terminal-io* *standard-output*)
+
+(defun %output-stream (designator)
+  (cond ((null designator) *standard-output*)
+        ((eq designator t) *terminal-io*)
+        (t designator)))
+
+(defun %utf-8-octets (code)
+  (cond ((< code 128) (list code))
+        ((< code 2048) (list (logior 192 (ash code -6)) (logior 128 (logand code 63))))
+        ((< code 65536) (list (logior 224 (ash code -12)) (logior 128 (logand (ash code -6) 63))
+                              (logior 128 (logand code 63))))
+        (t (list (logior 240 (ash code -18)) (logior 128 (logand (ash code -12) 63))
+                 (logior 128 (logand (ash code -6) 63)) (logior 128 (logand code 63))))))
+
+(defun write-string (string &optional stream &key (start 0) end)
+  "Writes the characters of STRING from START to END to STREAM."
+  (let* ((stream (%output-stream stream))
+         (string (if (and (= start 0) (null end)) string (subseq string start end)))
+         (newline (position #\Newline string :from-end t)))
+    (if (eq (%structure-type stream) 'fd-stream)
+        (let ((octets (%list-to-octets (mapcan (lambda (c) (%utf-8-octets (char-code c)))
+                                               (coerce string 'list)))))
+          (%write-octets (%structure-ref stream 0) octets 0 (length octets)))
+        (dotimes (i (length string))
+          (%structure-set stream 0 (cons (char string i) (%structure-ref stream 0)))))
+    (%structure-set stream 1 (if newline
+                                 (- (length string) newline 1)
+                                 (+ (%structure-ref stream 1) (length string))))
+    string))
+
+(defun write-char (character &optional stream)
+  (write-string (string character) stream)
+  character)
+(defun terpri (&optional stream) (write-char #\Newline stream) nil)
+(defun fresh-line (&optional stream)
+  (if (= (%structure-ref (%output-stream stream) 1) 0) nil (progn (terpri stream) t)))
+(defun write-line (string &optional stream) (write-string string stream) (terpri stream) string)
+(defun finish-output (&optional stream) nil)
+(defun force-output (&optional stream) nil)
+
+(defmacro with-output-to-string ((variable) &body body)
+  `(let ((,variable (make-string-output-stream)))
+     ,@body
+     (get-output-stream-string ,variable)))
+
+;;; The printer
+
+(defvar *print-escape* t)
+(defvar *print-base* 10)
+(defvar *print-radix* nil)
+(defvar *print-readably* nil)
+(defvar *print-pretty* nil)
+(defvar *print-circle* nil)
+(defvar *print-case* :upcase)
+(defvar *print-level* nil)
+(defvar *print-length* nil)
+(defvar *read-default-float-format* 'single-float)
+
+(defun %write-integer (integer base stream)
+  (when (minusp integer) (write-char #\- stream))
+  (let ((n (abs integer)) (digits nil))
+    (if (= base 10)
+        (setq digits (%decimal-digits n))
+        (loop (multiple-value-bind (q r) (truncate n base)
+                (push r digits)
+                (setq n q)
+                (when (zerop n) (return)))))
+    (dolist (d digits) (write-char (digit-char d base) stream))))
+
+;;; Double floats
+
+;;; The sign, the integer significand and the binary exponent of the finite,
+;;; nonzero double X, so that X is significand times two to the exponent.
+(defun %decode-double (x)
+  (let* ((high (%double-high-bits x))
+         (low (%double-low-bits x))
+         (biased (logand (ash high -20) 2047))
+         (fraction (logior (ash (logand high 1048575) 32) low)))
+    (values (if (= (logand high 2147483648) 0) 1 -1)
+            (if (= biased 0) fraction (logior fraction 4503599627370496))
+            (if (= biased 0) -1074 (- biased 1075)))))
+
+;;; The shortest decimal significand D and exponent E such that D times ten to
+;;; the power E reads back as the positive double X.
+(defun %shortest-decimal (x)
+  (multiple-value-bind (sign significand exponent) (%decode-double x)
+    (let* ((numerator (if (>= exponent 0) (ash significand exponent) significand))
+           (denominator (if (>= exponent 0) 1 (ash 1 (- exponent))))
+           (e10 (floor (* (- (integer-length numerator) (integer-length denominator)) 30103)
+                       100000)))
+      ;; Adjust E10 so that ten to E10 is not above X and ten to E10 + 1 is.
+      (loop (cond ((< (* numerator (if (< e10 0) (expt 10 (- e10)) 1))
+                      (* denominator (if (> e10 0) (expt 10 e10) 1)))
+                   (setq e10 (- e10 1)))
+                  ((>= (* numerator (if (< (+ e10 1) 0) (expt 10 (- (+ e10 1))) 1))
+                       (* denominator (if (> (+ e10 1) 0) (expt 10 (+ e10 1)) 1)))
+                   (setq e10 (+ e10 1)))
+                  (t (return))))
+      (do ((k 1 (+ k 1)))
+          ((> k 17) (error "No decimal reads back as" x))
+        (let* ((scale (- (- k 1) e10))
+               (scaled-numerator (* numerator (if (> scale 0) (expt 10 scale) 1)))
+               (scaled-denominator (* denominator (if (< scale 0) (expt 10 (- scale)) 1)))
+               (digits (round scaled-numerator scaled-denominator)))
+          (when (eql (%decimal-to-double digits (- scale)) x)
+            (return (values digits (- scale)))))))))
+
+(defun %write-double (x stream)
+  (cond ((%double-equal x (%double-from-fixnum 0))
+         (write-string (if (= (logand (%double-high-bits x) 2147483648) 0) "0.0d0" "-0.0d0") stream))
+        ((not (%double-equal x x)) (write-string "#<double-float quiet NaN>" stream))
+        ((= (logand (ash (%double-high-bits x) -20) 2047) 2047)
+         (write-string (if (minusp x) "#.double-float-negative-infinity"
+                           "#.double-float-positive-infinity")
+                       stream))
+        (t
+         (when (minusp x) (write-char #\- stream))
+         (multiple-value-bind (digits exponent) (%shortest-decimal (abs x))
+           (let* ((text (with-output-to-string (s) (%write-integer digits 10 s)))
+                  (count (length text))
+                  (point (+ count exponent)))
+             ;; POINT is the position of the decimal point in TEXT.
+             (if (and (> point -3) (<= point 7))
+                 (progn
+                   (cond ((<= point 0)
+                          (write-string "0." stream)
+                          (dotimes (i (- point)) (write-char #\0 stream))
+                          (write-string text stream))
+                         ((>= point count)
+                          (write-string text stream)
+                          (dotimes (i (- point count)) (write-char #\0 stream))
+                          (write-string ".0" stream))
+                         (t (write-string (subseq text 0 point) stream)
+                            (write-char #\. stream)
+                            (write-string (subseq text point) stream)))
+                   (write-string "d0" stream))
+                 (progn
+                   (write-char (char text 0) stream)
+                   (write-char #\. stream)
+                   (write-string (if (= count 1) "0" (subseq text 1)) stream)
+                   (write-char #\d stream)
+                   (%write-integer (- point 1) 10 stream))))))))
+
+;;; Symbols
+
+(defun %symbol-name-needs-escape-p (name)
+  (or (= (length name) 0)
+      (%parse-number name *read-base*)
+      (every (lambda (c) (char= c #\.)) name)
+      (some (lambda (c)
+              (or (lower-case-p c)
+                  (member (char-code c) '(32 9 10 13 40 41 39 96 44 34 59 124 92 58))))
+            name)))
+
+(defun %write-symbol-name (name stream)
+  (if (and *print-escape* (%symbol-name-needs-escape-p name))
+      (progn (write-char #\| stream)
+             (dotimes (i (length name))
+               (let ((c (char name i)))
+                 (when (member c '(#\| #\\)) (write-char #\\ stream))
+                 (write-char c stream)))
+             (write-char #\| stream))
+      (write-string name stream)))
+
+(defun %write-symbol (symbol stream)
+  (let ((name (symbol-name symbol))
+        (package (symbol-package symbol)))
+    (when *print-escape*
+      (cond ((null package) (write-string "#:" stream))
+            ((eq package *keyword-package*) (write-char #\: stream))
+            ((eq (find-symbol name *package*) symbol))
+            (t (%write-symbol-name (package-name package) stream)
+               (write-string (if (eq (nth-value 1 (find-symbol name package)) :external) ":" "::")
+                             stream))))
+    (%write-symbol-name name stream)))
+
+;;; Characters and strings
+
+(defun char-name (character)
+  (car (rassoc (char-code character) *character-names*)))
+
+(defun %write-character (character stream)
+  (if *print-escape*
+      (let ((name (and (not (graphic-char-p character)) (char-name character))))
+        (write-string "#\\" stream)
+        (cond ((char= character #\Space) (write-string "Space" stream))
+              (name (write-string (string-capitalize name) stream))
+              (t (write-char character stream))))
+      (write-char character stream)))
+
+(defun string-capitalize (designator)
+  (let ((string (string-downcase designator)) (start t))
+    (dotimes (i (length string) string)
+      (let ((c (char string i)))
+        (when (and start (alpha-char-p c)) (setf (char string i) (char-upcase c)))
+        (setq start (not (alphanumericp c)))))))
+
+(defun %write-string-object (string stream)
+  (if *print-escape*
+      (progn (write-char #\" stream)
+             (dotimes (i (length string))
+               (let ((c (char string i)))
+                 (when (member c '(#\" #\\)) (write-char #\\ stream))
+                 (write-char c stream)))
+             (write-char #\" stream))
+      (write-string string stream)))
+
+;;; Conses and vectors
+
+(defun %output-list (list stream level)
+  (cond ((and (eq (car list) 'quote) (consp (cdr list)) (null (cddr list)))
+         (write-char #\' stream) (%output-object (cadr list) stream level))
+        ((and (eq (car list) 'function) (consp (cdr list)) (null (cddr list)))
+         (write-string "#'" stream) (%output-object (cadr list) stream level))
+        (t
+         (write-char #\( stream)
+         (let ((count 0))
+           (loop (when (and *print-length* (>= count *print-length*))
+                   (write-string "..." stream) (return))
+                 (%output-object (car list) stream (+ level 1))
+                 (setq count (+ count 1))
+                 (setq list (cdr list))
+                 (cond ((null list) (return))
+                       ((atom list) (write-string " . " stream) (%output-object list stream (+ level 1))
+                        (return))
+                       (t (write-char #\Space stream)))))
+         (write-char #\) stream))))
+
+(defun %output-vector (vector stream level)
+  (write-string "#(" stream)
+  (dotimes (i (length vector))
+    (unless (= i 0) (write-char #\Space stream))
+    (%output-object (aref vector i) stream (+ level 1)))
+  (write-char #\) stream))
+
+;;; Other objects print unreadably.
+(defun %write-unreadable (object stream)
+  (write-string "#<" stream)
+  (cond ((functionp object) (write-string "FUNCTION" stream))
+        ((hash-table-p object)
+         (write-string "HASH-TABLE :TEST " stream)
+         (%write-symbol (hash-table-test object) stream)
+         (write-string " :COUNT " stream)
+         (%write-integer (hash-table-count object) 10 stream))
+        ((packagep object)
+         (write-string "PACKAGE " stream)
+         (%write-string-object (package-name object) stream))
+        ((%structure-p object)
+         (let ((*print-escape* t)) (%write-symbol (%structure-type object) stream)))
+        (t (write-string "OBJECT" stream)))
+  (write-string ">" stream))
+
+;;; Prints OBJECT. Instances of classes are printed by PRINT-OBJECT once CLOS
+;;; is defined, through the hook *PRINT-OBJECT-HOOK*.
+(defvar *print-object-hook* nil)
+
+(defun %output-object (object stream &optional (level 0))
+  (cond ((and *print-level* (> level *print-level*)) (write-char #\# stream))
+        ((and *print-object-hook* (funcall *print-object-hook* object stream)))
+        ((integerp object)
+         (when (and *print-radix* (/= *print-base* 10))
+           (write-string (case *print-base* (2 "#b") (8 "#o") (16 "#x") (t "#r")) stream))
+         (%write-integer object *print-base* stream)
+         (when (and *print-radix* (= *print-base* 10)) (write-char #\. stream)))
+        ((double-float-p object) (%write-double object stream))
+        ((symbolp object) (%write-symbol object stream))
+        ((characterp object) (%write-character object stream))
+        ((stringp object) (%write-string-object object stream))
+        ((consp object) (%output-list object stream level))
+        ((vectorp object) (%output-vector object stream level))
+        (t (%write-unreadable object stream)))
+  object)
+
+(defun write (object &key (stream *standard-output*) (escape *print-escape*) (base *print-base*)
+                          (radix *print-radix*) (readably *print-readably*) (pretty *print-pretty*)
+                          (level *print-level*) (length *print-length*) (case *print-case*)
+                          (circle *print-circle*))
+  "Prints OBJECT to STREAM under the printer variables given."
+  (let ((*print-escape* escape) (*print-base* base) (*print-radix* radix)
+        (*print-readably* readably) (*print-pretty* pretty) (*print-level* level)
+        (*print-length* length) (*print-case* case) (*print-circle* circle))
+    (%output-object object (%output-stream stream))))
+
+(defun prin1 (object &optional stream) (write object :stream stream :escape t))
+(defun princ (object &optional stream) (write object :stream stream :escape nil))
+(defun print (object &optional stream)
+  (terpri stream) (prin1 object stream) (write-char #\Space stream) object)
+(defun pprint (object &optional stream) (terpri stream) (prin1 object stream) (values))
+(defun write-to-string (object &rest options)
+  (with-output-to-string (s) (apply #'write object :stream s options)))
+(defun prin1-to-string (object) (with-output-to-string (s) (prin1 object s)))
+(defun princ-to-string (object) (with-output-to-string (s) (princ object s)))
+
+;;; FORMAT: the directives ~A ~S ~D ~B ~O ~X ~C ~F ~% ~& ~| ~~, ~{ ~} with ~^,
+;;; ~[ ~; ~] with ~:[, and ~* , with numeric parameters for column widths and
+;;; the : and @ modifiers where they apply.
+
+(defun format (destination control &rest arguments)
+  "Writes ARGUMENTS under the control string CONTROL to DESTINATION: a
+stream, T for *STANDARD-OUTPUT*, or NIL for a new string."
+  (if (null destination)
+      (with-output-to-string (s) (%format s control arguments))
+      (progn (%format (%output-stream destination) control arguments) nil)))
+
+;;; Parses a directive at INDEX, just after a tilde; returns the parameters,
+;;; whether : and @ were given, the directive character and the next index.
+(defun %parse-directive (control index)
+  (let ((parameters nil) (colon nil) (at nil))
+    (loop (let ((c (char control index)))
+            (cond ((digit-char-p c)
+                   (let ((end (or (position-if-not #'digit-char-p control :start index)
+                                  (length control))))
+                     (push (parse-integer control :start index :end end) parameters)
+                     (setq index end)))
+                  ((char= c #\') (push (char control (+ index 1)) parameters) (setq index (+ index 2)))
+                  ((char= c #\,) (setq index (+ index 1)))
+                  ((char= c #\:) (setq colon t) (setq index (+ index 1)))
+                  ((char= c #\@) (setq at t) (setq index (+ index 1)))
+                  (t (return (values (nreverse parameters) colon at (char-upcase c) (+ index 1)))))))))
+
+;;; The index of the directive that closes the one opened before START.
+(defun %matching-directive (control start close)
+  (let ((depth 0) (index start))
+    (loop (let ((tilde (position #\~ control :start index)))
+            (unless tilde (error "Unmatched directive in" control))
+            (multiple-value-bind (parameters colon at directive next) (%parse-directive control (+ tilde 1))
+              (cond ((member directive '(#\{ #\[)) (setq depth (+ depth 1)))
+                    ((and (= depth 0) (char= directive close)) (return (values tilde next)))
+                    ((member directive '(#\} #\])) (setq depth (- depth 1))))
+              (setq index next))))))
+
+(defun %pad (string width left stream)
+  (let ((padding (max 0 (- (or width 0) (length string)))))
+    (unless left (dotimes (i padding) (write-char #\Space stream)))
+    (write-string string stream)
+    (when left (dotimes (i padding) (write-char #\Space stream)))))
+
+;;; Interprets CONTROL with ARGUMENTS; returns the arguments not used. Signals
+;;; :ESCAPE by throwing when ~^ finds no arguments left.
+(defun %format (stream control arguments)
+  (let ((index 0) (length (length control)))
+    (loop
+      (when (>= index length) (return arguments))
+      (let ((tilde (or (position #\~ control :start index) length)))
+        (write-string control stream :start index :end tilde)
+        (when (>= tilde length) (return arguments))
+        (multiple-value-bind (parameters colon at directive next) (%parse-directive control (+ tilde 1))
+          (setq index next)
+          (case directive
+            ((#\A) (%pad (princ-to-string (pop arguments)) (car parameters) (not at) stream))
+            ((#\S) (%pad (prin1-to-string (pop arguments)) (car parameters) (not at) stream))
+            ((#\D #\B #\O #\X)
+             (let* ((argument (pop arguments))
+                    (text (if (integerp argument)
+                              (write-to-string argument :base (cdr (assoc directive '((#\D . 10) (#\B . 2)
+                                                                                     (#\O . 8) (#\X . 16))))
+                                               :radix nil :escape nil)
+                              (princ-to-string argument))))
+               (when (and at (integerp argument) (>= argument 0)) (setq text (concatenate 'string "+" text)))
+               (%pad text (car parameters) nil stream)))
+            ((#\F) (%pad (let* ((x (pop arguments))
+                                 (text (princ-to-string (if (integerp x) (float x) x))))
+                            ;; Without the exponent marker of a double.
+                            (if (and (> (length text) 2) (string= (subseq text (- (length text) 2)) "d0"))
+                                (subseq text 0 (- (length text) 2))
+                                text))
+                         (car parameters) nil stream))
+            ((#\C) (let ((c (pop arguments))) (if colon (write-string (or (char-name c) (string c)) stream)
+                                                  (if at (prin1 c stream) (write-char c stream)))))
+            ((#\%) (dotimes (i (or (car parameters) 1)) (terpri stream)))
+            ((#\&) (fresh-line stream))
+            ((#\|) (write-char (code-char 12) stream))
+            ((#\~) (write-char #\~ stream))
+            ((#\*) (if colon
+                       (error "~:* is not supported in the proof of concept")
+                       (dotimes (i (or (car parameters) 1)) (pop arguments))))
+            ((#\^) (when (null arguments) (throw '%format-escape arguments)))
+            ((#\{)
+             (multiple-value-bind (close after) (%matching-directive control next #\})
+               (let ((body (subseq control next close))
+                     (items (if at arguments (pop arguments))))
+                 (catch '%format-escape
+                   (loop (when (null items) (return))
+                         (setq items (if colon
+                                         (progn (catch '%format-escape (%format stream body (pop items)))
+                                                items)
+                                         (%format stream body items)))))
+                 (when at (setq arguments nil))
+                 (setq index after))))
+            ((#\[)
+             (multiple-value-bind (close after) (%matching-directive control next #\])
+               (let* ((clauses (%split-clauses (subseq control next close)))
+                      (choice (if colon
+                                  (if (pop arguments) 1 0)
+                                  (or (car parameters) (pop arguments)))))
+                 (let ((clause (nth choice clauses)))
+                   (when clause (setq arguments (%format stream clause arguments))))
+                 (setq index after))))
+            (t (error "Unsupported FORMAT directive:" directive))))))))
+
+;;; The clauses of a ~[ directive, separated by ~; at its own depth.
+(defun %split-clauses (text)
+  (let ((clauses nil) (start 0) (index 0) (depth 0))
+    (loop (let ((tilde (position #\~ text :start index)))
+            (unless tilde (push (subseq text start) clauses) (return (nreverse clauses)))
+            (multiple-value-bind (parameters colon at directive next) (%parse-directive text (+ tilde 1))
+              (cond ((member directive '(#\[ #\{)) (setq depth (+ depth 1)))
+                    ((member directive '(#\] #\})) (setq depth (- depth 1)))
+                    ((and (= depth 0) (char= directive #\;))
+                     (push (subseq text start tilde) clauses)
+                     (setq start next)))
+              (setq index next))))))

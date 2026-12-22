@@ -57,21 +57,42 @@ its exit status is 0."
       (format t "~A~&exit status ~D~%" error status))
     (zerop status)))
 
+(defun source-file (name)
+  "Return the pathname of the file NAME of this repository."
+  (merge-pathnames name (uiop:getcwd)))
+
+(defparameter *core-files* (list "src/02-macros.lisp")
+  "The source files of Core proper, in the order of the boot.")
+
+(defun core-boot-parts (table)
+  "Return the parts of the input of the kernel that boot Core, as boot.lisp
+describes, with the instruction table TABLE."
+  (let ((bootstrap (source-file "src/00-bootstrap.lisp"))
+        (compiler (source-file "src/01-compiler.lisp")))
+    (append (list bootstrap table compiler (source-file "src/boot.lisp")
+                  "(%compile-forms)" bootstrap compiler ":end-of-source"
+                  "(%compile-forms)")
+            (mapcar #'source-file *core-files*)
+            (list ":end-of-source"))))
+
 (defun main ()
   "Build the kernel, run the tests and exit with their status."
   (ensure-directories-exist *build-directory*)
   (let ((kernel (eigl-vlm:build-seeded-vlm *build-directory*))
         (table (merge-pathnames "vlm-instructions.lisp" *build-directory*)))
     (eigl-vlm:write-instruction-table table)
-    (let* ((bootstrap (merge-pathnames "src/00-bootstrap.lisp" (uiop:getcwd)))
-           (compiler (merge-pathnames "src/01-compiler.lisp" (uiop:getcwd)))
+    (let* ((bootstrap (source-file "src/00-bootstrap.lisp"))
+           (compiler (source-file "src/01-compiler.lisp"))
            (results
              (list (run-test "Compiler tests" kernel bootstrap table compiler
-                             (merge-pathnames "test/compiler-tests.lisp" (uiop:getcwd)))
+                             (source-file "test/compiler-tests.lisp"))
                    (run-test "Self-compilation" kernel bootstrap table compiler
-                             (merge-pathnames "test/self-compile-1.lisp" (uiop:getcwd))
+                             (source-file "test/self-compile-1.lisp")
                              bootstrap compiler ":end-of-source"
-                             (merge-pathnames "test/self-compile-2.lisp" (uiop:getcwd))))))
+                             (source-file "test/self-compile-2.lisp"))
+                   (apply #'run-test "Core tests" kernel
+                          (append (core-boot-parts table)
+                                  (list "(%compile-forms)" (source-file "test/core-tests.lisp")))))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 
 (main)

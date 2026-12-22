@@ -1,0 +1,103 @@
+;;;; 10-repl.lisp
+;;;; EVAL, LOAD of forms from a string, and the read-eval-print loop.
+;;;;
+;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+;;;;
+;;;; EVAL compiles its form and runs the compiled code: Core has no evaluator
+;;;; apart from the seed's, so *EVALUATOR-MODE* is :COMPILE only.
+
+(defvar *evaluator-mode* :compile
+  "How EVAL and the REPL evaluate forms: :COMPILE, the only mode of the proof
+of concept.")
+
+(defun eval (form)
+  "Evaluates FORM in the null lexical environment."
+  (compile-toplevel-values form))
+
+;;; Like COMPILE-TOPLEVEL, but returns the values of the last form evaluated.
+(defun compile-toplevel-values (form)
+  (cond ((and (consp form) (eq (car form) 'progn))
+         (let ((values nil))
+           (dolist (subform (cdr form) (values-list values))
+             (setq values (multiple-value-list (compile-toplevel-values subform))))))
+        ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
+              (get (car form) 'macro-function))
+         (compile-toplevel-values (macroexpand-1 form)))
+        (t (eval-compiled form))))
+
+(defun compile (name &optional definition)
+  "Compiles DEFINITION, a lambda expression, or the definition of NAME, and
+stores it as the function of NAME when NAME is not NIL."
+  (let ((function (if definition
+                      (if (functionp definition) definition (compile-lambda definition))
+                      (%fdefinition name))))
+    (when name (%set-fdefinition name function))
+    (values (or name function) nil nil)))
+
+(defun constantp (form &optional environment)
+  (cond ((consp form) (eq (car form) 'quote))
+        ((symbolp form) (or (keywordp form) (member form '(nil t)) (and (get form 'constant) t)))
+        (t t)))
+
+(defun special-operator-p (symbol)
+  (and (member symbol '(block catch eval-when flet function go if labels let let* load-time-value
+                        locally macrolet multiple-value-call multiple-value-prog1 progn progv quote
+                        return-from setq symbol-macrolet tagbody the throw unwind-protect))
+       t))
+
+(defun macro-function (symbol &optional environment) (get symbol 'macro-function))
+(defun fdefinition (name) (or (%fdefinition name) (error 'undefined-function :name name)))
+(defun fmakunbound (name) (%set-fdefinition name nil) name)
+(defun makunbound (symbol) (%object-set symbol 1 (%unbound)) symbol)
+(defun lisp-implementation-type () "EigenLisp")
+(defun lisp-implementation-version () "0.1.0 (proof of concept)")
+(defun software-type () "Linux")
+(defun machine-type () "X86-64")
+
+;;; The read-eval-print loop
+
+(defvar * nil)
+(defvar ** nil)
+(defvar *** nil)
+(defvar + nil)
+(defvar ++ nil)
+(defvar +++ nil)
+(defvar / nil)
+(defvar // nil)
+(defvar /// nil)
+(defvar - nil)
+
+(defvar *repl-quiet* nil
+  "When true, the REPL prints no prompt and no values, and an error that no
+handler resolves ends the program with status 1: the REPL runs a script.")
+
+(defun %repl ()
+  "Discards the input buffered when the image was saved, then reads, evaluates
+and prints forms from the standard input until its end, and exits with status
+0."
+  (%discard-input)
+  (setq *reader-pushback* nil)
+  (setq *package* (find-package "COMMON-LISP-USER"))
+  (loop
+    (restart-case
+        (progn
+          (unless *repl-quiet* (fresh-line) (write-string "* "))
+          (let ((form (read nil nil (%unbound))))
+            (when (%end-of-input-p form) (unless *repl-quiet* (terpri)) (%halt 0))
+            (setq - form)
+            (let ((values (let ((*debugger-hook* (if *repl-quiet* #'%script-debugger-hook nil)))
+                            (multiple-value-list (eval form)))))
+              (setq +++ ++ ++ + + -)
+              (setq /// // // / / values)
+              (setq *** ** ** * * (car values))
+              (unless *repl-quiet*
+                (dolist (value values) (prin1 value) (terpri))))))
+      (abort () :report "Return to the top level." nil))))
+
+;;; In a script, an error that no handler resolves ends the program.
+(defun %script-debugger-hook (condition hook)
+  (let ((*print-escape* nil))
+    (format *error-output* "~&Error: ~A~%" condition))
+  (%halt 1))
+
+(defun quit (&optional (status 0)) (%halt status))

@@ -3,6 +3,9 @@
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
+(setq eigenlisp-system::*repl-quiet* t)
+(in-package :eigenlisp-system)
+
 (defvar *tests* 0)
 (defvar *failures* 0)
 
@@ -265,6 +268,48 @@
 (check 'with-slots 3 (let ((p (make-instance 'point :x 1 :y 2))) (with-slots (y) p (setq y 3)) (point-y p)))
 (check 'next-method-p '(nil t) (progn (defgeneric nm (x)) (defmethod nm ((x t)) (next-method-p))
                                       (defmethod nm ((x integer)) (list (call-next-method) (next-method-p))) (nm 1)))
+
+;;; Conditions
+(check 'handler-case-error "boom" (handler-case (error "boom") (error (c) (princ-to-string c))))
+(check 'handler-case-type '(:type 5) (handler-case (car 5) (type-error (c) (list :type (type-error-datum c)))))
+(check 'handler-case-no-error '(:ok 3) (handler-case (+ 1 2) (:no-error (v) (list :ok v))))
+(check 'unbound-variable 'no-such-variable
+       (handler-case (symbol-value 'no-such-variable) (unbound-variable (c) (cell-error-name c))))
+(check 'division-by-zero :div (handler-case (truncate 1 0) (division-by-zero () :div)))
+(check 'undefined-function :undefined (handler-case (funcall 'no-such-function) (undefined-function () :undefined)))
+(check 'wrong-arguments :program (handler-case (funcall (lambda (a) a)) (program-error () :program)))
+(define-condition my-condition (error) ((code :initarg :code :reader my-code))
+  (:report (lambda (c s) (format s "code ~D" (my-code c)))))
+(check 'define-condition '(7 "code 7") (handler-case (error 'my-condition :code 7) (my-condition (c) (list (my-code c) (princ-to-string c)))))
+(check 'handler-bind-decline :outer (handler-case (handler-bind ((error (lambda (c) nil))) (error "x")) (error () :outer)))
+(check 'handler-bind-order '(:inner :outer)
+       (let ((log nil))
+         (handler-case (handler-bind ((error (lambda (c) (push :outer log))))
+                         (handler-bind ((error (lambda (c) (push :inner log)))) (error "x")))
+           (error () (reverse log)))))
+(check 'signal-unhandled nil (signal "nothing"))
+(check 'ignore-errors '(nil t) (multiple-value-bind (v c) (ignore-errors (error "x")) (list v (typep c 'error))))
+(check 'restart-case 42 (restart-case (invoke-restart 'my-restart 41) (my-restart (x) (+ x 1))))
+(check 'restart-from-handler :recovered
+       (handler-bind ((error (lambda (c) (invoke-restart 'recover))))
+         (restart-case (error "fail") (recover () :recovered))))
+(check 'use-value-trap 10 (handler-bind ((type-error (lambda (c) (use-value 10)))) (car 5)))
+(check 'store-value 5 (let ((x "a")) (handler-bind ((type-error (lambda (c) (store-value 5)))) (check-type x integer)) x))
+(check 'compute-restarts '(b a) (restart-case (restart-case (subseq (mapcar #'restart-name (compute-restarts)) 0 2) (b () 1)) (a () 2)))
+(check 'warn-muffled :done (handler-bind ((warning (lambda (c) (muffle-warning)))) (warn "w") :done))
+(check 'unwind-on-error '(:cleaned :caught)
+       (let ((log nil)) (handler-case (unwind-protect (error "x") (push :cleaned log)) (error () (push :caught log)))
+         (reverse log)))
+(check 'nested-handler-in-handler :ok
+       (handler-case (handler-bind ((error (lambda (c) (handler-case (error "inner") (error () nil)))))
+                       (error "outer"))
+         (error () :ok)))
+
+;;; EVAL
+(check 'eval 3 (eval '(+ 1 2)))
+(check 'eval-defun 9 (progn (eval '(defun eval-defined (x) (* x x))) (eval-defined 3)))
+(check 'eval-values '(1 2) (multiple-value-list (eval '(values 1 2))))
+(check 'constantp '(t nil t) (list (constantp 1) (constantp 'x) (constantp :k)))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

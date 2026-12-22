@@ -68,11 +68,30 @@ its output, and return true when its exit status is 0."
       (format t "~A~&exit status ~D~%" error status))
     (zerop status)))
 
+(defun run-repl-test (kernel image)
+  "Run a session of the REPL from IMAGE on KERNEL, and return true when its
+output shows the values and the report of an error it expects."
+  (format t "~&REPL session, from the image~%")
+  (multiple-value-bind (output error status)
+      (run-kernel kernel (list image)
+                  (program-octets "(+ 1 2)" "(values 1 :two \"three\")" "(car 5)" "(list * **)"))
+    (let ((passed (and (zerop status)
+                       (search (format nil "* 3~%") output)
+                       (search (format nil "* 1~%:TWO~%\"three\"~%") output)
+                       (search "Error: The value 5 is not of type LIST." error)
+                       (search "[USE-VALUE]" error)
+                       (search (format nil "* (1 3)~%") output))))
+      (format t "~:[failed~%~A~A~;passed~%~]" passed output error)
+      passed)))
+
 (defun source-file (name)
   "Return the pathname of the file NAME of this repository."
   (merge-pathnames name (uiop:getcwd)))
 
-(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/04-sequences.lisp" "src/05-packages.lisp" "src/06-reader.lisp" "src/07-printer.lisp" "src/08-clos.lisp" "src/99-image.lisp")
+(defparameter *core-files*
+  (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/04-sequences.lisp" "src/05-packages.lisp"
+        "src/06-reader.lisp" "src/07-printer.lisp" "src/08-clos.lisp" "src/09-conditions.lisp"
+        "src/10-repl.lisp" "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun core-boot-parts (table)
@@ -105,10 +124,11 @@ and compiled by Core."
                    ;; The boot of Core from source, which saves the image.
                    (apply #'run-test "Boot of Core" kernel '()
                           (append (core-boot-parts table)
-                                  (list (format nil "(%halt (if (save-image ~S #'%toplevel) 0 1))"
+                                  (list (format nil "(%halt (if (save-image ~S #'%repl) 0 1))"
                                                 image))))
                    (run-test "Core tests, from the image" kernel (list image)
-                             (source-file "test/core-tests.lisp")))))
+                             (source-file "test/core-tests.lisp"))
+                   (run-repl-test kernel image))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 
 (main)

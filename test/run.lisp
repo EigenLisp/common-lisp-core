@@ -6,8 +6,10 @@
 ;;;; Usage: sbcl --script test/run.lisp, from the root of this repository. The
 ;;;; repositories metamachine and virtual-lisp-machine are found in the
 ;;;; directories named by the environment variables EIGL_METAMACHINE and
-;;;; EIGL_VLM, or beside this repository. The exit status is 0 when every test
-;;;; passes.
+;;;; EIGL_VLM, or beside this repository. When the environment variable
+;;;; EIGL_VLM_OS is "windows", the kernel is built for Windows and run under
+;;;; Wine: the command in the environment variable EIGL_WINE, or wine. The exit
+;;;; status is 0 when every test passes.
 
 (require "asdf")
 
@@ -23,6 +25,21 @@ directory NAME beside the current directory."
 (push (sibling-directory "EIGL_METAMACHINE" "metamachine") asdf:*central-registry*)
 (push (sibling-directory "EIGL_VLM" "virtual-lisp-machine") asdf:*central-registry*)
 (asdf:load-system "eigl-vlm")
+
+(defvar *os*
+  (if (string-equal (or (uiop:getenv "EIGL_VLM_OS") "") "windows") :windows :linux)
+  "The operating system the kernel is built for.")
+
+(defun runner ()
+  "The command that runs the kernel: Wine for Windows, or none."
+  (if (eq *os* :windows) (list (or (uiop:getenv "EIGL_WINE") "wine")) '()))
+
+(defun host-path (pathname)
+  "PATHNAME as the kernel names it: under Wine, on the drive Z:, which is the
+root of the file system."
+  (if (eq *os* :windows)
+      (concatenate 'string "Z:" (namestring pathname))
+      (namestring pathname)))
 
 (defvar *build-directory*
   (uiop:ensure-directory-pathname (merge-pathnames "build/" (uiop:getcwd)))
@@ -53,7 +70,7 @@ Return its output, error output and exit status."
                              :element-type '(unsigned-byte 8))
     (write-sequence octets stream)
     (finish-output stream)
-    (uiop:run-program (cons (namestring kernel) arguments)
+    (uiop:run-program (append (runner) (cons (namestring kernel) arguments))
                       :input pathname :output :string :error-output :string
                       :ignore-error-status t)))
 
@@ -109,12 +126,12 @@ and compiled by Core."
 (defun main ()
   "Build the kernel, run the tests and exit with their status."
   (ensure-directories-exist *build-directory*)
-  (let ((kernel (eigl-vlm:build-seeded-vlm *build-directory*))
+  (let ((kernel (eigl-vlm:build-seeded-vlm *build-directory* :os *os*))
         (table (merge-pathnames "vlm-instructions.lisp" *build-directory*)))
     (eigl-vlm:write-instruction-table table)
     (let* ((bootstrap (source-file "src/00-bootstrap.lisp"))
            (compiler (source-file "src/01-compiler.lisp"))
-           (image (namestring (merge-pathnames "core.image" *build-directory*)))
+           (image (host-path (merge-pathnames "core.image" *build-directory*)))
            (results
              (list (run-test "Compiler tests" kernel '() bootstrap table compiler
                              (source-file "test/compiler-tests.lisp"))

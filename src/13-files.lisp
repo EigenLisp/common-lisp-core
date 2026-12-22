@@ -3,7 +3,10 @@
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
-;;;; Pathnames follow the Unix file system: the host and device are NIL, the
+;;;; Pathnames follow the file system of the host. The host is NIL. On Linux the
+;;;; device is NIL; on Windows it is the letter of the drive, as a string, and
+;;;; a backslash separates components as a slash does, a namestring being
+;;;; written with slashes. The
 ;;;; directory is a list beginning with :ABSOLUTE or :RELATIVE, a name and a
 ;;;; type are separated by the last dot of the file name (a name that begins
 ;;;; with its only dot has no type), and the version is :NEWEST. The wildcards
@@ -33,11 +36,20 @@
         ((string= string "..") :up)
         (t string)))
 
+;;; The letter of the drive that begins STRING, a path of Windows, or NIL.
+(defun %drive-of (string)
+  (and (>= (length string) 2) (alpha-char-p (char string 0)) (char= (char string 1) #\:)
+       (string (char string 0))))
+
 (defun parse-namestring (thing &optional host default-pathname &key (start 0) end junk-allowed)
   "The pathname that THING denotes, and the index after it."
   (cond ((pathnamep thing) (values thing start))
         ((streamp thing) (values (pathname thing) start))
         (t (let* ((string (subseq thing start end))
+                  (windows (%host-windows-p))
+                  (string (if windows (substitute #\/ #\\ string) string))
+                  (device (and windows (%drive-of string)))
+                  (string (if device (subseq string 2) string))
                   (slash (position #\/ string :from-end t))
                   (directory-part (if slash (subseq string 0 (+ slash 1)) nil))
                   (file (if slash (subseq string (+ slash 1)) string))
@@ -55,7 +67,7 @@
                               ((or (null dot) (= dot 0)) file)
                               (t (subseq file 0 dot))))
                   (type (if (and dot (> dot 0)) (subseq file (+ dot 1)) nil)))
-             (values (%make-pathname-object nil nil directory
+             (values (%make-pathname-object nil device directory
                                             (and name (%wild-component name))
                                             (and type (%wild-component type))
                                             (if (or name type) :newest nil))
@@ -83,9 +95,16 @@
                  (if (pathname-type pathname)
                      (concatenate 'string "." (%component-string (pathname-type pathname)))
                      ""))))
+;;; The namestring of the directory of PATHNAME with its device, a drive of
+;;; Windows.
+(defun %device-directory-namestring (pathname)
+  (let ((pathname (pathname pathname)))
+    (concatenate 'string
+                 (if (stringp (pathname-device pathname)) (concatenate 'string (pathname-device pathname) ":") "")
+                 (directory-namestring pathname))))
 (defun namestring (pathname)
   (let ((pathname (pathname pathname)))
-    (concatenate 'string (directory-namestring pathname) (file-namestring pathname))))
+    (concatenate 'string (%device-directory-namestring pathname) (file-namestring pathname))))
 (defun host-namestring (pathname) "")
 (defun enough-namestring (pathname &optional (defaults *default-pathname-defaults*))
   (let ((name (namestring pathname)) (prefix (directory-namestring defaults)))
@@ -191,19 +210,22 @@
     (%rename-file (%native-namestring file) (%native-namestring new))
     (values new (truename file) (truename new))))
 (defun ensure-directories-exist (pathname &key verbose)
-  (let ((directory (pathname-directory (merge-pathnames pathname))) (created nil) (path ""))
+  (let* ((merged (merge-pathnames pathname))
+         (directory (pathname-directory merged))
+         (created nil)
+         (path (if (stringp (pathname-device merged)) (concatenate 'string (pathname-device merged) ":") "")))
     (dolist (part (cdr directory))
       (setq path (concatenate 'string path "/" part))
       (unless (%file-status path) (%make-directory path) (setq created t)))
     (values pathname created)))
 (defun user-homedir-pathname (&optional host)
-  (pathname (concatenate 'string (or (%getenv "HOME") "/") "/")))
+  (pathname (concatenate 'string (or (%getenv "HOME") (%getenv "USERPROFILE") "/") "/")))
 
 (defun directory (pathname &key)
   "The truenames of the files that match PATHNAME, whose name and type may be
 wild."
   (let* ((pattern (merge-pathnames pathname))
-         (directory (directory-namestring pattern)))
+         (directory (%device-directory-namestring pattern)))
     (if (and (not (wild-pathname-p pattern :name)) (not (wild-pathname-p pattern :type)))
         (let ((found (probe-file pattern))) (if found (list found) nil))
         (let ((result nil))

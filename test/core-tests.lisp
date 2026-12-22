@@ -312,7 +312,11 @@
 (check 'constantp '(t nil t) (list (constantp 1) (constantp 'x) (constantp :k)))
 
 ;;; Files and streams
-(defparameter *test-file* (format nil "/tmp/eigenlisp-test-~D.txt" (%clock 1)))
+;;; The file of the tests of files, in the directory for temporary files of the
+;;; host.
+(defparameter *test-file*
+  (format nil "~A/eigenlisp-test-~D.txt"
+          (if (%host-windows-p) (substitute #\/ #\\ (%getenv "TEMP")) "/tmp") (%clock 1)))
 (check 'write-read-file '("first line" "second λ line" nil)
        (progn (with-open-file (s *test-file* :direction :output :if-exists :supersede)
                 (write-line "first line" s) (write-string "second λ line" s))
@@ -338,13 +342,29 @@
 (check 'merge-pathnames "/a/b/c.lisp" (namestring (merge-pathnames "c.lisp" "/a/b/")))
 (check 'merge-type "/a/b/x.fasl" (namestring (merge-pathnames (make-pathname :type "fasl") "/a/b/x.lisp")))
 (check 'pathname-syntax '("/tmp/x.y" t) (list (namestring #P"/tmp/x.y") (string= (prin1-to-string #P"/tmp/x.y") "#P\"/tmp/x.y\"")))
-(check 'directory t (and (member "passwd" (mapcar #'file-namestring (directory "/etc/*")) :test #'string=) t))
+(check 'directory t
+       (if (%host-windows-p)
+           (and (member "kernel32.dll" (mapcar #'file-namestring (directory "C:/Windows/System32/*.dll"))
+                        :test #'string-equal)
+                t)
+           (and (member "passwd" (mapcar #'file-namestring (directory "/etc/*")) :test #'string=) t)))
 
-;;; Processes and sockets
-(check 'run-program '(0 "hello world") (multiple-value-bind (status output) (run-program "echo" '("hello" "world") :output :string)
-                                          (list status (string-right-trim (list #\Newline) output))))
-(check 'run-program-status 3 (run-program "sh" '("-c" "exit 3")))
-(check 'run-program-input "ABC" (nth-value 1 (run-program "tr" '("a-z" "A-Z") :input "abc" :output :string)))
+;;; Processes and sockets. Output is compared without its line ending, LF or
+;;; CR LF.
+(defun %trim-line-ending (string) (string-right-trim (list #\Return #\Newline) string))
+(check 'run-program '(0 "hello world")
+       (multiple-value-bind (status output)
+           (if (%host-windows-p)
+               (run-program "cmd" '("/c" "echo hello world") :output :string)
+               (run-program "echo" '("hello" "world") :output :string))
+         (list status (%trim-line-ending output))))
+(check 'run-program-status 3
+       (if (%host-windows-p) (run-program "cmd" '("/c" "exit 3")) (run-program "sh" '("-c" "exit 3"))))
+(check 'run-program-input (if (%host-windows-p) "abc" "ABC")
+       (%trim-line-ending
+        (nth-value 1 (if (%host-windows-p)
+                         (run-program "findstr" '("b") :input "abc" :output :string)
+                         (run-program "tr" '("a-z" "A-Z") :input "abc" :output :string)))))
 (check 'sockets "hello over TCP"
        (let* ((listener (socket-listen "127.0.0.1" 0))
               (client (socket-connect "localhost" (%socket-local-port listener)))

@@ -72,7 +72,7 @@ its output, and return true when its exit status is 0."
   "Return the pathname of the file NAME of this repository."
   (merge-pathnames name (uiop:getcwd)))
 
-(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/99-image.lisp")
+(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/04-sequences.lisp" "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun core-boot-parts (table)

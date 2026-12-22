@@ -109,6 +109,53 @@
 (check 'double-bignum t (= (float (expt 2 70)) (expt 2 70)))
 (check 'double-mixed t (< 1 (/ (float 3) 2) 2))
 
+;;; Characters
+(check 'char-code '(65 #\a t nil) (list (char-code #\A) (char-downcase #\A) (char< #\a #\b #\c) (char= #\a #\b)))
+(check 'digit-char-p '(7 15 nil) (list (digit-char-p #\7) (digit-char-p #\f 16) (digit-char-p #\g 16)))
+
+;;; Lists
+(check 'member-key '(2 3) (member 2 '(1 2 3)))
+(check 'member-test '((b . 2)) (member "b" '((b . 2)) :key (lambda (p) (symbol-name (car p))) :test #'string-equal))
+(check 'assoc '(b . 2) (assoc 'b '((a . 1) (b . 2))))
+(check 'mapcar-variadic '(5 7 9) (mapcar #'+ '(1 2 3) '(4 5 6 7)))
+(check 'mapcan '(1 1 2 2) (mapcan (lambda (x) (list x x)) '(1 2)))
+(check 'nconc '(1 2 3 4) (nconc (list 1 2) nil (list 3) (list 4)))
+(check 'last-butlast '((3) (1 2)) (list (last '(1 2 3)) (butlast '(1 2 3))))
+(check 'set-ops '((1 2 3) (2) (1)) (list (sort (union '(1 2) '(2 3)) #'<) (intersection '(1 2) '(2 3)) (set-difference '(1 2) '(2 3))))
+(check 'getf 2 (getf '(:a 1 :b 2) :b))
+(check 'list-length '(3 nil) (list (list-length '(1 2 3)) (let ((l (list 1 2))) (setf (cdr (cdr l)) l) (list-length l))))
+
+;;; Vectors and strings
+(check 'vector '(3 2) (let ((v (vector 1 2 3))) (list (length v) (aref v 1))))
+(check 'setf-aref 9 (let ((v (make-array 3 :initial-element 0))) (setf (aref v 2) 9) (aref v 2)))
+(check 'make-string "aaa" (make-string 3 :initial-element #\a))
+(check 'setf-char "abd" (let ((s (copy-seq "abc"))) (setf (char s 2) #\d) s))
+(check 'string-ops '("ABC" "abc" t 1) (list (string-upcase "abc") (string-downcase 'abc) (string= "abc" "abc") (string< "abc" "acb")))
+(check 'string-trim "ab" (string-trim (list (code-char 32)) "  ab "))
+(check 'subseq '("bc" (2 3) "c") (list (subseq "abcd" 1 3) (subseq '(1 2 3) 1) (subseq "abc" 2)))
+(check 'concatenate '("abcd" (1 2 3)) (list (concatenate 'string "ab" "cd") (concatenate 'list '(1) (vector 2 3))))
+(check 'reverse '("cba" (3 2 1)) (list (reverse "abc") (reverse '(1 2 3))))
+(check 'map '("BCD" (2 4)) (list (map 'string (lambda (c) (code-char (+ 1 (char-code c)))) "ABC") (map 'list #'+ '(1 2) '(1 2))))
+(check 'reduce '(10 (3 2 1)) (list (reduce #'+ '(1 2 3 4)) (reduce (lambda (a b) (cons b a)) '(1 2 3) :initial-value nil)))
+(check 'find-position '(3 2 nil 1) (list (find 3 '(1 2 3)) (position #\c "abc") (position 9 '(1 2)) (position-if #'evenp '(1 2 3))))
+(check 'count-remove '(2 (1 3) "ac") (list (count 1 '(1 2 1)) (remove 2 '(1 2 3)) (remove #\b "abc")))
+(check 'remove-duplicates '(1 2 3) (remove-duplicates '(1 2 1 3 2)))
+(check 'sort '((1 2 3 5) "abc") (list (sort (list 3 1 5 2) #'<) (sort (copy-seq "cba") #'char<)))
+(check 'sort-stable '((1 . a) (1 . b) (2 . c)) (sort (list '(2 . c) '(1 . a) '(1 . b)) #'< :key #'car))
+(check 'search '(2 nil) (list (search "cd" "abcd") (search '(9) '(1 2))))
+(check 'some-every '(t nil t) (list (some #'evenp '(1 2)) (every #'evenp '(1 2)) (every #'< '(1 2) '(2 3))))
+(check 'equal '(t nil t) (list (equal "ab" "ab") (equal "ab" "AB") (equalp "ab" "AB")))
+(check 'coerce '((#\a #\b) "ab") (list (coerce "ab" 'list) (coerce '(#\a #\b) 'string)))
+
+;;; Hash tables
+(check 'hash-eql '(2 t nil nil) (let ((h (make-hash-table))) (setf (gethash 'a h) 1) (setf (gethash 'a h) 2)
+                                  (list (gethash 'a h) (nth-value 1 (gethash 'a h)) (gethash 'b h) (nth-value 1 (gethash 'b h)))))
+(check 'hash-equal 7 (let ((h (make-hash-table :test 'equal))) (setf (gethash "key" h) 7) (gethash (copy-seq "key") h)))
+(check 'hash-many 1000 (let ((h (make-hash-table))) (dotimes (i 1000) (setf (gethash i h) (* i i))) (hash-table-count h)))
+(check 'hash-many-value 998001 (let ((h (make-hash-table))) (dotimes (i 1000) (setf (gethash i h) (* i i))) (gethash 999 h)))
+(check 'remhash '(t 0) (let ((h (make-hash-table))) (setf (gethash 1 h) 1) (list (remhash 1 h) (hash-table-count h))))
+(check 'maphash 6 (let ((h (make-hash-table)) (s 0)) (dotimes (i 4) (setf (gethash i h) i)) (maphash (lambda (k v) (setq s (+ s v))) h) s))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

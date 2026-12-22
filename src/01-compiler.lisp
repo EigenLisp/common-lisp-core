@@ -948,13 +948,15 @@
         (generate protected function :effect)
         (progn (generate protected function :multiple)
                (emit function '(push-values) 0)))
-    (emit function '(unwind-protect-close) 0)
+    ;; The cleanup starts with the record that CONTINUE-UNWIND pops.
+    (emit function '(unwind-protect-close) 1)
     (pop-dynamic function)
     (emit-label function cleanup-label)
     (generate cleanup function :effect)
-    (emit function '(continue-unwind) 0)
-    (unless (eq inner :effect) (emit function '(pop-values) 0))
-    (finish-multiple function inner)
+    (emit function '(continue-unwind) -1)
+    (unless (eq inner :effect)
+      (emit function '(pop-values) 0)
+      (finish-multiple function inner))
     (finish-inner function context)))
 
 (defun generate-multiple-value-call (callee arguments function context)
@@ -996,8 +998,9 @@
     (emit function '(call 1) -1)
     (emit function '(drop) -1)
     (pop-dynamic function)
-    (unless (eq inner :effect) (emit function '(pop-values) 0))
-    (finish-multiple function inner)
+    (unless (eq inner :effect)
+      (emit function '(pop-values) 0)
+      (finish-multiple function inner))
     (finish-inner function context)))
 
 ;;; Parameters

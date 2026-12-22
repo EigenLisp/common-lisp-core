@@ -1,0 +1,559 @@
+;;;; 08-clos.lisp
+;;;; Types and a minimal CLOS.
+;;;;
+;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+;;;;
+;;;; Classes, DEFCLASS, MAKE-INSTANCE, SLOT-VALUE, DEFGENERIC and DEFMETHOD
+;;;; under standard method combination, with :BEFORE, :AFTER and :AROUND
+;;;; methods, CALL-NEXT-METHOD and EQL specializers. There is no metaobject
+;;;; protocol: classes, generic functions and methods are structures of Core,
+;;;; not instances whose behavior can be specialized. A redefined class does not
+;;;; update the instances of its earlier definition.
+;;;;
+;;;; An instance is an object with the widetag #x7F whose first slot holds its
+;;;; class, followed by its slots. A class is a structure of type CLASS: its
+;;;; name, its direct superclasses, its class precedence list, its effective
+;;;; slots, its default initargs, and whether it is built in.
+
+(defvar *classes* (make-hash-table :test 'eq) "The classes, by name.")
+
+(defun %make-class (name superclasses slots default-initargs built-in)
+  (let ((class (%make-structure 'class 6)))
+    (%structure-set class 0 name)
+    (%structure-set class 1 superclasses)
+    (%structure-set class 2 nil)
+    (%structure-set class 3 slots)
+    (%structure-set class 4 default-initargs)
+    (%structure-set class 5 built-in)
+    class))
+(defun %class-p (object) (eq (%structure-type object) 'class))
+(defun class-name (class) (%structure-ref class 0))
+(defun class-direct-superclasses (class) (%structure-ref class 1))
+(defun class-precedence-list (class) (%structure-ref class 2))
+(defun %class-slots (class) (%structure-ref class 3))
+(defun %class-default-initargs (class) (%structure-ref class 4))
+(defun %built-in-class-p (class) (%structure-ref class 5))
+
+(defun find-class (name &optional (errorp t) environment)
+  "The class named NAME; NIL or an error when there is none."
+  (or (gethash name *classes*)
+      (if errorp (error "No class named" name) nil)))
+(%set-setf-expander 'find-class
+                    (lambda (arguments value) `(%set-find-class ,(car arguments) ,value)))
+(defun %set-find-class (name class) (setf (gethash name *classes*) class))
+
+;;; The class precedence list, by the algorithm of CLHS 4.3.5: a topological
+;;; sort of the classes under the local precedence orders, choosing among
+;;; candidates the one with a direct subclass rightmost in the list so far.
+(defun %compute-class-precedence-list (class)
+  (let* ((classes (%superclass-closure class))
+         (constraints (mapcan (lambda (c)
+                                (let ((order (cons c (class-direct-superclasses c))))
+                                  (mapcar #'list order (cdr order))))
+                              classes))
+         (result nil))
+    (loop
+      (when (null classes) (return (nreverse result)))
+      (let ((candidates (remove-if (lambda (c) (find c constraints :key #'cadr)) classes)))
+        (when (null candidates)
+          (error "Inconsistent class precedence for" (class-name class)))
+        (let ((chosen (if (null (cdr candidates))
+                          (car candidates)
+                          (or (dolist (c result nil)
+                                (let ((found (find-if (lambda (candidate)
+                                                        (member candidate (class-direct-superclasses c)))
+                                                      candidates)))
+                                  (when found (return found))))
+                              (car candidates)))))
+          (push chosen result)
+          (setq classes (remove chosen classes))
+          (setq constraints (remove-if (lambda (pair) (eq (car pair) chosen)) constraints)))))))
+(defun %superclass-closure (class)
+  (let ((result nil))
+    (labels ((walk (c) (unless (member c result) (push c result) (mapc #'walk (class-direct-superclasses c)))))
+      (walk class))
+    (nreverse result)))
+
+;;; Slot definitions: lists (NAME INITARGS INITFUNCTION).
+(defun %slot-name (slot) (first slot))
+(defun %slot-initargs (slot) (second slot))
+(defun %slot-initfunction (slot) (third slot))
+
+;;; The effective slots of a class from its direct slots and those of its
+;;; superclasses: each name once, initargs combined, the most specific
+;;; initialization form.
+(defun %compute-slots (class direct-slots)
+  (let ((slots nil))
+    (dolist (c (reverse (cdr (class-precedence-list class))))
+      (dolist (slot (%class-direct-slots c)) (setq slots (%merge-slot slots slot))))
+    (dolist (slot direct-slots) (setq slots (%merge-slot slots slot)))
+    slots))
+(defun %merge-slot (slots slot)
+  (let ((existing (assoc (%slot-name slot) slots)))
+    (if existing
+        (substitute (list (%slot-name slot)
+                          (union (%slot-initargs slot) (%slot-initargs existing))
+                          (or (%slot-initfunction slot) (%slot-initfunction existing)))
+                    existing slots :test #'eq)
+        (append slots (list slot)))))
+(defun %class-direct-slots (class) (get (class-name class) '%direct-slots))
+
+(defun %ensure-class (name superclass-names direct-slots default-initargs)
+  (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
+         (class (%make-class name superclasses nil default-initargs nil)))
+    (setf (get name '%direct-slots) direct-slots)
+    (%structure-set class 2 (%compute-class-precedence-list class))
+    (%structure-set class 3 (%compute-slots class direct-slots))
+    (%structure-set class 4 (append default-initargs
+                                    (mapcan (lambda (c) (copy-list (%class-default-initargs c)))
+                                            (cdr (class-precedence-list class)))))
+    (setf (find-class name) class)))
+
+(defun %define-built-in-class (name superclass-names)
+  (let ((class (%make-class name (mapcar #'find-class superclass-names) nil nil t)))
+    (%structure-set class 2 (%compute-class-precedence-list class))
+    (setf (find-class name) class)))
+
+(%define-built-in-class 't nil)
+(dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
+                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class t)
+                 (generic-function function) (method t)
+                 (real number) (rational real) (integer rational) (fixnum integer) (bignum integer)
+                 (float real) (double-float float)
+                 (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
+                 (keyword symbol) (simple-vector vector) (string vector)))
+  (%define-built-in-class (first entry) (rest entry)))
+
+;;; Instances
+
+(defun %instance-p (object) (%class-p (%structure-type object)))
+(defun %instance-class (instance) (%object-ref instance 0))
+
+(defun class-of (object)
+  "The class of OBJECT."
+  (find-class
+   (cond ((%instance-p object) (return-from class-of (%instance-class object)))
+         ((fixnump object) 'fixnum)
+         ((bignump object) 'bignum)
+         ((double-float-p object) 'double-float)
+         ((characterp object) 'character)
+         ((null object) 'null)
+         ((keywordp object) 'keyword)
+         ((symbolp object) 'symbol)
+         ((consp object) 'cons)
+         ((stringp object) 'string)
+         ((simple-vector-p object) 'simple-vector)
+         ((vectorp object) 'vector)
+         ((functionp object) (if (%generic-function-record object) 'generic-function 'function))
+         ((hash-table-p object) 'hash-table)
+         ((packagep object) 'package)
+         ((streamp object) 'stream)
+         ((%class-p object) 'class)
+         ((%structure-p object) 'structure-object)
+         (t 't))))
+
+(defun %slot-index (instance name)
+  (let ((position (position name (%class-slots (%instance-class instance)) :key #'%slot-name)))
+    (if position
+        (+ position 1)
+        (error "No slot named" (list name 'in (class-name (%instance-class instance)))))))
+
+(defun slot-value (instance name)
+  (let ((value (%object-ref instance (%slot-index instance name))))
+    (if (eq value (%unbound))
+        (error "The slot is unbound:" (list name 'in (class-name (%instance-class instance))))
+        value)))
+(defun %set-slot-value (instance name value) (%object-set instance (%slot-index instance name) value) value)
+(%set-setf-expander 'slot-value
+                    (lambda (arguments value) `(%set-slot-value ,@arguments ,value)))
+(defun slot-boundp (instance name) (not (eq (%object-ref instance (%slot-index instance name)) (%unbound))))
+(defun slot-makunbound (instance name) (%object-set instance (%slot-index instance name) (%unbound)) instance)
+(defun slot-exists-p (instance name)
+  (and (%instance-p instance) (find name (%class-slots (%instance-class instance)) :key #'%slot-name) t))
+
+(defun allocate-instance (class &rest initargs)
+  (let* ((count (length (%class-slots class)))
+         (instance (%allocate-object 127 (+ count 1) (+ count 1))))
+    (%object-set instance 0 class)
+    (dotimes (i count instance) (%object-set instance (+ i 1) (%unbound)))))
+
+;;; Types
+
+(defun deftype-expander (name) (get name '%type-expander))
+(defmacro deftype (name lambda-list &body body)
+  "Defines the type NAME as an abbreviation for the type that BODY returns."
+  `(progn (setf (get ',name '%type-expander) ,(%macro-expander name lambda-list body)) ',name))
+
+(defun typep (object type &optional environment)
+  "True when OBJECT is of TYPE."
+  (let ((name (if (consp type) (car type) type))
+        (arguments (if (consp type) (cdr type) nil)))
+    (case name
+      ((t) t)
+      ((nil) nil)
+      ((and) (every (lambda (type) (typep object type)) arguments))
+      ((or) (some (lambda (type) (typep object type)) arguments))
+      ((not) (not (typep object (car arguments))))
+      ((member) (and (member object arguments) t))
+      ((eql) (eql object (car arguments)))
+      ((satisfies) (and (funcall (car arguments) object) t))
+      ((atom) (atom object))
+      ((boolean) (or (eq object t) (eq object nil)))
+      ((bit) (or (eql object 0) (eql object 1)))
+      ((integer) (and (integerp object) (%in-range-p object arguments)))
+      ((float double-float single-float short-float long-float)
+       (and (double-float-p object) (%in-range-p object arguments)))
+      ((real) (and (realp object) (%in-range-p object arguments)))
+      ((rational) (and (integerp object) (%in-range-p object arguments)))
+      ((mod) (and (integerp object) (<= 0 object) (< object (car arguments))))
+      ((unsigned-byte)
+       (and (integerp object) (<= 0 object)
+            (or (null arguments) (eq (car arguments) '*) (< object (ash 1 (car arguments))))))
+      ((signed-byte)
+       (and (integerp object)
+            (or (null arguments) (eq (car arguments) '*)
+                (let ((limit (ash 1 (- (car arguments) 1)))) (and (<= (- limit) object) (< object limit))))))
+      ((simple-array array simple-string base-string simple-base-string)
+       (if (member name '(simple-string base-string simple-base-string)) (stringp object) (vectorp object)))
+      ((standard-char base-char) (characterp object))
+      ((complex ratio) nil)
+      ((compiled-function) (functionp object))
+      (t (let ((expander (deftype-expander name)))
+           (cond (expander (typep object (funcall expander (if (consp type) type (list type)) nil)))
+                 ((find-class name nil)
+                  (and (member (find-class name) (class-precedence-list (class-of object))) t))
+                 ((eq (%structure-type object) name) t)
+                 (t (error "Unknown type specifier:" type))))))))
+
+(defun %in-range-p (number arguments)
+  (let ((low (if arguments (first arguments) '*))
+        (high (if (cdr arguments) (second arguments) '*)))
+    (and (cond ((eq low '*) t) ((consp low) (> number (car low))) (t (>= number low)))
+         (cond ((eq high '*) t) ((consp high) (< number (car high))) (t (<= number high))))))
+
+(defun type-of (object)
+  (let ((name (class-name (class-of object))))
+    (case name
+      ((null) 'null)
+      ((keyword) 'keyword)
+      ((string) (list 'simple-string (length object)))
+      ((simple-vector) (list 'simple-vector (length object)))
+      ((structure-object) (%structure-type object))
+      (t name))))
+
+(defun subtypep (type-1 type-2 &optional environment)
+  "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined;
+determined only when both name classes, or TYPE-2 is T."
+  (cond ((eq type-2 t) (values t t))
+        ((equal type-1 type-2) (values t t))
+        ((and (symbolp type-1) (symbolp type-2) (find-class type-1 nil) (find-class type-2 nil))
+         (values (and (member (find-class type-2) (class-precedence-list (find-class type-1))) t) t))
+        (t (values nil nil))))
+
+(defmacro typecase (key &rest clauses)
+  (let ((value (gensym "KEY")))
+    `(let ((,value ,key))
+       (cond ,@(mapcar (lambda (clause)
+                         (if (member (car clause) '(t otherwise))
+                             `(t ,@(cdr clause))
+                             `((typep ,value ',(car clause)) ,@(cdr clause))))
+                       clauses)))))
+(defmacro etypecase (key &rest clauses)
+  (let ((value (gensym "KEY")))
+    `(let ((,value ,key))
+       (typecase ,value ,@clauses (t (error "No ETYPECASE clause matches" ,value))))))
+
+;;; Generic functions
+
+;;; A generic function is a closure that dispatches through its record, a
+;;; structure of type GENERIC-FUNCTION: its name, its lambda list, its methods
+;;; and the number of its required parameters.
+(defvar *generic-functions* (make-hash-table :test 'equal))
+(defvar *generic-function-records* nil "Pairs of a generic function and its record.")
+
+(defun %generic-function-record (function)
+  (cdr (assoc function *generic-function-records* :test #'eq)))
+
+(defun %required-count (lambda-list)
+  (or (position-if (lambda (x) (member x *lambda-list-keywords*)) lambda-list) (length lambda-list)))
+
+(defun %fdefinition (name)
+  (if (consp name) (get (cadr name) 'setf-function) (and (fboundp name) (symbol-function name))))
+(defun %set-fdefinition (name function)
+  (if (consp name) (%set-setf-function (cadr name) function) (fset name function)))
+
+(defun ensure-generic-function (name &key lambda-list)
+  "The generic function NAME, made when it does not exist."
+  (or (gethash name *generic-functions*)
+      (let ((record (%make-structure 'generic-function 3)))
+        (%structure-set record 0 name)
+        (%structure-set record 1 lambda-list)
+        (%structure-set record 2 nil)
+        (let ((function (lambda (&rest arguments) (%dispatch record arguments))))
+          (push (cons function record) *generic-function-records*)
+          (%set-fdefinition name function)
+          (setf (gethash name *generic-functions*) record)))))
+
+(defun %generic-function-methods (record) (%structure-ref record 2))
+
+;;; Methods: structures of type METHOD holding the qualifiers, the
+;;; specializers (classes, or lists (EQL object)) and the method function, a
+;;; function of the arguments and the list of next methods.
+(defun %make-method (qualifiers specializers function)
+  (let ((method (%make-structure 'method 3)))
+    (%structure-set method 0 qualifiers)
+    (%structure-set method 1 specializers)
+    (%structure-set method 2 function)
+    method))
+(defun %method-qualifiers (method) (%structure-ref method 0))
+(defun %method-specializers (method) (%structure-ref method 1))
+(defun %method-function (method) (%structure-ref method 2))
+
+(defun %add-method (record method)
+  (%structure-set record 2
+                  (cons method
+                        (remove-if (lambda (m)
+                                     (and (equal (%method-qualifiers m) (%method-qualifiers method))
+                                          (equal (%method-specializers m) (%method-specializers method))))
+                                   (%generic-function-methods record))))
+  method)
+
+(defun %specializer-matches-p (specializer argument)
+  (if (consp specializer)
+      (eql argument (cadr specializer))
+      (member specializer (class-precedence-list (class-of argument)))))
+
+;;; True when method A is more specific than method B for the classes of the
+;;; arguments.
+(defun %more-specific-p (a b arguments)
+  (loop
+        (let ((sa (pop a)) (sb (pop b)) (argument (pop arguments)))
+          (cond ((null sa) (return nil))
+                ((eq sa sb))
+                ((consp sa) (return t))
+                ((consp sb) (return nil))
+                (t (let ((cpl (class-precedence-list (class-of argument))))
+                     (return (< (position sa cpl) (position sb cpl)))))))))
+
+(defun %applicable-methods (record arguments)
+  (let ((required (%required-count (%structure-ref record 1))))
+    (when (< (length arguments) required)
+      (error "Too few arguments to the generic function" (%structure-ref record 0)))
+    (let ((required-arguments (subseq arguments 0 required)))
+      (sort (remove-if-not (lambda (method)
+                             (every #'%specializer-matches-p (%method-specializers method) required-arguments))
+                           (%generic-function-methods record))
+            (lambda (a b) (%more-specific-p (%method-specializers a) (%method-specializers b)
+                                            required-arguments))))))
+
+(defun %call-method (method arguments next-methods)
+  (funcall (%method-function method) arguments next-methods))
+
+;;; Standard method combination.
+(defun %dispatch (record arguments)
+  (let* ((methods (%applicable-methods record arguments))
+         (primaries (remove-if-not (lambda (m) (null (%method-qualifiers m))) methods))
+         (befores (remove-if-not (lambda (m) (equal (%method-qualifiers m) '(:before))) methods))
+         (afters (reverse (remove-if-not (lambda (m) (equal (%method-qualifiers m) '(:after))) methods)))
+         (arounds (remove-if-not (lambda (m) (equal (%method-qualifiers m) '(:around))) methods)))
+    (when (null primaries)
+      (error "No applicable method of the generic function" (list (%structure-ref record 0) arguments)))
+    (let ((inner (%make-method
+                  nil nil
+                  (lambda (arguments next-methods)
+                    (dolist (method befores) (%call-method method arguments nil))
+                    (multiple-value-prog1
+                        (%call-method (car primaries) arguments (cdr primaries))
+                      (dolist (method afters) (%call-method method arguments nil)))))))
+      (if arounds
+          (%call-method (car arounds) arguments (append (cdr arounds) (list inner)))
+          (%call-method inner arguments nil)))))
+
+(defun %call-next-method (arguments next-methods)
+  (if next-methods
+      (%call-method (car next-methods) arguments (cdr next-methods))
+      (error "No next method")))
+
+;;; The parts of a DEFMETHOD form: qualifiers, the specialized lambda list and
+;;; the body.
+(defun %parse-defmethod (parts)
+  (let ((qualifiers nil))
+    (loop (if (listp (car parts)) (return) (push (pop parts) qualifiers)))
+    (values (nreverse qualifiers) (car parts) (cdr parts))))
+
+(defun %specializer-form (specializer)
+  (cond ((and (consp specializer) (eq (car specializer) 'eql)) `(list 'eql ,(cadr specializer)))
+        (t `(find-class ',specializer))))
+
+(defun %method-lambda-list (lambda-list)
+  "The lambda list of a method function: without specializers, and with
+&ALLOW-OTHER-KEYS when it has &KEY."
+  (let ((plain (mapcar (lambda (p) (if (and (consp p) (< (position p lambda-list) (%required-count lambda-list)))
+                                       (car p)
+                                       p))
+                       lambda-list)))
+    (if (and (member '&key plain) (not (member '&allow-other-keys plain)))
+        (append plain '(&allow-other-keys))
+        plain)))
+
+(defmacro defmethod (name &rest parts)
+  (multiple-value-bind (qualifiers lambda-list body) (%parse-defmethod parts)
+    (let* ((required (subseq lambda-list 0 (%required-count lambda-list)))
+           (specializers (mapcar (lambda (p) (if (consp p) (cadr p) t)) required))
+           (arguments (gensym "ARGUMENTS"))
+           (next (gensym "NEXT"))
+           (parsed (%parse-body body t))
+           (block-name (if (consp name) (cadr name) name)))
+      `(progn
+         (ensure-generic-function ',name :lambda-list ',(%method-lambda-list lambda-list))
+         (%add-method
+          (gethash ',name *generic-functions*)
+          (%make-method ',qualifiers (list ,@(mapcar #'%specializer-form specializers))
+                        (lambda (,arguments ,next)
+                          (flet ((call-next-method (&rest arguments)
+                                   (%call-next-method (or arguments ,arguments) ,next))
+                                 (next-method-p () (not (null ,next))))
+                            (apply (lambda ,(%method-lambda-list lambda-list)
+                                     ,@(first parsed)
+                                     (block ,block-name ,@(third parsed)))
+                                   ,arguments)))))
+         ',name))))
+
+(defmacro defgeneric (name lambda-list &rest options)
+  `(progn (ensure-generic-function ',name :lambda-list ',lambda-list)
+          ,@(mapcar (lambda (option) `(defmethod ,name ,@(cdr option)))
+                    (remove-if-not (lambda (option) (eq (car option) :method)) options))
+          (%fdefinition ',name)))
+
+;;; Classes
+
+(defun %slot-specification (specification class-name)
+  "The slot definition form and the accessor methods of a slot specifier."
+  (let* ((specification (if (consp specification) specification (list specification)))
+         (name (car specification))
+         (options (cdr specification))
+         (initargs nil) (initform nil) (initform-p nil) (methods nil))
+    (do ((tail options (cddr tail)))
+        ((null tail))
+      (let ((option (car tail)) (value (cadr tail)))
+        (case option
+          ((:initarg) (push value initargs))
+          ((:initform) (setq initform value) (setq initform-p t))
+          ((:reader) (push `(defmethod ,value ((object ,class-name)) (slot-value object ',name)) methods))
+          ((:writer) (push `(defmethod ,value (new-value (object ,class-name))
+                              (setf (slot-value object ',name) new-value))
+                           methods))
+          ((:accessor)
+           (push `(defmethod ,value ((object ,class-name)) (slot-value object ',name)) methods)
+           (push `(defmethod (setf ,value) (new-value (object ,class-name))
+                    (setf (slot-value object ',name) new-value))
+                 methods))
+          ((:type :documentation :allocation) nil)
+          (t (error "Unsupported slot option:" option)))))
+    (values `(list ',name ',(nreverse initargs) ,(if initform-p `(lambda () ,initform) nil))
+            (nreverse methods))))
+
+(defmacro defclass (name superclasses slots &rest options)
+  "Defines the class NAME."
+  (let ((slot-forms nil) (methods nil))
+    (dolist (slot slots)
+      (multiple-value-bind (form slot-methods) (%slot-specification slot name)
+        (push form slot-forms)
+        (setq methods (append methods slot-methods))))
+    (let ((default-initargs (cdr (assoc :default-initargs options))))
+      `(progn
+         (%ensure-class ',name ',superclasses (list ,@(nreverse slot-forms))
+                        (list ,@(%default-initarg-forms default-initargs)))
+         ,@methods
+         (find-class ',name)))))
+(defun %default-initarg-forms (initargs)
+  (if (null initargs)
+      nil
+      (list* `',(car initargs) `(lambda () ,(cadr initargs)) (%default-initarg-forms (cddr initargs)))))
+
+(defun subst (new old tree &key key test)
+  (cond ((%test test old (%key key tree)) new)
+        ((consp tree) (cons (subst new old (car tree) :key key :test test)
+                            (subst new old (cdr tree) :key key :test test)))
+        (t tree)))
+
+;;; Initialization
+
+(defun %initialize-slots (instance initargs slot-names)
+  (dolist (slot (%class-slots (%instance-class instance)) instance)
+    (let* ((name (%slot-name slot))
+           (initarg (find-if (lambda (initarg) (not (eq (getf initargs initarg '%none) '%none)))
+                             (%slot-initargs slot))))
+      (cond (initarg (setf (slot-value instance name) (getf initargs initarg)))
+            ((and (not (slot-boundp instance name)) (%slot-initfunction slot)
+                  (or (eq slot-names t) (member name slot-names)))
+             (setf (slot-value instance name) (funcall (%slot-initfunction slot))))))))
+
+(defgeneric shared-initialize (instance slot-names &rest initargs &key &allow-other-keys))
+(defmethod shared-initialize ((instance t) slot-names &rest initargs)
+  (%initialize-slots instance initargs slot-names))
+(defgeneric initialize-instance (instance &rest initargs &key &allow-other-keys))
+(defmethod initialize-instance ((instance t) &rest initargs)
+  (apply #'shared-initialize instance t initargs))
+(defgeneric reinitialize-instance (instance &rest initargs &key &allow-other-keys))
+(defmethod reinitialize-instance ((instance t) &rest initargs)
+  (apply #'shared-initialize instance nil initargs))
+
+;;; The initargs with the default initargs of CLASS that INITARGS do not give.
+(defun %defaulted-initargs (class initargs)
+  (let ((result (copy-list initargs)) (defaults (%class-default-initargs class)))
+    (do ((tail defaults (cddr tail)))
+        ((null tail) result)
+      (when (eq (getf result (car tail) '%none) '%none)
+        (setq result (append result (list (car tail) (funcall (cadr tail)))))))))
+
+(defun make-instance (class &rest initargs)
+  "Makes and initializes an instance of CLASS, a class or its name."
+  (let ((class (if (symbolp class) (find-class class) class)))
+    (when (%built-in-class-p class) (error "Cannot make an instance of the built-in class" (class-name class)))
+    (let ((initargs (%defaulted-initargs class initargs)))
+      (let ((instance (allocate-instance class)))
+        (apply #'initialize-instance instance initargs)
+        instance))))
+
+;;; Slots by name, as variables
+
+(defmacro with-slots (slots instance &body body)
+  (let ((object (gensym "INSTANCE")))
+    `(let ((,object ,instance))
+       (symbol-macrolet ,(mapcar (lambda (slot)
+                                   (if (consp slot)
+                                       `(,(car slot) (slot-value ,object ',(cadr slot)))
+                                       `(,slot (slot-value ,object ',slot))))
+                                 slots)
+         ,@body))))
+
+(defmacro with-accessors (accessors instance &body body)
+  (let ((object (gensym "INSTANCE")))
+    `(let ((,object ,instance))
+       (symbol-macrolet ,(mapcar (lambda (entry) `(,(car entry) (,(cadr entry) ,object))) accessors)
+         ,@body))))
+
+;;; Printing
+
+(defmacro print-unreadable-object ((object stream &key type identity) &body body)
+  `(%print-unreadable ,object ,stream ,type ,(if body `(lambda () ,@body) nil)))
+(defun %print-unreadable (object stream type function)
+  (let ((stream (%output-stream stream)))
+    (write-string "#<" stream)
+    (when type (let ((*print-escape* t)) (prin1 (class-name (class-of object)) stream)))
+    (when (and type function) (write-char #\Space stream))
+    (when function (funcall function))
+    (write-string ">" stream)
+    nil))
+
+(defgeneric print-object (object stream))
+(defmethod print-object ((object t) stream)
+  (print-unreadable-object (object stream :type t :identity nil))
+  object)
+
+
+(defun %print-instance-hook (object stream)
+  (when (%instance-p object) (print-object object stream) t))
+(setq *print-object-hook* #'%print-instance-hook)
+

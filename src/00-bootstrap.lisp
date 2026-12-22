@@ -62,7 +62,6 @@
             (if (if (symbolp x) (if (eq x nil) nil (if (eq x t) nil t)) nil)
                 (list 'quote x)
                 x))))
-(%set-macro 'quasiquote (lambda (form environment) (%quasiquote (cadr form))))
 
 ;;; Property lists.
 (fset '%plist-get (lambda (plist key)
@@ -87,14 +86,15 @@
                        (%set-macro name expander)
                        (%put name 'macro-function expander)
                        name))
-(%set-macro 'defmacro
-            (lambda (form environment)
-              `(progn (%define-macro ',(cadr form)
-                                     (lambda (%form %environment)
-                                       (apply (lambda ,(%rest-lambda-list (caddr form))
-                                                ,@(cdddr form))
-                                              (cdr %form))))
-                      ',(cadr form))))
+(%define-macro (quote quasiquote) (lambda (form environment) (%quasiquote (cadr form))))
+(%define-macro (quote defmacro)
+               (lambda (form environment)
+                 `(progn (%define-macro ',(cadr form)
+                                        (lambda (%form %environment)
+                                          (apply (lambda ,(%rest-lambda-list (caddr form))
+                                                   ,@(cdddr form))
+                                                 (cdr %form))))
+                         ',(cadr form))))
 
 (defmacro defun (name parameters &body body)
   `(progn (fset ',name (lambda ,parameters ,@body)) ',name))

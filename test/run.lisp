@@ -72,19 +72,19 @@ its output, and return true when its exit status is 0."
   "Return the pathname of the file NAME of this repository."
   (merge-pathnames name (uiop:getcwd)))
 
-(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/04-sequences.lisp" "src/99-image.lisp")
+(defparameter *core-files* (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/04-sequences.lisp" "src/05-packages.lisp" "src/06-reader.lisp" "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun core-boot-parts (table)
   "Return the parts of the input of the kernel that boot Core, as boot.lisp
-describes, with the instruction table TABLE."
+describes, with the instruction table TABLE. The input that follows is read
+and compiled by Core."
   (let ((bootstrap (source-file "src/00-bootstrap.lisp"))
         (compiler (source-file "src/01-compiler.lisp")))
     (append (list bootstrap table compiler (source-file "src/boot.lisp")
                   "(%compile-forms)" bootstrap compiler ":end-of-source"
                   "(%compile-forms)")
-            (mapcar #'source-file *core-files*)
-            (list ":end-of-source"))))
+            (mapcar #'source-file *core-files*))))
 
 (defun main ()
   "Build the kernel, run the tests and exit with their status."

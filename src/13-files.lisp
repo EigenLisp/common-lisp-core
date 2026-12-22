@@ -271,7 +271,7 @@ Returns the exit status, and the output and error output collected."
   (multiple-value-bind (output-read output-write) (if (eq output :string) (%pipe) (values nil nil))
     (multiple-value-bind (error-read error-write) (if (eq error :string) (%pipe) (values nil nil))
       (multiple-value-bind (input-read input-write) (if (stringp input) (%pipe) (values nil nil))
-        (let* ((null (%open-file-descriptor "/dev/null" +o-rdwr+))
+        (let* ((null (%open-file-descriptor (%null-device) (logior +open-read+ +open-write+)))
                (pid (%spawn program arguments
                             :input (cond (input-read input-read) ((eq input t) nil) (t null))
                             :output (cond (output-write output-write) ((eq output t) nil) (t null))

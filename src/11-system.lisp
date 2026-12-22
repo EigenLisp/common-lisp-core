@@ -1,70 +1,26 @@
 ;;;; 11-system.lisp
-;;;; The interface to the operating system: Linux on x86-64.
+;;;; The interface to the operating system.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
-;;;; Every call of the operating system goes through the VLM instruction
-;;;; SYSTEM-CALL. The numbers of the calls and the layouts of their structures
-;;;; are those of Linux on x86-64. A call that fails returns a negated error
-;;;; number, which %CHECK-SYSTEM-CALL signals as an error.
+;;;; Core reaches the host through the instructions of the system interface of
+;;;; the VLM, each of which calls a routine of the operating-system layer of the
+;;;; kernel. An instruction that fails returns a negated error number of the
+;;;; host, which %CHECK-SYSTEM-RESULT signals as an error. Paths and other
+;;;; strings are passed as vectors of UTF-8 octets ended by a zero octet.
 
-(defconstant +sys-read+ 0)
-(defconstant +sys-write+ 1)
-(defconstant +sys-open+ 2)
-(defconstant +sys-close+ 3)
-(defconstant +sys-stat+ 4)
-(defconstant +sys-lseek+ 8)
-(defconstant +sys-pipe2+ 293)
-(defconstant +sys-nanosleep+ 35)
-(defconstant +sys-dup2+ 33)
-(defconstant +sys-getpid+ 39)
-(defconstant +sys-socket+ 41)
-(defconstant +sys-connect+ 42)
-(defconstant +sys-accept+ 43)
-(defconstant +sys-sendto+ 44)
-(defconstant +sys-recvfrom+ 45)
-(defconstant +sys-shutdown+ 48)
-(defconstant +sys-bind+ 49)
-(defconstant +sys-listen+ 50)
-(defconstant +sys-setsockopt+ 54)
-(defconstant +sys-fork+ 57)
-(defconstant +sys-execve+ 59)
-(defconstant +sys-exit+ 60)
-(defconstant +sys-wait4+ 61)
-(defconstant +sys-kill+ 62)
-(defconstant +sys-getcwd+ 79)
-(defconstant +sys-chdir+ 80)
-(defconstant +sys-rename+ 82)
-(defconstant +sys-mkdir+ 83)
-(defconstant +sys-rmdir+ 84)
-(defconstant +sys-unlink+ 87)
-(defconstant +sys-getdents64+ 217)
-(defconstant +sys-clock-gettime+ 228)
+;;; Modes of opening, as bits: read, write, create, truncate, append, and
+;;; create only a new file.
+(defconstant +open-read+ 1)
+(defconstant +open-write+ 2)
+(defconstant +open-create+ 4)
+(defconstant +open-truncate+ 8)
+(defconstant +open-append+ 16)
+(defconstant +open-exclusive+ 32)
 
-(defconstant +o-rdonly+ 0)
-(defconstant +o-wronly+ 1)
-(defconstant +o-rdwr+ 2)
-(defconstant +o-creat+ 64)
-(defconstant +o-excl+ 128)
-(defconstant +o-trunc+ 512)
-(defconstant +o-append+ 1024)
-(defconstant +o-directory+ 65536)
-(defconstant +o-cloexec+ 524288)
+(defun %host-windows-p () (= (%os-host-system) 1))
 
-(defun %system-call (number &rest arguments)
-  "Calls the operating system with NUMBER and up to six ARGUMENTS; returns its
-result, negative on failure."
-  (destructuring-bind (&optional (a 0) (b 0) (c 0) (d 0) (e 0) (f 0)) arguments
-    (case (length arguments)
-      ((0) (%system-call-0 number))
-      ((1) (%system-call-1 number a))
-      ((2) (%system-call-2 number a b))
-      ((3) (%system-call-3 number a b c))
-      ((4) (%system-call-4 number a b c d))
-      ((5) (%system-call-5 number a b c d e))
-      (t (%system-call-6 number a b c d e f)))))
-
-(defvar *errno-names*
+(defvar *linux-error-messages*
   '((1 . "Operation not permitted") (2 . "No such file or directory") (3 . "No such process")
     (4 . "Interrupted system call") (5 . "Input/output error") (9 . "Bad file descriptor")
     (10 . "No child processes") (11 . "Resource temporarily unavailable") (12 . "Cannot allocate memory")
@@ -75,20 +31,29 @@ result, negative on failure."
     (113 . "No route to host"))
   "Messages of the error numbers of Linux.")
 
-(define-condition system-call-error (error)
-  ((call :initarg :call :reader system-call-error-call)
-   (errno :initarg :errno :reader system-call-error-errno))
+(defvar *windows-error-messages*
+  '((2 . "The system cannot find the file specified") (3 . "The system cannot find the path specified")
+    (5 . "Access is denied") (6 . "The handle is invalid") (32 . "The file is in use by another process")
+    (80 . "The file exists") (87 . "The parameter is incorrect") (183 . "The file already exists")
+    (10048 . "Address already in use") (10054 . "Connection reset by peer")
+    (10060 . "Connection timed out") (10061 . "Connection refused"))
+  "Messages of the error codes of Windows.")
+
+(define-condition operating-system-error (error)
+  ((operation :initarg :operation :reader operating-system-error-operation)
+   (code :initarg :code :reader operating-system-error-code))
   (:report (lambda (condition stream)
-             (format stream "~A failed: ~A (error ~D)." (system-call-error-call condition)
-                     (or (cdr (assoc (system-call-error-errno condition) *errno-names*)) "unknown error")
-                     (system-call-error-errno condition)))))
+             (let ((code (operating-system-error-code condition)))
+               (format stream "~A failed: ~A (error ~D)." (operating-system-error-operation condition)
+                       (or (cdr (assoc code (if (%host-windows-p) *windows-error-messages* *linux-error-messages*)))
+                           "unknown error")
+                       code)))))
 
-(defun %check-system-call (result call)
-  "RESULT, unless it is negative, when an error is signaled for CALL."
+(defun %check-system-result (result operation)
+  "RESULT, unless it is negative, when an error is signaled for OPERATION."
   (if (minusp result)
-      (error 'system-call-error :call call :errno (- result))
+      (error 'operating-system-error :operation operation :code (- result))
       result))
-
 ;;; Octets: strings are passed to the system as UTF-8, ended by a zero octet.
 
 (defun %string-octets (string &optional (terminate t))
@@ -124,108 +89,94 @@ result, negative on failure."
   (let ((value (%octets-ref octets index size)))
     (if (>= value (ash 1 (- (* 8 size) 1))) (- value (ash 1 (* 8 size))) value)))
 
+
 ;;; Files
 
-(defun %open-file-descriptor (path flags &optional (mode 420))
-  (%check-system-call (%system-call +sys-open+ (%string-octets path) (logior flags +o-cloexec+) mode)
-                      (format nil "open(~S)" path)))
-(defun %close-file-descriptor (descriptor) (%system-call +sys-close+ descriptor))
+(defun %open-file-descriptor (path mode)
+  "A descriptor of the file PATH opened in MODE, a combination of the bits
++OPEN-READ+ and the others."
+  (%check-system-result (%open-file (%string-octets path) mode) (format nil "Opening ~S" path)))
+(defun %close-file-descriptor (descriptor) (%close-file descriptor))
 
 (defun %read-into (descriptor buffer start count)
   "Reads at most COUNT octets from DESCRIPTOR into BUFFER at START; returns the
 number read, 0 at the end of the file."
-  (if (= start 0)
-      (%check-system-call (%system-call +sys-read+ descriptor buffer count) "read")
-      (let* ((temporary (%make-octet-buffer count))
-             (read (%check-system-call (%system-call +sys-read+ descriptor temporary count) "read")))
-        (replace buffer temporary :start1 start :end2 read)
-        read)))
+  (%check-system-result (%read-octets descriptor buffer start (+ start count)) "Reading"))
 
 (defun %write-all (descriptor octets)
   "Writes all of OCTETS to DESCRIPTOR."
   (let ((start 0) (length (length octets)))
     (loop (when (>= start length) (return length))
-          (let ((written (%check-system-call
-                          (%system-call +sys-write+ descriptor
-                                        (if (= start 0) octets (subseq octets start)) (- length start))
-                          "write")))
-            (setq start (+ start written))))))
+          (setq start (+ start (%check-system-result (%write-octets descriptor octets start length) "Writing"))))))
 
 (defun %file-position-of (descriptor &optional position)
-  (%system-call +sys-lseek+ descriptor (or position 0) (if position 0 1)))
+  (%os-file-seek descriptor (or position 0) (if position 0 1)))
 
 ;;; The status of a file: a list (KIND SIZE MODIFIED), KIND being :FILE,
-;;; :DIRECTORY or :OTHER; NIL when there is no such file.
+;;; :DIRECTORY or :OTHER and MODIFIED in nanoseconds since 1970; NIL when
+;;; there is no such file.
 (defun %file-status (path)
-  (let* ((buffer (%make-octet-buffer 144))
-         (result (%system-call +sys-stat+ (%string-octets path) buffer)))
-    (if (minusp result)
+  (let ((buffer (%make-octet-buffer 24)))
+    (if (minusp (%os-file-status (%string-octets path) buffer))
         nil
-        (let ((mode (%octets-ref buffer 24 4)))
-          (list (case (logand mode 61440) ((32768) :file) ((16384) :directory) (t :other))
-                (%octets-ref buffer 48 8)
-                (%octets-ref buffer 88 8))))))
+        (list (case (%octets-ref buffer 0 8) ((1) :file) ((2) :directory) (t :other))
+              (%octets-ref buffer 8 8)
+              (%octets-ref buffer 16 8)))))
 
 (defun %current-directory ()
   (let* ((buffer (%make-octet-buffer 4096))
-         (length (%check-system-call (%system-call +sys-getcwd+ buffer 4096) "getcwd")))
-    (%octets-string buffer 0 (- length 1))))
+         (length (%check-system-result (%os-current-directory buffer) "Reading the current directory")))
+    (%octets-string buffer 0 length)))
 
 (defun %directory-entries (path)
   "The names of the entries of the directory PATH, without . and .."
-  (let ((descriptor (%open-file-descriptor path (logior +o-rdonly+ +o-directory+)))
+  (let ((handle (%check-system-result (%os-open-directory (%string-octets path))
+                                      (format nil "Opening the directory ~S" path)))
         (buffer (%make-octet-buffer 8192))
         (names nil))
     (unwind-protect
-         (loop (let ((count (%check-system-call (%system-call +sys-getdents64+ descriptor buffer 8192)
-                                                "getdents64")))
+         (loop (let ((count (%check-system-result (%os-read-directory handle buffer) "Reading a directory"))
+                     (start 0))
                  (when (= count 0) (return))
-                 (let ((offset 0))
-                   (loop (when (>= offset count) (return))
-                         (let* ((length (%octets-ref buffer (+ offset 16) 2))
-                                (name-end (do ((j (+ offset 19) (+ j 1))) ((= (aref buffer j) 0) j)))
-                                (name (%octets-string buffer (+ offset 19) name-end)))
-                           (unless (member name '("." "..") :test #'string=) (push name names))
-                           (setq offset (+ offset length)))))))
-      (%close-file-descriptor descriptor))
+                 (dotimes (i count)
+                   (when (= (aref buffer i) 0)
+                     (let ((name (%octets-string buffer start i)))
+                       (unless (member name '("." "..") :test #'string=) (push name names)))
+                     (setq start (+ i 1))))))
+      (%os-close-directory handle))
     (nreverse names)))
 
-(defun %delete-file (path) (%check-system-call (%system-call +sys-unlink+ (%string-octets path)) "unlink"))
+(defun %delete-file (path)
+  (%check-system-result (%os-delete-file (%string-octets path)) (format nil "Deleting ~S" path)))
 (defun %rename-file (from to)
-  (%check-system-call (%system-call +sys-rename+ (%string-octets from) (%string-octets to)) "rename"))
+  (%check-system-result (%os-rename-file (%string-octets from) (%string-octets to))
+                        (format nil "Renaming ~S" from)))
 (defun %make-directory (path)
-  (let ((result (%system-call +sys-mkdir+ (%string-octets path) 493)))
-    (unless (= result -17) (%check-system-call result "mkdir"))))
-(defun %change-directory (path) (%check-system-call (%system-call +sys-chdir+ (%string-octets path)) "chdir"))
+  (let ((result (%os-make-directory (%string-octets path))))
+    (unless (%file-status path) (%check-system-result result (format nil "Making the directory ~S" path)))))
+(defun %change-directory (path)
+  (%check-system-result (%os-change-directory (%string-octets path)) (format nil "Changing to ~S" path)))
 
 ;;; Time
 
 (defun %clock (clock)
   "The time of CLOCK, 0 for real time or 1 for monotonic time, in
 nanoseconds."
-  (let ((buffer (%make-octet-buffer 16)))
-    (%check-system-call (%system-call +sys-clock-gettime+ clock buffer) "clock_gettime")
-    (+ (* (%octets-ref buffer 0 8) 1000000000) (%octets-ref buffer 8 8))))
+  (%os-clock clock))
 
 (defconstant internal-time-units-per-second 1000000)
 (defun get-internal-real-time () (floor (%clock 1) 1000))
 (defun get-internal-run-time () (floor (%clock 1) 1000))
-;;; Universal time counts seconds from 1900; Unix time from 1970.
+;;; Universal time counts seconds from 1900; the host's real time from 1970.
 (defun get-universal-time () (+ (floor (%clock 0) 1000000000) 2208988800))
 
-(defun sleep (seconds)
-  (let* ((nanoseconds (round (* seconds 1000000000)))
-         (buffer (%make-octet-buffer 16)))
-    (%octets-set buffer 0 8 (floor nanoseconds 1000000000))
-    (%octets-set buffer 8 8 (mod nanoseconds 1000000000))
-    (%system-call +sys-nanosleep+ buffer 0)
-    nil))
+(defun sleep (seconds) (%os-sleep (round (* seconds 1000000000))) nil)
 
 ;;; The environment of the process
 
 (defun %read-whole-file (path)
   "The octets of the file PATH, read to its end."
-  (let ((descriptor (%open-file-descriptor path +o-rdonly+))
+  (let ((descriptor (%open-file-descriptor path +open-read+))
         (chunks nil))
     (unwind-protect
          (loop (let* ((buffer (%make-octet-buffer 4096))
@@ -240,17 +191,24 @@ nanoseconds."
         (replace octets chunk :start1 start)
         (setq start (+ start (length chunk)))))))
 
-(defun %split-octets (octets)
-  "The strings of OCTETS separated by zero octets."
-  (let ((strings nil) (start 0))
-    (dotimes (i (length octets))
-      (when (= (aref octets i) 0)
-        (push (%octets-string octets start i) strings)
-        (setq start (+ i 1))))
-    (nreverse strings)))
+(defun %host-string (reader)
+  "The string that READER, a function of a vector of octets that returns the
+length of the string, copies to the vector."
+  (let* ((buffer (%make-octet-buffer 4096))
+         (length (funcall reader buffer)))
+    (when (> length 4096)
+      (setq buffer (%make-octet-buffer length))
+      (funcall reader buffer))
+    (%octets-string buffer 0 length)))
 
-(defun %command-line () (%split-octets (%read-whole-file "/proc/self/cmdline")))
-(defun %environment () (%split-octets (%read-whole-file "/proc/self/environ")))
+(defun %command-line ()
+  (let ((arguments nil))
+    (dotimes (i (%os-argument-count) (nreverse arguments))
+      (push (%host-string (lambda (buffer) (%os-argument i buffer))) arguments))))
+(defun %environment ()
+  (let ((entries nil))
+    (dotimes (i (%os-environment-count) (nreverse entries))
+      (push (%host-string (lambda (buffer) (%os-environment-entry i buffer))) entries))))
 (defun %getenv (name)
   (let ((prefix (concatenate 'string name "=")))
     (dolist (entry (%environment) nil)
@@ -261,101 +219,62 @@ nanoseconds."
 
 (defun %pipe ()
   "Makes a pipe; returns its descriptors for reading and for writing."
-  (let ((buffer (%make-octet-buffer 8)))
-    (%check-system-call (%system-call +sys-pipe2+ buffer +o-cloexec+) "pipe2")
-    (values (%octets-ref buffer 0 4) (%octets-ref buffer 4 4))))
+  (let ((buffer (%make-octet-buffer 16)))
+    (%check-system-result (%os-make-pipe buffer) "Making a pipe")
+    (values (%octets-ref buffer 0 8) (%octets-ref buffer 8 8))))
+
+(defun %null-device () (if (%host-windows-p) "NUL" "/dev/null"))
 
 (defun %search-path (program)
-  "The path of the executable PROGRAM: PROGRAM itself when it has a slash,
-otherwise the first match in the directories of PATH."
-  (if (find #\/ program)
+  "The path of the executable PROGRAM: PROGRAM itself when it names a
+directory, otherwise the first match in the directories of PATH."
+  (if (or (find #\/ program) (find #\\ program))
       program
-      (let ((path (or (%getenv "PATH") "/usr/bin:/bin")) (start 0))
-        (loop (let* ((end (or (position #\: path :start start) (length path)))
-                     (candidate (concatenate 'string (subseq path start end) "/" program)))
-                (when (eq (car (%file-status candidate)) :file) (return candidate))
+      (let* ((windows (%host-windows-p))
+             (separator (if windows #\; #\:))
+             (path (or (%getenv (if windows "Path" "PATH")) (%getenv "PATH") "/usr/bin:/bin"))
+             (start 0))
+        (loop (let* ((end (or (position separator path :start start) (length path)))
+                     (directory (subseq path start end)))
+                (dolist (suffix (if windows '(".exe" ".com" ".bat" "") '("")))
+                  (let ((candidate (concatenate 'string directory (if windows "\\" "/") program suffix)))
+                    (when (eq (car (%file-status candidate)) :file) (return-from %search-path candidate))))
                 (when (>= end (length path)) (return program))
                 (setq start (+ end 1)))))))
 
 (defun %spawn (program arguments &key input output error)
   "Runs PROGRAM with ARGUMENTS, strings, with the descriptors INPUT, OUTPUT and
-ERROR as its standard streams (NIL leaves the stream of this process); returns
+ERROR as its standard streams (NIL shares the stream of this process); returns
 the identifier of the process."
-  (let* ((path (%search-path program))
-         (argv (coerce (mapcar #'%string-octets (cons program arguments)) 'vector))
-         (envp (coerce (mapcar #'%string-octets (%environment)) 'vector))
-         (path-octets (%string-octets path))
-         (pid (%check-system-call (%system-call +sys-fork+) "fork")))
-    (if (= pid 0)
-        ;; In the child, a copy of this process until the program replaces it.
-        (progn
-          (when input (%system-call +sys-dup2+ input 0))
-          (when output (%system-call +sys-dup2+ output 1))
-          (when error (%system-call +sys-dup2+ error 2))
-          (%system-call +sys-execve+ path-octets argv envp)
-          (%system-call +sys-exit+ 127))
-        pid)))
+  (%check-system-result
+   (%os-spawn (%string-octets (%search-path program))
+              (coerce (mapcar #'%string-octets (cons program arguments)) 'vector)
+              (coerce (mapcar #'%string-octets (%environment)) 'vector)
+              (or input -1) (or output -1) (or error -1))
+   (format nil "Running ~S" program)))
 
 (defun %wait-process (pid)
-  "Waits for the process PID to end; returns its exit status, or 128 plus the
-number of the signal that ended it."
-  (let ((buffer (%make-octet-buffer 4)))
-    (%check-system-call (%system-call +sys-wait4+ pid buffer 0 0) "wait4")
-    (let ((status (%octets-ref buffer 0 4)))
-      (if (= (logand status 127) 0)
-          (logand (ash status -8) 255)
-          (+ 128 (logand status 127))))))
+  "Waits for the process PID to end; returns its exit status."
+  (%check-system-result (%os-wait-process pid) "Waiting for a process"))
 
-(defun %exit (status) (%system-call +sys-exit+ status))
+(defun %exit (status) (%halt status))
 
-;;; Sockets: IPv4 TCP.
+;;; Sockets: IPv4. An address is a list of four octets.
 
-(defconstant +af-inet+ 2)
-(defconstant +sock-stream+ 1)
-(defconstant +sock-dgram+ 2)
-
-(defun %socket-address (address port)
-  "A struct sockaddr_in for ADDRESS, a list of four octets, and PORT."
-  (let ((buffer (%make-octet-buffer 16)))
-    (%octets-set buffer 0 2 +af-inet+)
-    (setf (aref buffer 2) (ash port -8))
-    (setf (aref buffer 3) (logand port 255))
-    (dotimes (i 4) (setf (aref buffer (+ 4 i)) (nth i address)))
-    buffer))
-
-(defun %make-socket (&optional (type +sock-stream+))
-  (%check-system-call (%system-call +sys-socket+ +af-inet+ (logior type +o-cloexec+) 0) "socket"))
+(defun %address-octets (address) (%list-to-octets address))
 
 (defun %socket-connect (address port)
-  "A descriptor of a TCP connection to ADDRESS, a list of four octets, at PORT."
-  (let ((socket (%make-socket)))
-    (let ((result (%system-call +sys-connect+ socket (%socket-address address port) 16)))
-      (when (minusp result)
-        (%close-file-descriptor socket)
-        (%check-system-call result (format nil "connect to ~{~D~^.~}:~D" address port))))
-    socket))
+  "A descriptor of a TCP connection to ADDRESS at PORT."
+  (%check-system-result (%os-socket-connect (%address-octets address) port)
+                        (format nil "Connecting to ~{~D~^.~}:~D" address port)))
 
 (defun %socket-listen (address port &optional (backlog 16))
   "A descriptor of a TCP socket listening at ADDRESS and PORT."
-  (let ((socket (%make-socket))
-        (one (%make-octet-buffer 4)))
-    (%octets-set one 0 4 1)
-    ;; SOL_SOCKET and SO_REUSEADDR.
-    (%system-call +sys-setsockopt+ socket 1 2 one 4)
-    (%check-system-call (%system-call +sys-bind+ socket (%socket-address address port) 16) "bind")
-    (%check-system-call (%system-call +sys-listen+ socket backlog) "listen")
-    socket))
+  (%check-system-result (%os-socket-listen (%address-octets address) port backlog)
+                        (format nil "Listening at ~{~D~^.~}:~D" address port)))
 
-(defun %socket-accept (socket)
-  (%check-system-call (%system-call +sys-accept+ socket 0 0) "accept"))
-
-(defun %socket-local-port (socket)
-  "The port to which SOCKET is bound."
-  (let ((buffer (%make-octet-buffer 16)) (length (%make-octet-buffer 4)))
-    (%octets-set length 0 4 16)
-    ;; getsockname is call 51.
-    (%check-system-call (%system-call 51 socket buffer length) "getsockname")
-    (logior (ash (aref buffer 2) 8) (aref buffer 3))))
+(defun %socket-accept (socket) (%check-system-result (%os-socket-accept socket) "Accepting a connection"))
+(defun %socket-local-port (socket) (%check-system-result (%os-socket-local-port socket) "Reading a port"))
 
 ;;; Names of hosts: dotted addresses, localhost, /etc/hosts, then the first
 ;;; name server of /etc/resolv.conf over UDP.
@@ -408,12 +327,12 @@ number of the signal that ended it."
                        (return (%parse-dotted-address (cadr fields)))))))))
     (when server
       (let ((query (%dns-question name))
-            (socket (%make-socket +sock-dgram+))
+            (socket (%check-system-result (%os-udp-socket) "Making a UDP socket"))
             (answer (%make-octet-buffer 512)))
         (unwind-protect
              (progn
-               (%system-call +sys-sendto+ socket query (length query) 0 (%socket-address server 53) 16)
-               (let ((count (%system-call +sys-recvfrom+ socket answer 512 0 0 0)))
+               (%os-send-to socket query (%address-octets server) 53)
+               (let ((count (%os-receive socket answer)))
                  (and (> count 12) (%dns-first-address answer count))))
           (%close-file-descriptor socket))))))
 

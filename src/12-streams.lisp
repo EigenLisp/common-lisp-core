@@ -217,19 +217,19 @@ it in place of a newline."
   "A stream to the file PATH, or NIL, as OPEN describes."
   (let* ((status (%file-status path))
          (writing (member direction '(:output :io)))
-         (access (case direction ((:input :probe) +o-rdonly+) ((:output) +o-wronly+) (t +o-rdwr+)))
+         (access (case direction ((:input :probe) +open-read+) ((:output) +open-write+) (t (logior +open-read+ +open-write+))))
          (flags (cond ((null status)
                        (case if-does-not-exist
                          ((:error) (error 'file-error :pathname path))
                          ((nil) (return-from %open-file-stream nil))
-                         (t +o-creat+)))
+                         (t +open-create+)))
                       ((not writing) 0)
                       (t (case if-exists
                            ((:error) (error 'file-error :pathname path))
                            ((nil) (return-from %open-file-stream nil))
                            ((:overwrite) 0)
-                           ((:append) +o-append+)
-                           (t +o-trunc+))))))
+                           ((:append) +open-append+)
+                           (t +open-truncate+))))))
     (let ((stream (%make-stream :fd :descriptor (%open-file-descriptor path (logior access flags))
                                     :direction (if (eq direction :probe) :input direction)
                                     :pathname path :element-type element-type)))

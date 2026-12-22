@@ -312,7 +312,7 @@
 (check 'constantp '(t nil t) (list (constantp 1) (constantp 'x) (constantp :k)))
 
 ;;; Files and streams
-(defparameter *test-file* (format nil "/tmp/eigenlisp-test-~D.txt" (%system-call +sys-getpid+)))
+(defparameter *test-file* (format nil "/tmp/eigenlisp-test-~D.txt" (%clock 1)))
 (check 'write-read-file '("first line" "second λ line" nil)
        (progn (with-open-file (s *test-file* :direction :output :if-exists :supersede)
                 (write-line "first line" s) (write-string "second λ line" s))

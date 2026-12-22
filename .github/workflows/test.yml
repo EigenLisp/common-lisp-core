@@ -15,10 +15,10 @@ permissions:
   contents: read
 
 env:
-  # The revisions of the Metamachine and the VLM used. The proof of concept of
-  # Core depends on theirs until all are merged.
-  METAMACHINE_REF: proof-of-concept
-  VLM_REF: proof-of-concept
+  # The revisions of the Metamachine and the VLM used: their open pull
+  # requests, until merged.
+  METAMACHINE_REF: system-call-block
+  VLM_REF: system-interface
 
 jobs:
   sbcl:

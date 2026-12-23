@@ -6,7 +6,8 @@
 ;;;;
 ;;;; Each file is reported as it is loaded, LOADING, and each test as it starts
 ;;;; and ends, START then PASS or FAIL, so that a file or a test during which
-;;;; the kernel stops is known.
+;;;; the kernel stops is known. A test that fails is followed by REASON: the
+;;;; values RT reports that it returned, or what ended it.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
@@ -27,6 +28,28 @@
         (finish-output)
         (multiple-value-bind (count failed) (ansi-load name)
           (format t "~&LOADED ~A ~D ~D~%" name count failed))))))
+(defun ansi-one-line (text limit)
+  "TEXT on one line, with each run of whitespace as one space, cut to LIMIT
+characters."
+  (let ((out (make-string-output-stream)) (space nil) (count 0))
+    (dotimes (index (length text))
+      (let ((char (char text index)))
+        (cond ((member char '(#\Space #\Tab #\Newline #\Return)) (setq space t))
+              ((< count limit)
+               (when (and space (> count 0))
+                 (write-char #\Space out)
+                 (incf count))
+               (setq space nil)
+               (write-char char out)
+               (incf count)))))
+    (get-output-stream-string out)))
+
+(defun ansi-failure-reason (report)
+  "The part of RT's REPORT of a failed test that gives the values the test
+returned, on one line."
+  (let ((start (search "Actual value" report)))
+    (ansi-one-line (if start (subseq report start) report) 240)))
+
 (dolist (failure (reverse *ansi-load-failures*))
   (format t "~&LOAD-FAILURE ~A ~S ~A~%" (first failure) (second failure)
           (let ((message (or (third failure) "")))
@@ -45,10 +68,21 @@
         (finish-output)
         ;; A test that invokes ABORT, or a restart that ABORT stands for here,
         ;; ends itself as a failure, not the loop.
-        (let ((passed (restart-case (handler-case (funcall do-entry entry sink) (error () nil))
-                        (abort () :report "Abandon the test." nil))))
-          (get-output-stream-string sink)
+        (let* ((ended nil)
+               (passed (restart-case (handler-case (funcall do-entry entry sink)
+                                       (error (condition)
+                                         (setq ended (format nil "~A: ~A" (type-of condition)
+                                                             (handler-case (princ-to-string condition)
+                                                               (error () "?"))))
+                                         nil))
+                         (abort () :report "Abandon the test."
+                           (setq ended "the test invoked ABORT")
+                           nil)))
+               (report (get-output-stream-string sink)))
           (format t "~&~:[FAIL~;PASS~] ~A~%" passed name)
+          (unless passed
+            (format t "~&REASON ~A ~A~%" name
+                    (if ended (ansi-one-line ended 240) (ansi-failure-reason report))))
           (finish-output))))))
 (format t "~&DONE~%")
 (%halt 0)

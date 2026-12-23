@@ -76,8 +76,10 @@ failed to load to RESULTS."
 
 (defun run-chapter (root chapter)
   "Runs the tests of CHAPTER; returns an alist from test names to :PASS, :FAIL
-or :STOPPED, the number of tests, and the load failures."
-  (let ((results nil) (total nil) (load-failures nil) (skipped-files nil))
+or :STOPPED and, for a failure, its reason; the number of tests; and the load
+failures."
+  (let ((results nil) (total nil) (load-failures nil) (skipped-files nil)
+        (reasons (make-hash-table :test #'equal)))
     (dotimes (attempt *attempts*)
       (let ((skip (mapcar #'car results)) (current nil) (done nil) (loading nil))
         (multiple-value-bind (lines status)
@@ -93,6 +95,9 @@ or :STOPPED, the number of tests, and the load failures."
                     ((string= word "LOADED") (setq loading nil))
                     ((string= word "PASS") (push (cons rest :pass) results) (setq current nil))
                     ((string= word "FAIL") (push (cons rest :fail) results) (setq current nil))
+                    ((string= word "REASON")
+                     (let ((space (position #\Space rest)))
+                       (when space (setf (gethash (subseq rest 0 space) reasons) (subseq rest (1+ space))))))
                     ((string= word "TESTS") (setq total (or total (parse-integer rest))))
                     ((and (string= word "LOAD-FAILURE") (null skip)) (push rest load-failures))
                     ((string= word "DONE") (setq done t)))))
@@ -107,7 +112,9 @@ or :STOPPED, the number of tests, and the load failures."
                          (format t "~&  ~A: the kernel stopped loading ~A (status ~A)~%" chapter loading status))
                 (t (format t "~&  ~A: the kernel stopped before the tests (status ~A)~%" chapter status)
                    (return))))))
-    (values (reverse results) (or total 0)
+    (values (mapcar (lambda (outcome) (list (car outcome) (cdr outcome) (gethash (car outcome) reasons)))
+                    (reverse results))
+            (or total 0)
             (append (reverse load-failures) (mapcar (lambda (file) (format nil "~A the kernel stopped loading the file" file)) skipped-files)))))
 
 (defun main (arguments)
@@ -124,9 +131,9 @@ or :STOPPED, the number of tests, and the load failures."
           (dolist (chapter (or chapters *chapters*))
             (format t "~&Chapter ~A~%" chapter)
             (multiple-value-bind (outcomes total load-failures) (run-chapter root chapter)
-              (let* ((passed (count :pass outcomes :key #'cdr))
-                     (failed (count :fail outcomes :key #'cdr))
-                     (stopped (count :stopped outcomes :key #'cdr))
+              (let* ((passed (count :pass outcomes :key #'second))
+                     (failed (count :fail outcomes :key #'second))
+                     (stopped (count :stopped outcomes :key #'second))
                      (not-run (max 0 (- total passed failed stopped)))
                      (row (list total passed failed stopped not-run (length load-failures))))
                 (setq sums (mapcar #'+ sums row))
@@ -136,8 +143,8 @@ or :STOPPED, the number of tests, and the load failures."
                 (with-open-file (out (merge-pathnames (format nil "~A.txt" chapter) results)
                                      :direction :output :if-exists :supersede)
                   (dolist (outcome outcomes)
-                    (unless (eq (cdr outcome) :pass)
-                      (format out "~A ~(~A~)~%" (car outcome) (cdr outcome))))
+                    (unless (eq (second outcome) :pass)
+                      (format out "~A ~(~A~)~@[ ~A~]~%" (first outcome) (second outcome) (third outcome))))
                   (dolist (failure load-failures)
                     (format out "not-loaded ~A~%" failure))))))
           (format summary "~&~24A~{ ~7D~}~%" "total" sums))))))

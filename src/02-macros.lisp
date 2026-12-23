@@ -54,9 +54,10 @@
   (let ((cell (%plist-cell (%object-ref (%check-symbol symbol) 3) indicator)))
     (if cell (car cell) default)))
 (defun fboundp (name)
+  "Whether NAME names a function, a macro or a special operator."
   (%check-function-name name)
   (if (symbolp name)
-      (functionp (%object-ref name 2))
+      (or (functionp (%object-ref name 2)) (and (get name (quote macro-function)) t) (and (%special-form-p name) t))
       (functionp (get (cadr name) 'setf-function))))
 (defun symbol-name (symbol) (%object-ref (%check-symbol symbol) 0))
 (defun %set-setf-function (name function) (%put name 'setf-function function) function)

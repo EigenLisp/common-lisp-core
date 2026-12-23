@@ -103,7 +103,11 @@ or for (SETF NAME) a symbol made for it."
 
 (defun fdefinition (name)
   (or (%fdefinition (%check-function-name name)) (error 'undefined-function :name name)))
-(defun fmakunbound (name) (%set-fdefinition (%check-function-name name) nil) name)
+(defun fmakunbound (name)
+  "Removes the function or macro definition of NAME."
+  (%set-fdefinition (%check-function-name name) nil)
+  (when (symbolp name) (remprop name (quote macro-function)))
+  name)
 (defun makunbound (symbol) (%object-set (%check-symbol symbol) 1 (%unbound)) symbol)
 (defun room (&optional (detail :default))
   "Collects garbage and prints the octets of the heap in use (CLHS, ROOM)."

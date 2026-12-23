@@ -587,11 +587,16 @@ by their elements."
 ;;; one bucket.
 (defun sxhash (object) (%hash object 'equal 4))
 (defun %hash (object test depth)
-  (cond ((fixnump object) (logand object 1073741823))
+  ;; Numbers that are EQUALP are equal by =, whatever their types (CLHS, EQUALP).
+  (cond ((and (eq test 'equalp) (numberp object)) 0)
+        ((fixnump object) (logand object 1073741823))
         ((characterp object)
          (if (eq test 'equalp) (char-code (char-upcase object)) (char-code object)))
         ((symbolp object) (%string-hash (symbol-name object)))
         ((bignump object) (logand (reduce #'+ (%integer-mag object)) 1073741823))
+        ((ratiop object)
+         (logand (logxor (%hash (numerator object) test depth) (%hash (denominator object) test depth))
+                 1073741823))
         ((double-float-p object)
          (if (eq test 'equalp)
              0

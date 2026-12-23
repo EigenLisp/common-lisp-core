@@ -5,11 +5,11 @@
 ;;;;
 ;;;; The reader reads the standard syntax, with the readtable case :UPCASE:
 ;;;; lists and dotted lists, quote, backquote (without nesting), strings,
-;;;; integers in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
+;;;; integers and ratios in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
 ;;;; (read as double floats), symbols with package prefixes and escapes,
 ;;;; comments, and the dispatching macros #', #\, #(, #|, #:, #., #+ and #-.
-;;;; Ratios, complex numbers, arrays of other ranks and readtables are not part
-;;;; of the proof of concept.
+;;;; Complex numbers, arrays of other ranks and readtables are not yet part of
+;;;; Core.
 ;;;;
 ;;;; Input is read from the standard input, decoded as UTF-8, through the
 ;;;; buffer of the seed, or from a string. The last form of this file makes
@@ -210,11 +210,14 @@ RADIX, or NIL when one is not a digit."
            (integer-radix (if (< end length) 10 radix))
            (weights (and (> end start) (%digit-list string start end integer-radix))))
       (when weights (return-from %parse-number (* sign (%digits-value weights integer-radix)))))
-    ;; A ratio is not supported.
+    ;; A ratio: digits in RADIX, a slash, and digits (CLHS 2.3.2.1.2).
     (let ((slash (position #\/ string)))
-      (when (and slash (%digit-list string start slash radix)
-                 (%digit-list string (+ slash 1) length radix) (< (+ slash 1) length))
-        (%reader-error "ratios are not supported in the proof of concept" string)))
+      (when (and slash (> slash start) (< (+ slash 1) length))
+        (let ((numerator (%digit-list string start slash radix))
+              (denominator (%digit-list string (+ slash 1) length radix)))
+          (when (and numerator denominator)
+            (return-from %parse-number
+              (/ (* sign (%digits-value numerator radix)) (%digits-value denominator radix)))))))
     (%parse-float string start length sign)))
 
 (defun %exponent-marker-p (character) (find (char-upcase character) "EDFSL"))

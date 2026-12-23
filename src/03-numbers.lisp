@@ -1,5 +1,5 @@
 ;;;; 03-numbers.lisp
-;;;; Numbers: fixnums, bignums and double floats, and generic arithmetic.
+;;;; Numbers: fixnums, bignums, ratios and double floats, and generic arithmetic.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
@@ -16,8 +16,11 @@
 ;;;; bootstrap layer, every caller uses the generic operators; the definitions
 ;;;; here therefore use the fixnum primitives only.
 ;;;;
-;;;; Ratios and complex numbers are not part of the proof of concept: / of two
-;;;; integers that do not divide signals an error.
+;;;; A ratio is an object with the widetag #x9F and two boxed slots, its
+;;;; numerator and its denominator: integers without a common divisor, the
+;;;; denominator greater than 1 (CLHS 12.1.3). Arithmetic on rationals is exact;
+;;;; a rational and a float combine as floats (CLHS 12.1.4.1). Complex numbers
+;;;; are not yet part of Core.
 
 (setq *inline-primitives*
       (append *inline-primitives*
@@ -43,8 +46,9 @@
 (defun double-float-p (object) (%fixnum-equal (%widetag-of object) 111))
 (defun integerp (object) (or (fixnump object) (bignump object)))
 (defun floatp (object) (double-float-p object))
-(defun rationalp (object) (integerp object))
-(defun realp (object) (or (integerp object) (double-float-p object)))
+(defun ratiop (object) (%fixnum-equal (%widetag-of object) 159))
+(defun rationalp (object) (or (integerp object) (ratiop object)))
+(defun realp (object) (or (rationalp object) (double-float-p object)))
 (defun numberp (object) (realp object))
 
 ;;; EQL compares numbers of the same type by value, and other objects by
@@ -52,6 +56,8 @@
 (defun eql (a b)
   (cond ((eq a b) t)
         ((and (bignump a) (bignump b)) (%fixnum-equal (%integer-compare a b) 0))
+        ((and (ratiop a) (ratiop b))
+         (and (eql (%object-ref a 0) (%object-ref b 0)) (eql (%object-ref a 1) (%object-ref b 1))))
         ((and (double-float-p a) (double-float-p b))
          (and (%fixnum-equal (%double-high-bits a) (%double-high-bits b))
               (%fixnum-equal (%double-low-bits a) (%double-low-bits b))))
@@ -247,6 +253,7 @@
 (defun %double (n)
   (cond ((double-float-p n) n)
         ((fixnump n) (%double-from-fixnum n))
+        ((ratiop n) (%ratio-to-double n))
         ((bignump n)
          (let ((result (%double-from-fixnum 0))
                (base (%double-from-fixnum +digit-base+)))
@@ -274,16 +281,75 @@
             magnitude
             (%integer-negate magnitude)))))
 
+;;; Ratios
+
+(defun numerator (rational)
+  "The numerator of RATIONAL in lowest terms."
+  (cond ((integerp rational) rational)
+        ((ratiop rational) (%object-ref rational 0))
+        (t (error 'type-error :datum rational :expected-type 'rational))))
+(defun denominator (rational)
+  "The denominator of RATIONAL in lowest terms, a positive integer."
+  (cond ((integerp rational) 1)
+        ((ratiop rational) (%object-ref rational 1))
+        (t (error 'type-error :datum rational :expected-type 'rational))))
+
+(defun %make-ratio (numerator denominator)
+  "A ratio of NUMERATOR and DENOMINATOR, which are already in lowest terms."
+  (let ((ratio (%allocate-object 159 2 2)))
+    (%object-set ratio 0 numerator)
+    (%object-set ratio 1 denominator)
+    ratio))
+
+(defun %make-rational (numerator denominator)
+  "The rational NUMERATOR / DENOMINATOR, of two integers, in lowest terms: an
+integer when the denominator divides the numerator."
+  (when (zerop denominator) (%division-by-zero numerator))
+  (when (minusp denominator)
+    (setq numerator (- numerator))
+    (setq denominator (- denominator)))
+  (let ((divisor (%gcd2 (abs numerator) denominator)))
+    (unless (eql divisor 1)
+      (setq numerator (truncate numerator divisor))
+      (setq denominator (truncate denominator divisor)))
+    (if (eql denominator 1) numerator (%make-ratio numerator denominator))))
+
+(defun %rational-add (a b)
+  (%make-rational (+ (* (numerator a) (denominator b)) (* (numerator b) (denominator a)))
+                  (* (denominator a) (denominator b))))
+(defun %rational-mul (a b)
+  (%make-rational (* (numerator a) (numerator b)) (* (denominator a) (denominator b))))
+(defun %rational-div (a b)
+  (%make-rational (* (numerator a) (denominator b)) (* (denominator a) (numerator b))))
+(defun %rational-compare (a b)
+  (%integer-compare (* (numerator a) (denominator b)) (* (numerator b) (denominator a))))
+
+;;; The double nearest the ratio R, rounded to nearest, ties to even: the
+;;; quotient of the numerator by the denominator to 55 bits or more, with the
+;;; remainder folded into a sticky bit.
+(defun %ratio-to-double (r)
+  (let* ((numerator (abs (numerator r)))
+         (denominator (denominator r))
+         (shift (+ 55 (- (integer-length denominator) (integer-length numerator)))))
+    (multiple-value-bind (quotient remainder)
+        (if (minusp shift)
+            (truncate numerator (ash denominator (- shift)))
+            (truncate (ash numerator shift) denominator))
+      (let ((magnitude (%integer-to-double (+ (* 2 quotient) (if (zerop remainder) 0 1)) (- (+ shift 1)))))
+        (if (minusp (numerator r)) (%double-sub (%double-from-fixnum 0) magnitude) magnitude)))))
+
 ;;; Generic operations of two arguments
 
 (defun %add2 (a b)
   (cond ((and (fixnump a) (fixnump b) (%small-p a) (%small-p b)) (%fixnum-add a b))
         ((and (integerp a) (integerp b)) (%integer-add a b))
+        ((and (rationalp a) (rationalp b)) (%rational-add a b))
         (t (%double-add (%double a) (%double b)))))
 
 (defun %sub2 (a b)
   (cond ((and (fixnump a) (fixnump b) (%small-p a) (%small-p b)) (%fixnum-sub a b))
         ((and (integerp a) (integerp b)) (%integer-add a (%integer-negate b)))
+        ((and (rationalp a) (rationalp b)) (%rational-add a (%rational-mul b -1)))
         (t (%double-sub (%double a) (%double b)))))
 
 (defun %mul2 (a b)
@@ -292,14 +358,15 @@
               (%fixnum-less b 2147483648) (%fixnum-less -2147483648 b))
          (%fixnum-mul a b))
         ((and (integerp a) (integerp b)) (%integer-mul a b))
+        ((and (rationalp a) (rationalp b)) (%rational-mul a b))
         (t (%double-mul (%double a) (%double b)))))
 
 (defun %div2 (a b)
   (cond ((and (integerp a) (integerp b))
          (multiple-value-bind (quotient remainder) (%integer-truncate a b)
-           (if (eql remainder 0)
-               quotient
-               (error "Ratios are not supported in the proof of concept:" (list '/ a b)))))
+           (if (eql remainder 0) quotient (%make-rational a b))))
+        ((and (rationalp a) (rationalp b))
+         (if (zerop b) (%division-by-zero a) (%rational-div a b)))
         (t (let ((divisor (%double b)))
              (if (%double-equal divisor (%double-from-fixnum 0))
                  (%division-by-zero a)
@@ -308,6 +375,7 @@
 ;;; -1, 0 or 1 as A is less than, equal to or greater than B.
 (defun %compare2 (a b)
   (cond ((and (integerp a) (integerp b)) (%integer-compare a b))
+        ((and (rationalp a) (rationalp b)) (%rational-compare a b))
         (t (let ((x (%double a)) (y (%double b)))
              (cond ((%double-less x y) -1) ((%double-less y x) 1) (t 0))))))
 
@@ -380,6 +448,7 @@
         ((minusp number) -1)
         (t 1)))
 (defun evenp (integer)
+  (unless (integerp integer) (error 'type-error :datum integer :expected-type 'integer))
   (%fixnum-equal (%fixnum-logand (if (fixnump integer) integer (car (%integer-mag integer))) 1) 0))
 (defun oddp (integer) (not (evenp integer)))
 
@@ -387,10 +456,15 @@
 
 (defun truncate (number &optional (divisor 1))
   "Returns the quotient of NUMBER by DIVISOR toward zero, and the remainder."
-  (if (and (integerp number) (integerp divisor))
-      (%integer-truncate number divisor)
-      (let ((quotient (%double-to-integer (%double (%div2 number divisor)))))
-        (values quotient (%sub2 number (%mul2 quotient divisor))))))
+  (cond ((and (integerp number) (integerp divisor)) (%integer-truncate number divisor))
+        ((and (rationalp number) (rationalp divisor))
+         (when (zerop divisor) (%division-by-zero number))
+         ;; Exactly: the quotient of NUMBER by DIVISOR is a ratio of two integers.
+         (let ((quotient (%integer-truncate (* (numerator number) (denominator divisor))
+                                            (* (denominator number) (numerator divisor)))))
+           (values quotient (- number (* quotient divisor)))))
+        (t (let ((quotient (%double-to-integer (%double (%div2 number divisor)))))
+        (values quotient (%sub2 number (%mul2 quotient divisor))))))))
 
 (defun floor (number &optional (divisor 1))
   "Returns the quotient of NUMBER by DIVISOR toward negative infinity, and the
@@ -451,6 +525,11 @@ even, and the remainder."
   (%fold (lambda (a b) (%gcd2 (abs a) (abs b))) 0 integers))
 (defun %gcd2 (a b) (if (zerop b) a (%gcd2 b (rem a b))))
 
+(defun lcm (&rest integers)
+  "The least common multiple of INTEGERS, non-negative; 1 for none (CLHS, LCM)."
+  (%fold (lambda (a b) (if (or (zerop a) (zerop b)) 0 (truncate (abs (* a b)) (%gcd2 (abs a) (abs b)))))
+         1 integers))
+
 (defun expt (base power)
   "BASE raised to POWER, an integer."
   (cond ((minusp power) (/ 1 (expt base (- power))))
@@ -486,3 +565,51 @@ even, and the remainder."
                   (setq digits (cons remainder digits))
                   (setq mag quotient)))
           digits))))
+
+;;; Rationals from floats
+
+(defun %double-integer-and-exponent (x)
+  "The integer M and the exponent E such that X, a finite double, is M times
+two to the power E."
+  (let* ((high (%double-high-bits x))
+         (low (%double-low-bits x))
+         (biased (logand (ash high -20) 2047))
+         (fraction (logior (ash (logand high 1048575) 32) low))
+         (mantissa (if (zerop biased) fraction (logior fraction (ash 1 52))))
+         (exponent (if (zerop biased) -1074 (- biased 1075))))
+    (values (if (zerop (logand high 2147483648)) mantissa (- mantissa)) exponent)))
+
+(defun rational (number)
+  "The rational equal to NUMBER exactly (CLHS, RATIONAL)."
+  (cond ((rationalp number) number)
+        ((double-float-p number)
+         (multiple-value-bind (mantissa exponent) (%double-integer-and-exponent number)
+           (if (minusp exponent)
+               (%make-rational mantissa (ash 1 (- exponent)))
+               (* mantissa (ash 1 exponent)))))
+        (t (error 'type-error :datum number :expected-type 'real))))
+
+(defun %simplest-rational-between (low high)
+  "The rational of smallest denominator in the closed interval from LOW to
+HIGH, two non-negative rationals, by continued fractions."
+  (multiple-value-bind (whole remainder) (floor low)
+    (cond ((zerop remainder) whole)
+          ((< whole (floor high)) (+ whole 1))
+          (t (+ whole (/ 1 (%simplest-rational-between (/ 1 (- high whole)) (/ 1 remainder))))))))
+
+(defun rationalize (number)
+  "A rational that converts back to the float NUMBER, of the smallest
+denominator among those within half a unit in the last place of it; a
+rational is returned as it is (CLHS, RATIONALIZE)."
+  (cond ((rationalp number) number)
+        ((double-float-p number)
+         (if (zerop number)
+             0
+             (multiple-value-bind (mantissa exponent) (%double-integer-and-exponent number)
+               (let* ((magnitude (abs mantissa))
+                      (unit (if (minusp exponent) (%make-rational 1 (ash 1 (- exponent))) (ash 1 exponent)))
+                      (value (* magnitude unit))
+                      (half (/ unit 2))
+                      (result (%simplest-rational-between (- value half) (+ value half))))
+                 (if (minusp mantissa) (- result) result)))))
+        (t (error 'type-error :datum number :expected-type 'real))))

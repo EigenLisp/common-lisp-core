@@ -33,6 +33,16 @@
 (defun %class-slots (class) (%structure-ref class 3))
 (defun %class-default-initargs (class) (%structure-ref class 4))
 (defun %built-in-class-p (class) (%structure-ref class 5))
+(defun %metaclass-name (class)
+  "The name of the class of CLASS: BUILT-IN-CLASS, STRUCTURE-CLASS or
+STANDARD-CLASS."
+  (cond ((eq (class-name class) 'standard-object) 'standard-class)
+        ((eq (class-name class) 'structure-object) 'structure-class)
+        ((%built-in-class-p class) 'built-in-class)
+        ((and (find-class 'structure-object nil)
+              (member (find-class 'structure-object) (class-precedence-list class)))
+         'structure-class)
+        (t 'standard-class)))
 
 (defun find-class (name &optional (errorp t) environment)
   "The class named NAME; NIL or an error when there is none."
@@ -119,6 +129,7 @@
                  (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
                  (generic-function function) (standard-generic-function generic-function) (method t)
                  (standard-method method) (pathname t) (logical-pathname pathname) (random-state t)
+                 (built-in-class class) (standard-class class) (structure-class class)
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
                  (float real) (double-float float) (complex number)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
@@ -154,7 +165,7 @@
          ((readtablep object) 'readtable)
          ((packagep object) 'package)
          ((streamp object) 'stream)
-         ((%class-p object) 'class)
+         ((%class-p object) (%metaclass-name object))
          ((eq (%structure-type object) 'method) 'standard-method)
          ((eq (%structure-type object) 'pathname) 'pathname)
          ((eq (%structure-type object) 'random-state) 'random-state)

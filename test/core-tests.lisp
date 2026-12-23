@@ -261,6 +261,12 @@
 (defstruct sharp-s-point x y)
 (check 'sharp-s '(1 2) (let ((p (read-from-string "#S(sharp-s-point :x 1 y 2)"))) (list (sharp-s-point-x p) (sharp-s-point-y p))))
 
+(check 'metaclasses '(built-in-class standard-class structure-class standard-class structure-class t nil)
+       (list (class-name (class-of (find-class 'integer))) (class-name (class-of (find-class 'standard-object)))
+             (class-name (class-of (find-class 'sharp-s-point))) (class-name (class-of (find-class 'standard-object)))
+             (class-name (class-of (find-class 'structure-object)))
+             (typep (find-class 'cons) 'built-in-class) (typep (find-class 'sharp-s-point) 'built-in-class)))
+
 ;;; Method combinations
 (defgeneric mc-sum (x) (:method-combination +))
 (defmethod mc-sum + ((x integer)) 10)

@@ -1017,6 +1017,22 @@
          (write-string "q" s)
          (list (get-output-stream-string *test-synonym-target*) (typep s 'synonym-stream) (output-stream-p s))))
 
+;;; 23-printer.lisp: symbols printed under the readtable case and *PRINT-CASE*
+(check 'print-case-upcase '("FOO" "|foo|" "Foo")
+       (list (prin1-to-string 'foo) (prin1-to-string '|foo|) (princ-to-string '|Foo|)))
+(check 'print-case-downcase '("foo-bar" "|Foo|")
+       (let ((*print-case* :downcase)) (list (prin1-to-string 'foo-bar) (prin1-to-string '|Foo|))))
+(check 'print-case-capitalize "Foo-Bar" (let ((*print-case* :capitalize)) (prin1-to-string 'foo-bar)))
+(check 'readtable-case-invert '("foo" "FOO" "Foo" t)
+       (let ((*readtable* (copy-readtable nil)))
+         (setf (readtable-case *readtable*) :invert)
+         (list (prin1-to-string 'foo) (prin1-to-string '|foo|) (prin1-to-string '|Foo|)
+               (eq (read-from-string (prin1-to-string 'foo)) 'foo))))
+(check 'readtable-case-downcase '("|FOO|" "FOO")
+       (let ((*readtable* (copy-readtable nil)))
+         (setf (readtable-case *readtable*) :downcase)
+         (list (prin1-to-string 'foo) (prin1-to-string '|foo|))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

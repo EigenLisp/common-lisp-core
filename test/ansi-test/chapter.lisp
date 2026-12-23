@@ -1,10 +1,12 @@
 ;;;; chapter.lisp
 ;;;; Runs the tests of one chapter of ansi-test in the image that suite.lisp
 ;;;; makes. Read by Core after *ANSI-CHAPTER*, the name of the directory of the
-;;;; chapter, and *ANSI-SKIP*, the names of tests not to run, are set.
+;;;; chapter, *ANSI-SKIP*, the names of tests not to run, and *ANSI-SKIP-FILES*,
+;;;; the files not to load, are set.
 ;;;;
-;;;; Each test is reported on its own line as it starts and ends: START, then
-;;;; PASS or FAIL, so that a test during which the kernel stops is known.
+;;;; Each file is reported as it is loaded, LOADING, and each test as it starts
+;;;; and ends, START then PASS or FAIL, so that a file or a test during which
+;;;; the kernel stops is known.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
@@ -20,8 +22,11 @@
             (push form forms))))
   (let ((*package* (find-package "CL-TEST")))
     (dolist (name (mapcan (lambda (form) (ansi-load-names form directory)) (nreverse forms)))
-      (multiple-value-bind (count failed) (ansi-load name)
-        (format t "~&LOADED ~A ~D ~D~%" name count failed)))))
+      (unless (member name *ansi-skip-files* :test #'string=)
+        (format t "~&LOADING ~A~%" name)
+        (finish-output)
+        (multiple-value-bind (count failed) (ansi-load name)
+          (format t "~&LOADED ~A ~D ~D~%" name count failed))))))
 (dolist (failure (reverse *ansi-load-failures*))
   (format t "~&LOAD-FAILURE ~A ~S ~A~%" (first failure) (second failure)
           (let ((message (or (third failure) "")))

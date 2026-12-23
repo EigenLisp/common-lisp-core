@@ -73,28 +73,38 @@ failed to load to RESULTS."
 (defun run-chapter (root chapter)
   "Runs the tests of CHAPTER; returns an alist from test names to :PASS, :FAIL
 or :STOPPED, the number of tests, and the load failures."
-  (let ((results nil) (total nil) (load-failures nil))
+  (let ((results nil) (total nil) (load-failures nil) (skipped-files nil))
     (dotimes (attempt *attempts*)
-      (let ((skip (mapcar #'car results)) (current nil) (done nil))
+      (let ((skip (mapcar #'car results)) (current nil) (done nil) (loading nil))
         (multiple-value-bind (lines status)
             (run-kernel *suite-image*
                         (concatenate 'string (prelude root)
-                                     (format nil "(defvar *ansi-chapter* ~S)~%(defvar *ansi-skip* '~S)~%" chapter skip)
+                                     (format nil "(defvar *ansi-chapter* ~S)~%(defvar *ansi-skip* '~S)~%(defvar *ansi-skip-files* '~S)~%"
+                                             chapter skip skipped-files)
                                      (file-text "chapter.lisp")))
           (dolist (line lines)
             (multiple-value-bind (word rest) (line-word line)
               (cond ((string= word "START") (setq current rest))
+                    ((string= word "LOADING") (setq loading rest))
+                    ((string= word "LOADED") (setq loading nil))
                     ((string= word "PASS") (push (cons rest :pass) results) (setq current nil))
                     ((string= word "FAIL") (push (cons rest :fail) results) (setq current nil))
                     ((string= word "TESTS") (setq total (or total (parse-integer rest))))
-                    ((and (string= word "LOAD-FAILURE") (zerop attempt)) (push rest load-failures))
+                    ((and (string= word "LOAD-FAILURE") (null skip)) (push rest load-failures))
                     ((string= word "DONE") (setq done t)))))
           (cond (done (return))
                 (current (push (cons current :stopped) results)
                          (format t "~&  ~A: the kernel stopped in ~A (status ~A)~%" chapter current status))
+                ;; A file during whose loading the kernel stopped is not loaded
+                ;; again; the forms of other files that failed to load are
+                ;; collected again.
+                (loading (push loading skipped-files)
+                         (setq load-failures nil)
+                         (format t "~&  ~A: the kernel stopped loading ~A (status ~A)~%" chapter loading status))
                 (t (format t "~&  ~A: the kernel stopped before the tests (status ~A)~%" chapter status)
                    (return))))))
-    (values (reverse results) (or total 0) (reverse load-failures))))
+    (values (reverse results) (or total 0)
+            (append (reverse load-failures) (mapcar (lambda (file) (format nil "~A the kernel stopped loading the file" file)) skipped-files)))))
 
 (defun main (arguments)
   (destructuring-bind (root results &rest chapters) arguments

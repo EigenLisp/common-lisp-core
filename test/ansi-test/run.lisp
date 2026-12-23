@@ -81,7 +81,7 @@ failures."
   (let ((results nil) (total nil) (load-failures nil) (skipped-files nil)
         (reasons (make-hash-table :test #'equal)))
     (dotimes (attempt *attempts*)
-      (let ((skip (mapcar #'car results)) (current nil) (done nil) (loading nil))
+      (let ((skip (mapcar #'car results)) (current nil) (done nil) (loading nil) (before (length results)))
         (multiple-value-bind (lines status)
             (run-kernel *suite-image*
                         (concatenate 'string (prelude root)
@@ -110,6 +110,10 @@ failures."
                 (loading (push loading skipped-files)
                          (setq load-failures nil)
                          (format t "~&  ~A: the kernel stopped loading ~A (status ~A)~%" chapter loading status))
+                ;; Stopped outside a test and a file, between tests: run again
+                ;; when this attempt recorded new results, and otherwise end.
+                ((> (length results) before)
+                 (format t "~&  ~A: the kernel stopped between tests (status ~A)~%" chapter status))
                 (t (format t "~&  ~A: the kernel stopped before the tests (status ~A)~%" chapter status)
                    (return))))))
     (values (mapcar (lambda (outcome) (list (car outcome) (cdr outcome) (gethash (car outcome) reasons)))

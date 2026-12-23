@@ -27,6 +27,7 @@
     (%structure-set class 5 built-in)
     class))
 (defun %class-p (object) (eq (%structure-type object) 'class))
+(defun %class-name (class) (%structure-ref class 0))
 (defun class-name (class) (%structure-ref class 0))
 (defun class-direct-superclasses (class) (%structure-ref class 1))
 (defun class-precedence-list (class) (%structure-ref class 2))
@@ -36,8 +37,8 @@
 (defun %metaclass-name (class)
   "The name of the class of CLASS: BUILT-IN-CLASS, STRUCTURE-CLASS or
 STANDARD-CLASS."
-  (cond ((eq (class-name class) 'standard-object) 'standard-class)
-        ((eq (class-name class) 'structure-object) 'structure-class)
+  (cond ((eq (%class-name class) 'standard-object) 'standard-class)
+        ((eq (%class-name class) 'structure-object) 'structure-class)
         ((%built-in-class-p class) 'built-in-class)
         ((and (find-class 'structure-object nil)
               (member (find-class 'structure-object) (class-precedence-list class)))
@@ -106,7 +107,7 @@ STANDARD-CLASS."
                           (or (%slot-initfunction slot) (%slot-initfunction existing)))
                     existing slots :test #'eq)
         (append slots (list slot)))))
-(defun %class-direct-slots (class) (get (class-name class) '%direct-slots))
+(defun %class-direct-slots (class) (get (%class-name class) '%direct-slots))
 
 (defun %ensure-class (name superclass-names direct-slots default-initargs)
   (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
@@ -130,6 +131,8 @@ STANDARD-CLASS."
                  (generic-function function) (standard-generic-function generic-function) (method t)
                  (standard-method method) (pathname t) (logical-pathname pathname) (random-state t)
                  (built-in-class class) (standard-class class) (structure-class class)
+                 (file-stream stream) (string-stream stream) (two-way-stream stream) (synonym-stream stream)
+                 (broadcast-stream stream) (concatenated-stream stream) (echo-stream stream)
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
                  (float real) (double-float float) (complex number)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
@@ -164,7 +167,11 @@ STANDARD-CLASS."
          ((hash-table-p object) 'hash-table)
          ((readtablep object) 'readtable)
          ((packagep object) 'package)
-         ((streamp object) 'stream)
+         ((streamp object) (case (%stream-kind object)
+                             ((:fd) 'file-stream)
+                             ((:string-input :string-output) 'string-stream)
+                             ((:two-way) 'two-way-stream)
+                             (t 'stream)))
          ((%class-p object) (%metaclass-name object))
          ((eq (%structure-type object) 'method) 'standard-method)
          ((eq (%structure-type object) 'pathname) 'pathname)
@@ -209,10 +216,16 @@ STANDARD-CLASS."
      ',name))
 
 (defun typep (object type &optional environment)
-  "True when OBJECT is of TYPE."
+  "True when OBJECT is of TYPE, a type specifier or a class."
+  (when (%class-p type)
+    (return-from typep (and (member type (class-precedence-list (class-of object))) t)))
   (let ((name (if (consp type) (car type) type))
         (arguments (if (consp type) (cdr type) nil)))
     (case name
+      ((cons)
+       (and (consp object)
+            (or (null arguments) (eq (car arguments) '*) (typep (car object) (car arguments)))
+            (or (null (cdr arguments)) (eq (cadr arguments) '*) (typep (cdr object) (cadr arguments)))))
       ((t) t)
       ((nil) nil)
       ((and) (every (lambda (type) (typep object type)) arguments))
@@ -241,7 +254,9 @@ STANDARD-CLASS."
       ((array simple-array vector simple-vector string simple-string base-string simple-base-string
         bit-vector simple-bit-vector)
        (%array-type-p object name arguments))
-      ((standard-char base-char) (characterp object))
+      ((base-char) (characterp object))
+      ((standard-char) (and (characterp object) (standard-char-p object)))
+      ((extended-char) nil)
       ((complex)
        (and (complexp object)
             (or (null arguments) (eq (car arguments) '*)
@@ -867,7 +882,7 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
 (defun %structure-description (name) (get name '%structure-description))
 (defun %structure-class-p (class)
   "True when CLASS was defined by DEFSTRUCT without :TYPE."
-  (let ((description (%structure-description (class-name class))))
+  (let ((description (%structure-description (%class-name class))))
     (and description (null (getf description :type)))))
 
 (defun %parse-slot-description (description)

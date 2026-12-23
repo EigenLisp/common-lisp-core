@@ -215,13 +215,13 @@
     (%structure-set package 6 nil)
     package))
 (defun packagep (object) (eq (%structure-type object) 'package))
-(defun package-name (package) (%structure-ref (find-package package) 0))
-(defun package-nicknames (package) (%structure-ref (find-package package) 1))
+(defun package-name (package) (%structure-ref (%package package) 0))
+(defun package-nicknames (package) (%structure-ref (%package package) 1))
 (defun %package-internals (package) (%structure-ref package 2))
 (defun %package-externals (package) (%structure-ref package 3))
-(defun package-use-list (package) (%structure-ref (find-package package) 4))
-(defun package-used-by-list (package) (%structure-ref (find-package package) 5))
-(defun package-shadowing-symbols (package) (%structure-ref (find-package package) 6))
+(defun package-use-list (package) (%structure-ref (%package package) 4))
+(defun package-used-by-list (package) (%structure-ref (%package package) 5))
+(defun package-shadowing-symbols (package) (%structure-ref (%package package) 6))
 
 (defun find-package (designator)
   "The package named by DESIGNATOR, or NIL."
@@ -230,7 +230,7 @@
       (values (gethash (string designator) *package-registry*))))
 
 (defun %package (designator)
-  (or (find-package designator) (error "No package named" designator)))
+  (or (find-package designator) (error 'package-error :package designator)))
 
 (defun list-all-packages ()
   (let ((packages nil))
@@ -332,8 +332,11 @@ NIL when it was made."
 (defun %do-symbols-function (function package external-only)
   (let ((package (%package package)))
     (maphash (lambda (name symbol) (funcall function symbol)) (%package-externals package))
+    ;; EXTERNAL-ONLY is T for the external symbols, :PRESENT for the symbols
+    ;; present in PACKAGE, and NIL for every accessible symbol.
+    (unless (eq external-only t)
+      (maphash (lambda (name symbol) (funcall function symbol)) (%package-internals package)))
     (unless external-only
-      (maphash (lambda (name symbol) (funcall function symbol)) (%package-internals package))
       (dolist (used (package-use-list package))
         (maphash (lambda (name symbol) (funcall function symbol)) (%package-externals used))))))
 
@@ -342,13 +345,158 @@ NIL when it was made."
 (defmacro do-external-symbols ((variable &optional (package '*package*) result) &body body)
   `(block nil (%do-symbols-function (lambda (,variable) ,@body) ,package t) ,result))
 
+;;; Removing and renaming
+
+(defun unuse-package (packages &optional (package *package*))
+  "Removes PACKAGES from the use list of PACKAGE."
+  (let ((package (%package package)))
+    (dolist (used (%symbols packages) t)
+      (let ((used (%package used)))
+        (%structure-set package 4 (remove used (%structure-ref package 4)))
+        (%structure-set used 5 (remove package (%structure-ref used 5)))))))
+
+(defun %remove-present-symbol (symbol package)
+  "Removes SYMBOL from the symbols present in PACKAGE; true when it was present."
+  (let* ((name (symbol-name symbol))
+         (present (or (and (eq (gethash name (%package-internals package)) symbol)
+                           (remhash name (%package-internals package)))
+                      (and (eq (gethash name (%package-externals package)) symbol)
+                           (remhash name (%package-externals package))))))
+    (%structure-set package 6 (remove symbol (%structure-ref package 6)))
+    (when (and present (eq (symbol-package symbol) package)) (%object-set symbol 4 nil))
+    (and present t)))
+
+(defun unintern (symbol &optional (package *package*))
+  "Removes SYMBOL from the symbols present in PACKAGE; true when it was there."
+  (%remove-present-symbol (%check-symbol symbol) (%package package)))
+
+(defun unexport (symbols &optional (package *package*))
+  "Makes SYMBOLS, external in PACKAGE, internal."
+  (let ((package (%package package)))
+    (dolist (symbol (%symbols symbols) t)
+      (multiple-value-bind (found status) (find-symbol (symbol-name symbol) package)
+        (unless (and status (eq found symbol))
+          (error 'package-error :package package))
+        (when (eq status :external)
+          (remhash (symbol-name symbol) (%package-externals package))
+          (setf (gethash (symbol-name symbol) (%package-internals package)) symbol))))))
+
+(defun shadowing-import (symbols &optional (package *package*))
+  "Makes SYMBOLS present in PACKAGE, in place of any symbols of the same names,
+and shadowing symbols of PACKAGE."
+  (let ((package (%package package)))
+    (dolist (symbol (%symbols symbols) t)
+      (multiple-value-bind (found status) (find-symbol (symbol-name symbol) package)
+        (when (and (member status '(:internal :external)) (not (eq found symbol)))
+          (%remove-present-symbol found package)))
+      (unless (eq (find-symbol (symbol-name symbol) package) symbol)
+        (%add-symbol symbol package nil))
+      (pushnew symbol (%structure-ref package 6)))))
+
+(defun delete-package (package)
+  "Deletes PACKAGE: its names are removed, it is no longer used by other
+packages, and the symbols whose home it was have no home package. Returns T,
+or NIL when PACKAGE is a package already deleted (CLHS, DELETE-PACKAGE)."
+  (let ((object (if (packagep package) package (find-package package))))
+    (cond ((null object)
+           (cerror "Return NIL." 'package-error :package package)
+           nil)
+          ((null (package-name object)) nil)
+          (t
+           (when (package-used-by-list object)
+             (cerror "Remove the package from the use lists of the packages that use it."
+                     'package-error :package object)
+             (dolist (user (package-used-by-list object)) (unuse-package object user)))
+           (unuse-package (package-use-list object) object)
+           (dolist (table (list (%package-internals object) (%package-externals object)))
+             (maphash (lambda (name symbol)
+                        (when (eq (symbol-package symbol) object) (%object-set symbol 4 nil)))
+                      table)
+             (clrhash table))
+           (dolist (name (cons (package-name object) (package-nicknames object)))
+             (remhash name *package-registry*))
+           (%structure-set object 0 nil)
+           (%structure-set object 1 nil)
+           (%structure-set object 6 nil)
+           t))))
+
+(defun rename-package (package new-name &optional new-nicknames)
+  "Gives PACKAGE the name NEW-NAME and the nicknames NEW-NICKNAMES."
+  (let* ((package (%package package))
+         (new-name (if (packagep new-name) (package-name new-name) (string new-name)))
+         (new-nicknames (mapcar #'string new-nicknames)))
+    (dolist (name (cons new-name new-nicknames))
+      (let ((other (gethash name *package-registry*)))
+        (when (and other (not (eq other package)))
+          (error 'package-error :package package))))
+    (dolist (name (cons (package-name package) (package-nicknames package)))
+      (remhash name *package-registry*))
+    (%structure-set package 0 new-name)
+    (%structure-set package 1 new-nicknames)
+    (dolist (name (cons new-name new-nicknames)) (setf (gethash name *package-registry*) package))
+    package))
+
+;;; Iteration over every package
+
+(defun find-all-symbols (name)
+  "The symbols named NAME present in any package."
+  (let ((name (string name)) (result nil))
+    (dolist (package (list-all-packages) result)
+      (dolist (table (list (%package-internals package) (%package-externals package)))
+        (multiple-value-bind (symbol found) (gethash name table)
+          (when found (pushnew symbol result)))))))
+
+(defmacro do-all-symbols ((variable &optional result) &body body)
+  "Evaluates BODY with VARIABLE bound to each symbol present in each package."
+  `(block nil
+     (dolist (%package (list-all-packages))
+       (%do-symbols-function (lambda (,variable) ,@body) %package :present))
+     ,result))
+
+;;; The entries of the iteration of WITH-PACKAGE-ITERATOR over PACKAGES of the
+;;; SYMBOL-TYPES, :INTERNAL, :EXTERNAL and :INHERITED: lists of a symbol, its
+;;; accessibility and the package.
+(defun %package-iterator-entries (packages symbol-types)
+  (let ((entries nil))
+    (dolist (package (if (listp packages) packages (list packages)) (nreverse entries))
+      (let ((package (%package package)))
+        (when (member :external symbol-types)
+          (maphash (lambda (name symbol) (push (list symbol :external package) entries))
+                   (%package-externals package)))
+        (when (member :internal symbol-types)
+          (maphash (lambda (name symbol) (push (list symbol :internal package) entries))
+                   (%package-internals package)))
+        (when (member :inherited symbol-types)
+          (dolist (used (package-use-list package))
+            (maphash (lambda (name symbol)
+                       (when (eq (nth-value 1 (find-symbol name package)) :inherited)
+                         (push (list symbol :inherited package) entries)))
+                     (%package-externals used))))))))
+
+(defun %package-iterator-step-form (variable)
+  "The form of a step of a package iterator whose entries are in VARIABLE."
+  (list 'if variable
+        (list 'let (list (list '%entry (list 'pop variable)))
+              '(values t (first %entry) (second %entry) (third %entry)))
+        nil))
+
+(defmacro with-package-iterator ((name package-list &rest symbol-types) &body body)
+  "Evaluates BODY with NAME a local macro that returns, at each call, whether a
+symbol remains, the symbol, its accessibility and its package."
+  (unless symbol-types (error 'program-error))
+  (let ((variable (gensym "ENTRIES")))
+    `(let ((,variable (%package-iterator-entries ,package-list ',symbol-types)))
+       (macrolet ((,name () (%package-iterator-step-form ',variable)))
+         ,@body))))
+
 (defmacro in-package (name)
   "Makes the package NAME current, at compile time too."
   `(eval-when (:compile-toplevel :load-toplevel :execute) (setq *package* (%package ',(string name)))))
 
 (defmacro defpackage (name &rest options)
   "Defines the package NAME, or adds to it, with the options :NICKNAMES, :USE,
-:EXPORT, :SHADOW, :IMPORT-FROM and :INTERN."
+:EXPORT, :SHADOW, :SHADOWING-IMPORT-FROM, :IMPORT-FROM, :INTERN, :SIZE and
+:DOCUMENTATION."
   (let ((name (string name)) (nicknames nil) (use nil) (forms nil))
     (dolist (option options)
       (case (car option)
@@ -365,7 +513,13 @@ NIL when it was made."
                                 ',(mapcar #'string (cddr option)))
                         ,name)
                forms))
-        ((:documentation) nil)
+        ((:shadowing-import-from)
+         (push `(shadowing-import (mapcar (lambda (n) (or (find-symbol n ,(string (cadr option)))
+                                                          (error 'package-error :package ,(string (cadr option)))))
+                                          ',(mapcar #'string (cddr option)))
+                                  ,name)
+               forms))
+        ((:documentation :size) nil)
         (t (error "Unsupported DEFPACKAGE option:" (car option)))))
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (unless (find-package ,name) (make-package ,name :nicknames ',nicknames))

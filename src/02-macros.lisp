@@ -226,6 +226,10 @@ and evaluates BODY."
   "Defines NAME as a constant with VALUE."
   `(progn (%put ',name 'constant t) (setq ,name ,value) ',name))
 
+(defconstant lambda-list-keywords
+  '(&optional &rest &body &key &allow-other-keys &aux &whole &environment)
+  "The lambda list keywords of Core.")
+
 ;;; Control
 
 (defmacro return (&optional value) `(return-from nil ,value))

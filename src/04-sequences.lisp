@@ -565,6 +565,13 @@ by their elements."
                              (unless (and found (equalp value other)) (return-from compare nil))))
                          a)
                 t)))
+        ;; Structures of the same type, slot by slot (CLHS, EQUALP), once CLOS is
+        ;; defined.
+        ((and (%structure-p a) (%structure-p b) (fboundp '%structure-class-p)
+              (%instance-p a) (eq (%instance-class a) (%instance-class b))
+              (%structure-class-p (%instance-class a)))
+         (dotimes (index (length (%class-slots (%instance-class a))) t)
+           (unless (equalp (%object-ref a (+ index 1)) (%object-ref b (+ index 1))) (return nil))))
         (t nil)))
 
 ;;; Hash tables: a structure of type HASH-TABLE whose slots are the test, the

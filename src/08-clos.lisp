@@ -121,7 +121,7 @@
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
                  (float real) (double-float float) (complex number)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
-                 (keyword symbol) (simple-vector vector) (string vector)))
+                 (keyword symbol) (simple-vector vector) (string vector) (bit-vector vector)))
   (%define-built-in-class (first entry) (rest entry)))
 
 ;;; Instances
@@ -144,8 +144,10 @@
          ((symbolp object) 'symbol)
          ((consp object) 'cons)
          ((stringp object) 'string)
+         ((bit-vector-p object) 'bit-vector)
          ((simple-vector-p object) 'simple-vector)
          ((vectorp object) 'vector)
+         ((arrayp object) 'array)
          ((functionp object) (if (%generic-function-record object) 'generic-function 'function))
          ((hash-table-p object) 'hash-table)
          ((packagep object) 'package)
@@ -218,8 +220,9 @@
        (and (integerp object)
             (or (null arguments) (eq (car arguments) '*)
                 (let ((limit (ash 1 (- (car arguments) 1)))) (and (<= (- limit) object) (< object limit))))))
-      ((simple-array array simple-string base-string simple-base-string)
-       (if (member name '(simple-string base-string simple-base-string)) (stringp object) (vectorp object)))
+      ((array simple-array vector simple-vector string simple-string base-string simple-base-string
+        bit-vector simple-bit-vector)
+       (%array-type-p object name arguments))
       ((standard-char base-char) (characterp object))
       ((complex)
        (and (complexp object)
@@ -234,6 +237,31 @@
                  ((eq (%structure-type object) name) t)
                  (t (error "Unknown type specifier:" type))))))))
 
+(defun %array-type-p (object name arguments)
+  "Whether OBJECT is of the array type NAME with ARGUMENTS: its element type,
+as upgraded, and its dimensions, or for the vector types its size."
+  (and (arrayp object)
+       (let ((simple (member name '(simple-array simple-vector simple-string simple-base-string
+                                    simple-bit-vector)))
+             (element (case name
+                        ((string simple-string base-string simple-base-string) 'character)
+                        ((bit-vector simple-bit-vector) 'bit)
+                        ((simple-vector) t)
+                        (t (if arguments (first arguments) '*))))
+             (dimensions (case name
+                           ((array simple-array) (if (cdr arguments) (second arguments) '*))
+                           ((vector) (list (if (cdr arguments) (second arguments) '*)))
+                           (t (list (if arguments (first arguments) '*))))))
+         (and (or (not simple) (%simple-array-p object))
+              (or (eq element '*) (equal (upgraded-array-element-type element) (array-element-type object)))
+              (%dimensions-match-p (array-dimensions object) dimensions)))))
+
+(defun %dimensions-match-p (actual specified)
+  (cond ((eq specified '*) t)
+        ((integerp specified) (= specified (length actual)))
+        (t (and (= (length actual) (length specified))
+                (every (lambda (a s) (or (eq s '*) (eql a s))) actual specified)))))
+
 (defun %in-range-p (number arguments)
   (let ((low (if arguments (first arguments) '*))
         (high (if (cdr arguments) (second arguments) '*)))
@@ -245,8 +273,10 @@
     (case name
       ((null) 'null)
       ((keyword) 'keyword)
-      ((string) (list 'simple-string (length object)))
-      ((simple-vector) (list 'simple-vector (length object)))
+      ((string vector bit-vector array simple-vector)
+       (if (%simple-array-p object)
+           (list 'simple-array (array-element-type object) (array-dimensions object))
+           (list 'and name (list 'not 'simple-array))))
       ((structure-object) (%structure-type object))
       (t name))))
 

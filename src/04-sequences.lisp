@@ -3,10 +3,7 @@
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
-;;;; Vectors are simple: a simple vector (widetag #x1F), a string of characters
-;;;; in 32-bit words (#x2F), or a vector of octets (#x3F), each with its length
-;;;; in its first slot. Arrays of other ranks, fill pointers and adjustable
-;;;; arrays are not part of the proof of concept.
+;;;; Arrays are described with their functions below.
 ;;;;
 ;;;; Several functions of the bootstrap layer are redefined here with their
 ;;;; full lambda lists. The compiler calls them as soon as they are redefined,
@@ -204,110 +201,7 @@
           (apply function lists)
           (setq lists (%cdrs lists)))))
 
-;;; Vectors
-
-(defun simple-vector-p (object) (%fixnum-equal (%widetag-of object) 31))
-(defun stringp (object) (%fixnum-equal (%widetag-of object) 47))
-(defun %octet-vector-p (object) (%fixnum-equal (%widetag-of object) 63))
-(defun vectorp (object) (or (simple-vector-p object) (stringp object) (%octet-vector-p object)))
-(defun arrayp (object) (vectorp object))
-(defun simple-string-p (object) (stringp object))
-(defun listp (object) (or (null object) (consp object)))
-(defun sequencep (object) (or (listp object) (vectorp object)))
-
-(defun %check-index (vector index)
-  (if (and (fixnump index) (<= 0 index) (< index (%object-ref vector 0)))
-      index
-      (error "Index out of range:" (list index (%object-ref vector 0)))))
-
-;;; The places of the vectors; %SET-AREF is defined below.
-(%set-setf-expander 'aref (lambda (arguments value) `(%set-aref ,@arguments ,value)))
-(%set-setf-expander 'svref (lambda (arguments value) `(%set-aref ,@arguments ,value)))
-(%set-setf-expander 'char (lambda (arguments value) `(%set-aref ,@arguments ,value)))
-(%set-setf-expander 'schar (lambda (arguments value) `(%set-aref ,@arguments ,value)))
-
-(defun make-string (size &key (initial-element (code-char 32)))
-  (let ((string (%allocate-object 47 1 (+ 1 (ash (+ (* size 4) 7) -3)))))
-    (%object-set string 0 size)
-    (dotimes (i size string) (%raw-set32 string i (char-code initial-element)))))
-
-(defun %make-octets (size initial-element)
-  (let ((octets (%allocate-object 63 1 (+ 1 (ash (+ size 7) -3)))))
-    (%object-set octets 0 size)
-    (dotimes (i size octets) (%raw-set8 octets i initial-element))))
-
-(defun make-array (dimensions &key (element-type t) (initial-element nil initial-element-p)
-                                   (initial-contents nil initial-contents-p))
-  "Makes a simple vector, string or vector of octets of DIMENSIONS elements."
-  (let* ((size (if (consp dimensions)
-                   (if (null (cdr dimensions))
-                       (car dimensions)
-                       (error "Arrays of rank other than 1 are not supported:" dimensions))
-                   dimensions))
-         (array (cond ((member element-type '(character base-char standard-char))
-                       (make-string size :initial-element (if initial-element-p
-                                                              initial-element
-                                                              (code-char 0))))
-                      ((equal element-type '(unsigned-byte 8))
-                       (%make-octets size (if initial-element-p initial-element 0)))
-                      (t (let ((vector (%make-simple-vector size)))
-                           (dotimes (i size vector) (%object-set vector (+ i 1) initial-element)))))))
-    (when initial-contents-p
-      (let ((i 0))
-        (dolist (element (%sequence-list initial-contents))
-          (setf (aref array i) element)
-          (setq i (+ i 1)))))
-    array))
-
-(defun vector (&rest objects) (make-array (length objects) :initial-contents objects))
-
-(defun aref (array index)
-  (%check-index array index)
-  (cond ((simple-vector-p array) (%object-ref array (+ index 1)))
-        ((stringp array) (code-char (%raw-ref32 array index)))
-        ((%octet-vector-p array) (%raw-ref8 array index))
-        (t (error "Not an array:" array))))
-(defun %set-aref (array index value)
-  (%check-index array index)
-  (cond ((simple-vector-p array) (%object-set array (+ index 1) value))
-        ((stringp array) (%raw-set32 array index (char-code value)))
-        ((%octet-vector-p array) (%raw-set8 array index value))
-        (t (error "Not an array:" array)))
-  value)
-(defun svref (vector index) (aref vector index))
-(defun char (string index) (aref string index))
-(defun schar (string index) (aref string index))
-
-(defun array-dimension (array axis) (if (= axis 0) (%object-ref array 0) (error "Bad axis:" axis)))
-(defun array-total-size (array) (%object-ref array 0))
-(defun array-element-type (array)
-  (cond ((stringp array) 'character)
-        ((%octet-vector-p array) '(unsigned-byte 8))
-        (t t)))
-
-;;; Sequences
-
-;;; The elements of SEQUENCE as a new list, or the list itself.
-(defun %sequence-list (sequence)
-  (cond ((listp sequence) sequence)
-        ((vectorp sequence)
-         (let ((result nil))
-           (do ((i (- (%object-ref sequence 0) 1) (- i 1)))
-               ((< i 0) result)
-             (push (aref sequence i) result))))
-        (t (error "Not a sequence:" sequence))))
-
-;;; A sequence of the type TYPE (LIST, VECTOR, STRING, or a sequence whose type
-;;; is taken) holding the elements of LIST.
-(defun %list-sequence (list type)
-  (cond ((or (eq type 'list) (listp type)) list)
-        ((or (eq type 'string) (stringp type))
-         (make-array (length list) :element-type 'character :initial-contents list))
-        ((%octet-vector-p type)
-         (make-array (length list) :element-type '(unsigned-byte 8) :initial-contents list))
-        (t (make-array (length list) :initial-contents list))))
-
-;;; Sequence types (CLHS 17.1, 15.1.2.1)
+;;; Element types
 
 (defun %expand-type (type)
   "TYPE with the types defined by DEFTYPE at its head expanded."
@@ -317,19 +211,528 @@
 
 (defun %element-kind (element-type)
   "The kind of vector that stores elements of ELEMENT-TYPE: :STRING for
-characters, :OCTETS for integers of at most 8 bits, and :VECTOR otherwise."
+characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
+:VECTOR otherwise."
   (let* ((type (%expand-type element-type))
-         (name (if (consp type) (car type) type)))
+         (name (if (consp type) (car type) type))
+         (size (and (consp type) (consp (cdr type)) (integerp (second type)) (second type))))
     (cond ((member name '(character base-char standard-char extended-char)) :string)
-          ((eq name 'bit) :octets)
-          ((and (eq name 'unsigned-byte) (consp type) (integerp (second type)) (<= (second type) 8)) :octets)
-          ((and (eq name 'mod) (consp type) (integerp (second type)) (<= (second type) 256)) :octets)
+          ((eq name 'bit) :bits)
+          ((and (eq name 'unsigned-byte) size (= size 1)) :bits)
+          ((and (eq name 'mod) size (<= size 2)) :bits)
+          ((and (eq name 'unsigned-byte) size (<= size 8)) :octets)
+          ((and (eq name 'mod) size (<= size 256)) :octets)
           (t :vector))))
+
+;;; Arrays (CLHS 15)
+
+;;; Four kinds of simple vector hold elements themselves, each with its length
+;;; in its first slot: a simple vector (widetag #x1F), a simple string of
+;;; characters in 32-bit words (#x2F), a vector of octets (#x3F), and a simple
+;;; bit vector (#xBF), whose bits are packed eight to an octet, least
+;;; significant first. Every other array is an array header (#xCF), whose
+;;; slots are: 0, its data, a simple vector of its own or, when it is
+;;; displaced, the array it is displaced to; 1, its displaced index offset;
+;;; 2, its fill pointer, or NIL; 3, the list of its dimensions; 4, its total
+;;; size; 5, whether it is displaced; and 6, whether it is adjustable.
+
+(defconstant array-rank-limit 65536
+  "The upper exclusive bound on the rank of an array.")
+(defconstant array-dimension-limit 4611686018427387903
+  "The upper exclusive bound on each dimension of an array.")
+(defconstant array-total-size-limit 4611686018427387903
+  "The upper exclusive bound on the total size of an array.")
+
+(defun simple-vector-p (object) (%fixnum-equal (%widetag-of object) 31))
+(defun simple-string-p (object) (%fixnum-equal (%widetag-of object) 47))
+(defun %octet-vector-p (object) (%fixnum-equal (%widetag-of object) 63))
+(defun simple-bit-vector-p (object) (%fixnum-equal (%widetag-of object) 191))
+(defun %array-header-p (object) (%fixnum-equal (%widetag-of object) 207))
+(defun %simple-1d-p (object)
+  (or (simple-vector-p object) (simple-string-p object) (%octet-vector-p object)
+      (simple-bit-vector-p object)))
+
+(defun %header-ref (header slot) (%object-ref header slot))
+
+(defun %storage-kind (array)
+  "The kind of the elements that ARRAY stores: :VECTOR, :STRING, :OCTETS or
+:BITS."
+  (cond ((simple-vector-p array) :vector)
+        ((simple-string-p array) :string)
+        ((%octet-vector-p array) :octets)
+        ((simple-bit-vector-p array) :bits)
+        (t (%storage-kind (%header-ref array 0)))))
+
+(defun arrayp (object) (or (%simple-1d-p object) (%array-header-p object)))
+(defun vectorp (object)
+  (or (%simple-1d-p object)
+      (and (%array-header-p object) (null (cdr (%header-ref object 3))) (consp (%header-ref object 3)))))
+(defun stringp (object) (and (vectorp object) (eq (%storage-kind object) :string)))
+(defun bit-vector-p (object) (and (vectorp object) (eq (%storage-kind object) :bits)))
+(defun listp (object) (or (null object) (consp object)))
+(defun sequencep (object) (or (listp object) (vectorp object)))
+
+(defun %check-array (object)
+  (unless (arrayp object) (error 'type-error :datum object :expected-type 'array))
+  object)
+
+(defun %index-error (index bound)
+  (error 'type-error :datum index :expected-type (list 'integer 0 (list bound))))
+
+;;; Storage
+
+(defun %make-storage (kind size initial-element)
+  "A simple vector of KIND holding SIZE elements, each INITIAL-ELEMENT."
+  (case kind
+    ((:string)
+     (let ((string (%allocate-object 47 1 (+ 1 (ash (+ (* size 4) 7) -3)))))
+       (%object-set string 0 size)
+       (let ((code (char-code initial-element)))
+         (dotimes (i size string) (%raw-set32 string i code)))))
+    ((:octets)
+     (let ((octets (%allocate-object 63 1 (+ 1 (ash (+ size 7) -3)))))
+       (%object-set octets 0 size)
+       (dotimes (i size octets) (%raw-set8 octets i initial-element))))
+    ((:bits)
+     (let* ((count (ash (+ size 7) -3))
+            (bits (%allocate-object 191 1 (+ 1 (ash (+ count 7) -3))))
+            (fill (if (eql initial-element 1) 255 0)))
+       (%object-set bits 0 size)
+       (dotimes (i count bits) (%raw-set8 bits i fill))))
+    (t (let ((vector (%make-simple-vector size)))
+         (dotimes (i size vector) (%object-set vector (+ i 1) initial-element))))))
+
+(defun %storage-ref (storage index)
+  (cond ((simple-vector-p storage) (%object-ref storage (+ index 1)))
+        ((simple-string-p storage) (code-char (%raw-ref32 storage index)))
+        ((%octet-vector-p storage) (%raw-ref8 storage index))
+        (t (%fixnum-logand (%fixnum-shift (%raw-ref8 storage (ash index -3)) (- (logand index 7))) 1))))
+
+(defun %storage-set (storage index value)
+  (cond ((simple-vector-p storage) (%object-set storage (+ index 1) value))
+        ((simple-string-p storage)
+         (unless (characterp value) (error 'type-error :datum value :expected-type 'character))
+         (%raw-set32 storage index (char-code value)))
+        ((%octet-vector-p storage)
+         (unless (and (fixnump value) (<= 0 value 255))
+           (error 'type-error :datum value :expected-type '(unsigned-byte 8)))
+         (%raw-set8 storage index value))
+        (t (unless (or (eql value 0) (eql value 1)) (error 'type-error :datum value :expected-type 'bit))
+           (let* ((octet (ash index -3)) (mask (ash 1 (logand index 7)))
+                  (old (%raw-ref8 storage octet)))
+             (%raw-set8 storage octet (if (eql value 1) (logior old mask) (logand old (- 255 mask)))))))
+  value)
+
+(defun %default-element (kind)
+  (case kind ((:string) (code-char 0)) ((:octets :bits) 0) (t nil)))
+
+;;; Access by row-major index, without checking bounds: through the headers of
+;;; displaced arrays to the storage at the end of the chain.
+(defun %row-major-ref (array index)
+  (if (%array-header-p array)
+      (%row-major-ref (%header-ref array 0) (+ (%header-ref array 1) index))
+      (%storage-ref array index)))
+(defun %row-major-set (array index value)
+  (if (%array-header-p array)
+      (%row-major-set (%header-ref array 0) (+ (%header-ref array 1) index) value)
+      (%storage-set array index value)))
+
+;;; Dimensions
+
+(defun array-dimensions (array)
+  "The list of the dimensions of ARRAY."
+  (if (%array-header-p (%check-array array))
+      (copy-list (%header-ref array 3))
+      (list (%object-ref array 0))))
+
+(defun array-rank (array)
+  "The number of dimensions of ARRAY."
+  (if (%array-header-p (%check-array array)) (length (%header-ref array 3)) 1))
+
+(defun array-dimension (array axis)
+  "The dimension AXIS of ARRAY."
+  (let ((dimensions (if (%array-header-p (%check-array array))
+                        (%header-ref array 3)
+                        (list (%object-ref array 0)))))
+    (unless (and (fixnump axis) (<= 0 axis) (< axis (length dimensions)))
+      (%index-error axis (length dimensions)))
+    (nth axis dimensions)))
+
+(defun array-total-size (array)
+  "The number of elements of ARRAY, regardless of its fill pointer."
+  (if (%array-header-p (%check-array array)) (%header-ref array 4) (%object-ref array 0)))
+
+(defun array-element-type (array)
+  "The element type of ARRAY, as upgraded."
+  (case (%storage-kind (%check-array array))
+    ((:string) 'character) ((:octets) '(unsigned-byte 8)) ((:bits) 'bit) (t t)))
+
+(defun adjustable-array-p (array)
+  "Whether ARRAY is adjustable."
+  (and (%array-header-p (%check-array array)) (%header-ref array 6) t))
+
+(defun array-has-fill-pointer-p (array)
+  "Whether ARRAY has a fill pointer."
+  (and (%array-header-p (%check-array array)) (%header-ref array 2) t))
+
+(defun array-displacement (array)
+  "The array ARRAY is displaced to and its offset, or NIL and 0."
+  (if (and (%array-header-p (%check-array array)) (%header-ref array 5))
+      (values (%header-ref array 0) (%header-ref array 1))
+      (values nil 0)))
+
+(defun array-row-major-index (array &rest subscripts)
+  "The row-major index of the element of ARRAY at SUBSCRIPTS."
+  (let ((dimensions (array-dimensions array)) (index 0))
+    (unless (= (length subscripts) (length dimensions))
+      (error 'program-error))
+    (do ((s subscripts (cdr s)) (d dimensions (cdr d)))
+        ((null s) index)
+      (unless (and (fixnump (car s)) (<= 0 (car s)) (< (car s) (car d)))
+        (%index-error (car s) (car d)))
+      (setq index (+ (* index (car d)) (car s))))))
+
+(defun array-in-bounds-p (array &rest subscripts)
+  "Whether SUBSCRIPTS are valid subscripts of ARRAY."
+  (let ((dimensions (array-dimensions array)))
+    (unless (= (length subscripts) (length dimensions)) (error 'program-error))
+    (do ((s subscripts (cdr s)) (d dimensions (cdr d)))
+        ((null s) t)
+      (unless (and (integerp (car s)) (<= 0 (car s)) (< (car s) (car d))) (return nil)))))
+
+;;; Elements
+
+(defun %check-row-major (array index)
+  (let ((size (array-total-size array)))
+    (unless (and (fixnump index) (<= 0 index) (< index size)) (%index-error index size))
+    index))
+
+(defun aref (array &rest subscripts)
+  "The element of ARRAY at SUBSCRIPTS."
+  (if (and (%simple-1d-p array) subscripts (null (cdr subscripts)))
+      (let ((index (car subscripts)))
+        (unless (and (fixnump index) (<= 0 index) (< index (%object-ref array 0)))
+          (%index-error index (%object-ref array 0)))
+        (%storage-ref array index))
+      (%row-major-ref array (apply #'array-row-major-index array subscripts))))
+
+(defun %set-aref (array &rest subscripts-and-value)
+  (if (and (%simple-1d-p array) (consp (cdr subscripts-and-value)) (null (cddr subscripts-and-value)))
+      (let ((index (car subscripts-and-value)))
+        (unless (and (fixnump index) (<= 0 index) (< index (%object-ref array 0)))
+          (%index-error index (%object-ref array 0)))
+        (%storage-set array index (cadr subscripts-and-value)))
+      (%set-aref-general array subscripts-and-value)))
+(defun %set-aref-general (array subscripts-and-value)
+  (let ((subscripts (butlast subscripts-and-value)) (value (car (last subscripts-and-value))))
+    (%row-major-set array (apply #'array-row-major-index array subscripts) value)))
+
+(defun row-major-aref (array index)
+  "The element of ARRAY at the row-major INDEX."
+  (%row-major-ref array (%check-row-major (%check-array array) index)))
+(defun %set-row-major-aref (array index value)
+  (%row-major-set array (%check-row-major (%check-array array) index) value))
+
+(defun svref (vector index)
+  "The element of the simple vector VECTOR at INDEX."
+  (unless (simple-vector-p vector) (error 'type-error :datum vector :expected-type 'simple-vector))
+  (aref vector index))
+(defun char (string index)
+  "The character of STRING at INDEX."
+  (unless (stringp string) (error 'type-error :datum string :expected-type 'string))
+  (aref string index))
+(defun schar (string index)
+  "The character of the simple string STRING at INDEX."
+  (unless (simple-string-p string) (error 'type-error :datum string :expected-type 'simple-string))
+  (aref string index))
+(defun bit (bit-array &rest subscripts)
+  "The bit of BIT-ARRAY at SUBSCRIPTS."
+  (unless (and (arrayp bit-array) (eq (%storage-kind bit-array) :bits))
+    (error 'type-error :datum bit-array :expected-type '(array bit)))
+  (apply #'aref bit-array subscripts))
+(defun sbit (bit-array &rest subscripts)
+  "The bit of the simple bit array BIT-ARRAY at SUBSCRIPTS."
+  (unless (and (arrayp bit-array) (eq (%storage-kind bit-array) :bits)
+               (or (simple-bit-vector-p bit-array) (%simple-header-p bit-array)))
+    (error 'type-error :datum bit-array :expected-type '(simple-array bit)))
+  (apply #'aref bit-array subscripts))
+
+;;; The places of the arrays.
+(%set-setf-expander 'aref (lambda (arguments value) `(%set-aref ,@arguments ,value)))
+(%set-setf-expander 'row-major-aref (lambda (arguments value) `(%set-row-major-aref ,@arguments ,value)))
+(%set-setf-expander 'svref (lambda (arguments value) `(%set-svref ,@arguments ,value)))
+(%set-setf-expander 'char (lambda (arguments value) `(%set-char ,@arguments ,value)))
+(%set-setf-expander 'schar (lambda (arguments value) `(%set-schar ,@arguments ,value)))
+(%set-setf-expander 'bit (lambda (arguments value) `(%set-bit ,@arguments ,value)))
+(%set-setf-expander 'sbit (lambda (arguments value) `(%set-bit ,@arguments ,value)))
+(defun %set-svref (vector index value)
+  (unless (simple-vector-p vector) (error 'type-error :datum vector :expected-type 'simple-vector))
+  (%set-aref vector index value))
+(defun %set-char (string index value)
+  (unless (stringp string) (error 'type-error :datum string :expected-type 'string))
+  (%set-aref string index value))
+(defun %set-schar (string index value)
+  (unless (simple-string-p string) (error 'type-error :datum string :expected-type 'simple-string))
+  (%set-aref string index value))
+(defun %set-bit (array &rest subscripts-and-value)
+  (unless (and (arrayp array) (eq (%storage-kind array) :bits))
+    (error 'type-error :datum array :expected-type '(array bit)))
+  (apply #'%set-aref array subscripts-and-value))
+
+;;; A header is simple when it is not displaced, not adjustable and has no fill
+;;; pointer: it holds an array of a rank other than 1.
+(defun %simple-header-p (header)
+  (and (%array-header-p header) (not (%header-ref header 5)) (not (%header-ref header 6))
+       (null (%header-ref header 2))))
+(defun %simple-array-p (object) (or (%simple-1d-p object) (%simple-header-p object)))
+
+;;; Fill pointers
+
+(defun %check-fill-pointer (vector)
+  (unless (and (vectorp vector) (array-has-fill-pointer-p vector))
+    (error 'type-error :datum vector :expected-type '(and vector (satisfies array-has-fill-pointer-p))))
+  vector)
+
+(defun fill-pointer (vector)
+  "The fill pointer of VECTOR."
+  (%header-ref (%check-fill-pointer vector) 2))
+(defun %set-fill-pointer (vector value)
+  (%check-fill-pointer vector)
+  (unless (and (fixnump value) (<= 0 value (%header-ref vector 4)))
+    (%index-error value (+ (%header-ref vector 4) 1)))
+  (%object-set vector 2 value)
+  value)
+(%set-setf-expander 'fill-pointer (lambda (arguments value) `(%set-fill-pointer ,@arguments ,value)))
+
+(defun vector-push (new-element vector)
+  "Stores NEW-ELEMENT at the fill pointer of VECTOR and increments it; returns
+the index stored at, or NIL when VECTOR is full."
+  (let ((index (fill-pointer vector)))
+    (if (>= index (%header-ref vector 4))
+        nil
+        (progn (%row-major-set vector index new-element)
+               (%object-set vector 2 (+ index 1))
+               index))))
+
+(defun vector-push-extend (new-element vector &optional extension)
+  "As VECTOR-PUSH, but first extends VECTOR, which must be adjustable, when it
+is full."
+  (let ((index (fill-pointer vector)))
+    (when (>= index (%header-ref vector 4))
+      (unless (adjustable-array-p vector)
+        (error 'type-error :datum vector :expected-type '(and vector (satisfies adjustable-array-p))))
+      (adjust-array vector (+ (%header-ref vector 4)
+                              (max 1 (or extension 0) (%header-ref vector 4)))))
+    (%row-major-set vector index new-element)
+    (%object-set vector 2 (+ index 1))
+    index))
+
+(defun vector-pop (vector)
+  "Decrements the fill pointer of VECTOR and returns the element there."
+  (let ((index (fill-pointer vector)))
+    (when (zerop index) (error "VECTOR-POP of an empty vector:" vector))
+    (%object-set vector 2 (- index 1))
+    (%row-major-ref vector (- index 1))))
+
+;;; Making arrays
+
+(defun %make-header (data offset fill-pointer dimensions displaced adjustable)
+  (let ((header (%allocate-object 207 7 7)))
+    (%object-set header 0 data)
+    (%object-set header 1 offset)
+    (%object-set header 2 fill-pointer)
+    (%object-set header 3 dimensions)
+    (%object-set header 4 (%product dimensions))
+    (%object-set header 5 displaced)
+    (%object-set header 6 adjustable)
+    header))
+
+(defun %product (numbers)
+  (let ((product 1)) (dolist (n numbers product) (setq product (* product n)))))
+
+(defun %check-dimensions (dimensions)
+  (let ((list (if (listp dimensions) dimensions (list dimensions))))
+    (unless (< (length list) array-rank-limit)
+      (error 'type-error :datum dimensions :expected-type (list 'integer 0 array-rank-limit)))
+    (dolist (d list list)
+      (unless (and (fixnump d) (<= 0 d))
+        (error 'type-error :datum d :expected-type '(integer 0 *))))))
+
+;;; Stores the elements of the nested sequences CONTENTS, of depth the rank of
+;;; ARRAY, into ARRAY in row-major order.
+(defun %store-initial-contents (array dimensions contents)
+  (let ((index 0))
+    (labels ((walk (contents dimensions)
+               (if (null dimensions)
+                   (progn (%row-major-set array index contents) (setq index (+ index 1)))
+                   (progn
+                     (unless (and (sequencep contents) (= (length contents) (car dimensions)))
+                       (error "The initial contents do not match the dimensions:" contents))
+                     (dolist (item (%sequence-list contents)) (walk item (cdr dimensions)))))))
+      (walk contents dimensions))))
+
+(defun make-array (dimensions &key (element-type t) (initial-element nil initial-element-p)
+                                   (initial-contents nil initial-contents-p)
+                                   adjustable fill-pointer displaced-to (displaced-index-offset 0))
+  "Makes an array of DIMENSIONS (CLHS, MAKE-ARRAY)."
+  (let* ((dimensions (%check-dimensions dimensions))
+         (total (%product dimensions))
+         (kind (%element-kind element-type)))
+    (when (and initial-element-p initial-contents-p)
+      (error "MAKE-ARRAY takes INITIAL-ELEMENT or INITIAL-CONTENTS, not both."))
+    (when (and fill-pointer (not (= (length dimensions) 1)))
+      (error "Only a vector has a fill pointer:" dimensions))
+    (when (and displaced-to (or initial-element-p initial-contents-p))
+      (error "A displaced array takes no initial elements."))
+    (let ((fill (cond ((null fill-pointer) nil)
+                      ((eq fill-pointer t) total)
+                      ((and (fixnump fill-pointer) (<= 0 fill-pointer total)) fill-pointer)
+                      (t (%index-error fill-pointer (+ total 1))))))
+      (cond (displaced-to
+             (%check-array displaced-to)
+             (unless (eq (%storage-kind displaced-to) kind)
+               (error "The element type does not match that of the array displaced to:" element-type))
+             (unless (and (fixnump displaced-index-offset) (<= 0 displaced-index-offset)
+                          (<= (+ displaced-index-offset total) (array-total-size displaced-to)))
+               (%index-error displaced-index-offset (- (+ (array-total-size displaced-to) 1) total)))
+             (%make-header displaced-to displaced-index-offset fill dimensions t (and adjustable t)))
+            (t (let* ((storage (%make-storage kind total
+                                              (if initial-element-p initial-element (%default-element kind))))
+                      (array (if (and (= (length dimensions) 1) (not adjustable) (not fill))
+                                 storage
+                                 (%make-header storage 0 fill dimensions nil (and adjustable t)))))
+                 (when initial-contents-p
+                   (%store-initial-contents array dimensions initial-contents))
+                 array))))))
+
+(defun make-string (size &key (initial-element (code-char 32)) (element-type 'character))
+  "A simple string of SIZE characters, each INITIAL-ELEMENT."
+  (make-array size :element-type 'character :initial-element initial-element))
+
+(defun %make-octets (size initial-element)
+  (%make-storage :octets size initial-element))
+
+(defun vector (&rest objects)
+  "A simple vector of OBJECTS."
+  (let ((vector (%make-simple-vector (length objects))) (i 1))
+    (dolist (object objects vector)
+      (%object-set vector i object)
+      (setq i (+ i 1)))))
+
+(defun adjust-array (array new-dimensions &key (element-type nil element-type-p)
+                                               (initial-element nil initial-element-p)
+                                               (initial-contents nil initial-contents-p)
+                                               (fill-pointer nil fill-pointer-p)
+                                               displaced-to (displaced-index-offset 0))
+  "ARRAY with NEW-DIMENSIONS: ARRAY itself, changed, when it is adjustable, and
+otherwise a new array. Elements at subscripts valid in both keep their values
+(CLHS, ADJUST-ARRAY)."
+  (%check-array array)
+  (let* ((dimensions (%check-dimensions new-dimensions))
+         (kind (%storage-kind array))
+         (old-dimensions (array-dimensions array)))
+    (when (and element-type-p (not (eq (%element-kind element-type) kind)))
+      (error "ADJUST-ARRAY cannot change the element type:" element-type))
+    (unless (= (length dimensions) (length old-dimensions))
+      (error "ADJUST-ARRAY cannot change the rank:" new-dimensions))
+    (when (and fill-pointer (not (array-has-fill-pointer-p array)))
+      (error "The array has no fill pointer:" array))
+    (let ((new (make-array dimensions :element-type (array-element-type array)
+                                      :fill-pointer (and (array-has-fill-pointer-p array)
+                                                         (cond ((not fill-pointer-p) (min (fill-pointer array)
+                                                                                          (car dimensions)))
+                                                               ((eq fill-pointer t) (car dimensions))
+                                                               (t fill-pointer)))
+                                      :adjustable t
+                                      :displaced-to displaced-to
+                                      :displaced-index-offset displaced-index-offset)))
+      (unless displaced-to
+        (if initial-contents-p
+            (%store-initial-contents new dimensions initial-contents)
+            (progn
+              (when initial-element-p
+                (dotimes (i (array-total-size new)) (%row-major-set new i initial-element)))
+              (%copy-common-elements array old-dimensions new dimensions))))
+      (if (adjustable-array-p array)
+          (progn (dotimes (slot 7) (%object-set array slot (%header-ref new slot)))
+                 array)
+          (if (or (array-has-fill-pointer-p array) (/= (length dimensions) 1) displaced-to)
+              (progn (%object-set new 6 nil) new)
+              (let ((simple (make-array dimensions :element-type (array-element-type array))))
+                (dotimes (i (car dimensions) simple) (%row-major-set simple i (%row-major-ref new i)))))))))
+
+;;; Copies the elements of OLD at subscripts valid in both arrays to NEW.
+(defun %copy-common-elements (old old-dimensions new new-dimensions)
+  (let ((common (mapcar #'min old-dimensions new-dimensions)))
+    (unless (member 0 common)
+      (labels ((walk (axis old-index new-index old-dims new-dims common)
+                 (if (null common)
+                     (%row-major-set new new-index (%row-major-ref old old-index))
+                     (dotimes (i (car common))
+                       (walk (+ axis 1) (+ (* old-index (car old-dims)) i) (+ (* new-index (car new-dims)) i)
+                             (cdr old-dims) (cdr new-dims) (cdr common))))))
+        (walk 0 0 0 old-dimensions new-dimensions common)))))
+
+;;; Bit arrays
+
+;;; Applies FUNCTION, of two bits, to the bits of BIT-ARRAY-1 and BIT-ARRAY-2,
+;;; into RESULT: a new array when it is NIL, BIT-ARRAY-1 when it is T, and
+;;; otherwise a bit array of the same dimensions (CLHS, BIT-AND).
+(defun %bit-operation (function bit-array-1 bit-array-2 result)
+  (dolist (array (list bit-array-1 bit-array-2))
+    (unless (and (arrayp array) (eq (%storage-kind array) :bits))
+      (error 'type-error :datum array :expected-type '(array bit))))
+  (unless (equal (array-dimensions bit-array-1) (array-dimensions bit-array-2))
+    (error "Bit arrays of different dimensions:" (list bit-array-1 bit-array-2)))
+  (let ((result (cond ((null result) (make-array (array-dimensions bit-array-1) :element-type 'bit))
+                      ((eq result t) bit-array-1)
+                      (t result))))
+    (dotimes (i (array-total-size bit-array-1) result)
+      (%row-major-set result i (funcall function (%row-major-ref bit-array-1 i) (%row-major-ref bit-array-2 i))))))
+
+(defun bit-and (a b &optional result) (%bit-operation (lambda (x y) (logand x y)) a b result))
+(defun bit-ior (a b &optional result) (%bit-operation (lambda (x y) (logior x y)) a b result))
+(defun bit-xor (a b &optional result) (%bit-operation (lambda (x y) (logxor x y)) a b result))
+(defun bit-eqv (a b &optional result) (%bit-operation (lambda (x y) (- 1 (logxor x y))) a b result))
+(defun bit-nand (a b &optional result) (%bit-operation (lambda (x y) (- 1 (logand x y))) a b result))
+(defun bit-nor (a b &optional result) (%bit-operation (lambda (x y) (- 1 (logior x y))) a b result))
+(defun bit-andc1 (a b &optional result) (%bit-operation (lambda (x y) (logand (- 1 x) y)) a b result))
+(defun bit-andc2 (a b &optional result) (%bit-operation (lambda (x y) (logand x (- 1 y))) a b result))
+(defun bit-orc1 (a b &optional result) (%bit-operation (lambda (x y) (logior (- 1 x) y)) a b result))
+(defun bit-orc2 (a b &optional result) (%bit-operation (lambda (x y) (logior x (- 1 y))) a b result))
+(defun bit-not (bit-array &optional result)
+  "The complement of each bit of BIT-ARRAY."
+  (%bit-operation (lambda (x y) (- 1 x)) bit-array bit-array result))
+
+;;; Sequences
+
+;;; The elements of SEQUENCE as a new list, or the list itself.
+(defun %sequence-list (sequence)
+  (cond ((listp sequence) sequence)
+        ((vectorp sequence)
+         (let ((result nil))
+           (do ((i (- (length sequence) 1) (- i 1)))
+               ((< i 0) result)
+             (push (%row-major-ref sequence i) result))))
+        (t (error "Not a sequence:" sequence))))
+
+;;; A sequence of the type TYPE (LIST, VECTOR or STRING, or a sequence whose
+;;; kind is taken: a simple vector of its element type) holding the elements of
+;;; LIST.
+(defun %list-sequence (list type)
+  (cond ((or (eq type 'list) (listp type)) list)
+        ((eq type 'string)
+         (make-array (length list) :element-type 'character :initial-contents list))
+        ((arrayp type)
+         (make-array (length list) :element-type (array-element-type type) :initial-contents list))
+        (t (make-array (length list) :initial-contents list))))
+
+;;; Sequence types (CLHS 17.1, 15.1.2.1)
 
 (defun upgraded-array-element-type (typespec &optional environment)
   "The element type of the most specialized array that can hold elements of
 TYPESPEC (CLHS, UPGRADED-ARRAY-ELEMENT-TYPE)."
-  (case (%element-kind typespec) (:string 'character) (:octets '(unsigned-byte 8)) (t t)))
+  (case (%element-kind typespec) (:string 'character) (:bits 'bit) (:octets '(unsigned-byte 8)) (t t)))
 
 (defun %type-size (size)
   "The size of a type specifier, or NIL for *."
@@ -347,6 +750,7 @@ or NIL."
       ((cons) (values :cons nil))
       ((null) (values :null nil))
       ((string simple-string base-string simple-base-string) (values :string (%type-size (car arguments))))
+      ((bit-vector simple-bit-vector) (values :bits (%type-size (car arguments))))
       ((simple-vector) (values :vector (%type-size (car arguments))))
       ((vector) (values (%element-kind (if arguments (first arguments) t)) (%type-size (second arguments))))
       ((array simple-array)
@@ -365,8 +769,7 @@ or NIL."
            ((:cons) (consp sequence))
            ((:null) (null sequence))
            ((:string) (stringp sequence))
-           ((:octets) (%octet-vector-p sequence))
-           ((:vector) (and (vectorp sequence) (not (stringp sequence)) (not (%octet-vector-p sequence)))))
+           ((:octets :bits :vector) (and (vectorp sequence) (eq (%storage-kind sequence) kind))))
          (or (null size) (= size (length sequence))))))
 
 (defun %make-sequence-of-type (list type)
@@ -383,6 +786,7 @@ admit LIST (CLHS 17.1)."
       ((:list :cons :null) list)
       ((:string) (make-array (length list) :element-type 'character :initial-contents list))
       ((:octets) (make-array (length list) :element-type '(unsigned-byte 8) :initial-contents list))
+      ((:bits) (make-array (length list) :element-type 'bit :initial-contents list))
       (t (make-array (length list) :initial-contents list)))))
 
 (defun some (predicate sequence &rest sequences)
@@ -404,14 +808,22 @@ admit LIST (CLHS 17.1)."
 (defun length (sequence)
   (if (listp sequence)
       (do ((tail sequence (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))
-      (if (vectorp sequence) (%object-ref sequence 0) (error "Not a sequence:" sequence))))
+      (cond ((%simple-1d-p sequence) (%object-ref sequence 0))
+            ((vectorp sequence) (or (%header-ref sequence 2) (%header-ref sequence 4)))
+            (t (error 'type-error :datum sequence :expected-type 'sequence)))))
 
 (defun elt (sequence index)
-  (if (listp sequence) (nth index sequence) (aref sequence index)))
+  "The element of SEQUENCE at INDEX, which must be below its length."
+  (%check-elt-index sequence index)
+  (if (listp sequence) (nth index sequence) (%row-major-ref sequence index)))
+(defun %check-elt-index (sequence index)
+  (let ((length (length sequence)))
+    (unless (and (fixnump index) (<= 0 index) (< index length)) (%index-error index length))))
 (%set-setf-expander 'elt
                     (lambda (arguments value) `(%set-elt ,@arguments ,value)))
 (defun %set-elt (sequence index value)
-  (if (listp sequence) (setf (nth index sequence) value) (setf (aref sequence index) value)))
+  (%check-elt-index sequence index)
+  (if (listp sequence) (setf (nth index sequence) value) (%row-major-set sequence index value)))
 
 (defun reverse (sequence) (%list-sequence (revappend (%sequence-list sequence) nil) sequence))
 (defun nreverse (sequence) (reverse sequence))
@@ -427,6 +839,13 @@ admit LIST (CLHS 17.1)."
         ((>= i end))
       (push (car tail) result))
     (%list-sequence (nreverse result) sequence)))
+
+(defun %set-subseq (sequence start end new-subsequence)
+  (replace sequence new-subsequence :start1 start :end1 end)
+  new-subsequence)
+(%set-setf-expander 'subseq
+                    (lambda (arguments value)
+                      `(%set-subseq ,(first arguments) ,(second arguments) ,(third arguments) ,value)))
 
 (defun copy-seq (sequence) (subseq sequence 0))
 
@@ -556,6 +975,12 @@ MAKE-SEQUENCE)."
     (do ((i start (+ i 1))) ((>= i end) sequence) (setf (elt sequence i) item))))
 
 (defun replace (sequence-1 sequence-2 &key (start1 0) end1 (start2 0) end2)
+  "Copies the elements of SEQUENCE-2 from START2 to END2 into SEQUENCE-1 from
+START1 to END1, as if from a copy when the two are the same (CLHS, REPLACE)."
+  (when (eq sequence-1 sequence-2)
+    (setq sequence-2 (subseq sequence-2 start2 end2))
+    (setq end2 nil)
+    (setq start2 0))
   (let ((end1 (or end1 (length sequence-1))) (end2 (or end2 (length sequence-2))))
     (do ((i start1 (+ i 1)) (j start2 (+ j 1)))
         ((or (>= i end1) (>= j end2)) sequence-1)
@@ -606,8 +1031,8 @@ subsequence that matches the bounded SEQUENCE-1 element by element, or NIL
     (if (listp sequence) sorted (replace sequence sorted))))
 (defun stable-sort (sequence predicate &key key) (sort sequence predicate :key key))
 (defun merge (result-type sequence-1 sequence-2 predicate &key key)
-  (%list-sequence (%merge-lists (%sequence-list sequence-1) (%sequence-list sequence-2) predicate key)
-                  result-type))
+  (%make-sequence-of-type (%merge-lists (%sequence-list sequence-1) (%sequence-list sequence-2) predicate key)
+                          result-type))
 
 ;;; Strings
 
@@ -669,12 +1094,12 @@ of the first difference in A."
 ;;; Equality
 
 (defun equal (a b)
-  "True when A and B are structurally similar: conses and strings by their
-elements, other objects by EQL."
+  "True when A and B are structurally similar: conses, strings and bit vectors
+by their elements, other objects by EQL (CLHS, EQUAL)."
   (cond ((eql a b) t)
         ((and (consp a) (consp b)) (and (equal (car a) (car b)) (equal (cdr a) (cdr b))))
         ((and (stringp a) (stringp b)) (string= a b))
-        ((and (%octet-vector-p a) (%octet-vector-p b)) (every #'eql a b))
+        ((and (bit-vector-p a) (bit-vector-p b)) (and (= (length a) (length b)) (every #'eql a b)))
         (t nil)))
 
 (defun equalp (a b)

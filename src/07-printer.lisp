@@ -91,6 +91,7 @@
 (defvar *print-case* :upcase)
 (defvar *print-level* nil)
 (defvar *print-length* nil)
+(defvar *print-array* t)
 (defvar *read-default-float-format* 'single-float)
 
 (defun %write-integer (integer base stream)
@@ -270,6 +271,26 @@
     (%output-object (aref vector i) stream (+ level 1)))
   (write-char #\) stream))
 
+;;; An array of a rank other than 1: #nA and its elements as nested lists.
+(defun %output-array (array stream level)
+  (let ((dimensions (array-dimensions array)) (index 0))
+    (write-char #\# stream)
+    (%write-integer (length dimensions) 10 stream)
+    (write-char #\A stream)
+    (if (null dimensions)
+        (progn (write-char #\Space stream) (%output-object (row-major-aref array 0) stream level))
+        (labels ((walk (dimensions level)
+                   (if (null dimensions)
+                       (progn (%output-object (row-major-aref array index) stream level)
+                              (setq index (+ index 1)))
+                       (progn
+                         (write-char #\( stream)
+                         (dotimes (i (car dimensions))
+                           (unless (= i 0) (write-char #\Space stream))
+                           (walk (cdr dimensions) (+ level 1)))
+                         (write-char #\) stream)))))
+          (walk dimensions level)))))
+
 ;;; Other objects print unreadably.
 (defun %write-unreadable (object stream)
   (write-string "#<" stream)
@@ -323,18 +344,23 @@
         ((characterp object) (%write-character object stream))
         ((stringp object) (%write-string-object object stream))
         ((consp object) (%output-list object stream level))
+        ((and (arrayp object) (not *print-array*) (not *print-readably*)) (%write-unreadable object stream))
+        ((bit-vector-p object)
+         (write-string "#*" stream)
+         (dotimes (i (length object)) (write-char (if (eql (aref object i) 1) #\1 #\0) stream)))
         ((vectorp object) (%output-vector object stream level))
+        ((arrayp object) (%output-array object stream level))
         (t (%write-unreadable object stream)))
   object)
 
 (defun write (object &key (stream *standard-output*) (escape *print-escape*) (base *print-base*)
                           (radix *print-radix*) (readably *print-readably*) (pretty *print-pretty*)
                           (level *print-level*) (length *print-length*) (case *print-case*)
-                          (circle *print-circle*))
+                          (circle *print-circle*) (array *print-array*))
   "Prints OBJECT to STREAM under the printer variables given."
   (let ((*print-escape* escape) (*print-base* base) (*print-radix* radix)
         (*print-readably* readably) (*print-pretty* pretty) (*print-level* level)
-        (*print-length* length) (*print-case* case) (*print-circle* circle))
+        (*print-length* length) (*print-case* case) (*print-circle* circle) (*print-array* array))
     (%output-object object (%output-stream stream))))
 
 (defun prin1 (object &optional stream) (write object :stream stream :escape t))

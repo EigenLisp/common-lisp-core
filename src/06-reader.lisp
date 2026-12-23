@@ -7,7 +7,7 @@
 ;;;; lists and dotted lists, quote, backquote (without nesting), strings,
 ;;;; integers and ratios in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
 ;;;; (read as double floats), symbols with package prefixes and escapes,
-;;;; comments, and the dispatching macros #', #\, #(, #|, #:, #., #C, #+ and #-.
+;;;; comments, and the dispatching macros #', #\, #(, #*, #|, #:, #., #A, #C, #+ and #-.
 ;;;; Complex numbers, arrays of other ranks and readtables are not yet part of
 ;;;; Core.
 ;;;;
@@ -354,6 +354,29 @@ the sign."
             ((char= character #\') (list 'function (%read-required)))
             ((char= character #\\) (%read-character-literal))
             ((char= character #\() (coerce (%read-list) 'vector))
+            ((char= character #\*)
+             ;; A bit vector; with an argument N, of N bits, the last repeated
+             ;; (CLHS 2.4.8.4).
+             (let* ((text (if (%delimiter-code-p (%reader-peek-code)) "" (%token-string (%read-token))))
+                    (count (length text)))
+               (unless (every (lambda (c) (member c '(#\0 #\1))) text)
+                 (%reader-error "#* requires bits" text))
+               (when (and argument (or (> count argument) (and (> argument 0) (= count 0))))
+                 (%reader-error "#* has the wrong number of bits for its argument" argument))
+               (let ((bits (make-array (or argument count) :element-type 'bit)))
+                 (dotimes (i (length bits) bits)
+                   (setf (aref bits i) (if (char= (char text (min i (- count 1))) #\1) 1 0))))))
+            ((char= character #\A)
+             ;; An array of rank ARGUMENT from nested sequences (CLHS 2.4.8.12).
+             (unless argument (%reader-error "#A requires a rank" character))
+             (let* ((contents (%read-required))
+                    (dimensions (let ((dimensions nil) (level contents))
+                                  (dotimes (i argument (nreverse dimensions))
+                                    (unless (or (listp level) (vectorp level))
+                                      (%reader-error "#A contents do not have the rank" argument))
+                                    (push (length level) dimensions)
+                                    (setq level (if (plusp (length level)) (elt level 0) nil))))))
+               (make-array dimensions :initial-contents contents)))
             ((char= character #\C)
              ;; A list of two reals, the real and imaginary parts (CLHS 2.4.8.11).
              (let ((parts (%read-required)))

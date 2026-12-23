@@ -267,8 +267,10 @@
                     (when found (return (values symbol :inherited)))))))))))
 
 (defun make-symbol (name)
+  "A new uninterned symbol named NAME, whose name is a simple string."
+  (unless (stringp name) (error 'type-error :datum name :expected-type 'string))
   (let ((symbol (%allocate-object 15 5 5)))
-    (%object-set symbol 0 name)
+    (%object-set symbol 0 (if (simple-string-p name) name (copy-seq name)))
     (%object-set symbol 1 (%unbound))
     symbol))
 

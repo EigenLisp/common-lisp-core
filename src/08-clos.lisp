@@ -116,7 +116,7 @@
 
 (%define-built-in-class 't nil)
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
-                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class t)
+                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
                  (generic-function function) (method t)
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
                  (float real) (double-float float) (complex number)
@@ -150,6 +150,7 @@
          ((arrayp object) 'array)
          ((functionp object) (if (%generic-function-record object) 'generic-function 'function))
          ((hash-table-p object) 'hash-table)
+         ((readtablep object) 'readtable)
          ((packagep object) 'package)
          ((streamp object) 'stream)
          ((%class-p object) 'class)

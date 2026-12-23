@@ -284,7 +284,7 @@ it in place of a newline."
 (defun %stream-read (&optional stream (eof-error-p t) eof-value recursive-p)
   "Reads an object from STREAM."
   (let ((*reader-source* (%check-open (%input-stream stream))))
-    (%read-from-source eof-error-p eof-value)))
+    (%read-from-source eof-error-p eof-value recursive-p)))
 
 (defun read-preserving-whitespace (&optional stream (eof-error-p t) eof-value recursive-p)
   (%stream-read stream eof-error-p eof-value recursive-p))

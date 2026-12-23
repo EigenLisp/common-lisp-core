@@ -186,9 +186,11 @@
 
 (%define-macro 'defmacro
                (lambda (form environment)
-                 `(progn (%define-macro ',(cadr form)
-                                        ,(%macro-expander (cadr form) (caddr form) (cdddr form)))
-                         ',(cadr form))))
+                 ;; The macro is defined at compile time too (CLHS, DEFMACRO).
+                 `(eval-when (:compile-toplevel :load-toplevel :execute)
+                    (%define-macro ',(cadr form)
+                                   ,(%macro-expander (cadr form) (caddr form) (cdddr form)))
+                    ',(cadr form))))
 
 (defmacro destructuring-bind (lambda-list expression &body body)
   "Binds the variables of LAMBDA-LIST to the parts of the value of EXPRESSION
@@ -213,18 +215,22 @@ and evaluates BODY."
 ;;; Global variables
 
 (defmacro defvar (name &optional (value nil value-p) documentation)
-  "Proclaims NAME special, and sets it to VALUE unless it is bound."
-  `(progn (%put ',name 'special t)
+  "Proclaims NAME special, at compile time too, and sets it to VALUE unless it
+is bound."
+  `(progn (eval-when (:compile-toplevel) (%put ',name 'special t))
+          (%put ',name 'special t)
           ,@(if value-p `((unless (boundp ',name) (setq ,name ,value))) nil)
           ',name))
 
 (defmacro defparameter (name value &optional documentation)
-  "Proclaims NAME special, and sets it to VALUE."
-  `(progn (%put ',name 'special t) (setq ,name ,value) ',name))
+  "Proclaims NAME special, at compile time too, and sets it to VALUE."
+  `(progn (eval-when (:compile-toplevel) (%put ',name 'special t))
+          (%put ',name 'special t) (setq ,name ,value) ',name))
 
 (defmacro defconstant (name value &optional documentation)
-  "Defines NAME as a constant with VALUE."
-  `(progn (%put ',name 'constant t) (setq ,name ,value) ',name))
+  "Defines NAME as a constant with VALUE, known at compile time too."
+  `(progn (eval-when (:compile-toplevel) (%put ',name 'constant t) (setq ,name ,value))
+          (%put ',name 'constant t) (setq ,name ,value) ',name))
 
 (defconstant lambda-list-keywords
   '(&optional &rest &body &key &allow-other-keys &aux &whole &environment)

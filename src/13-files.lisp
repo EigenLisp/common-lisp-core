@@ -221,17 +221,48 @@
 (defun user-homedir-pathname (&optional host)
   (pathname (concatenate 'string (or (%getenv "HOME") (%getenv "USERPROFILE") "/") "/")))
 
+(defun %subdirectories (directory)
+  "The names of the subdirectories of the directory namestring DIRECTORY."
+  (remove-if-not (lambda (entry) (eq (car (%file-status (concatenate 'string directory entry))) :directory))
+                 (ignore-errors (%directory-entries directory))))
+
+(defun %expand-directories (prefix components)
+  "The namestrings of the directories under the directory namestring PREFIX
+that the directory COMPONENTS match: :WILD matches one level of
+subdirectories, :WILD-INFERIORS any number, and :UP or :BACK the parent."
+  (if (null components)
+      (list prefix)
+      (let ((component (car components)))
+        (cond ((eq component :wild)
+               (mapcan (lambda (name) (%expand-directories (concatenate 'string prefix name "/") (cdr components)))
+                       (%subdirectories prefix)))
+              ((eq component :wild-inferiors)
+               (append (%expand-directories prefix (cdr components))
+                       (mapcan (lambda (name) (%expand-directories (concatenate 'string prefix name "/") components))
+                               (%subdirectories prefix))))
+              ((member component '(:up :back)) (%expand-directories (concatenate 'string prefix "../") (cdr components)))
+              (t (%expand-directories (concatenate 'string prefix component "/") (cdr components)))))))
+
 (defun directory (pathname &key)
-  "The truenames of the files that match PATHNAME, whose name and type may be
-wild."
+  "The truenames of the files that match PATHNAME, whose directory, name and
+type may be wild (CLHS, DIRECTORY)."
   (let* ((pattern (merge-pathnames pathname))
-         (directory (%device-directory-namestring pattern)))
-    (if (and (not (wild-pathname-p pattern :name)) (not (wild-pathname-p pattern :type)))
+         (components (pathname-directory pattern))
+         (prefix (concatenate 'string
+                              (if (stringp (pathname-device pattern)) (concatenate 'string (pathname-device pattern) ":") "")
+                              (if (eq (car components) :absolute) "/" "")))
+         (result nil))
+    (if (not (wild-pathname-p pattern))
         (let ((found (probe-file pattern))) (if found (list found) nil))
-        (let ((result nil))
-          (dolist (entry (ignore-errors (%directory-entries directory)) (nreverse result))
-            (let ((candidate (pathname (concatenate 'string directory entry))))
-              (when (pathname-match-p candidate pattern) (push candidate result))))))))
+        (dolist (directory (%expand-directories prefix (cdr components)) (nreverse result))
+          (if (and (null (pathname-name pattern)) (null (pathname-type pattern)))
+              (push (pathname directory) result)
+              (dolist (entry (ignore-errors (%directory-entries directory)))
+                (let ((candidate (pathname (concatenate 'string directory entry))))
+                  (when (and (not (eq (car (%file-status (concatenate 'string directory entry))) :directory))
+                             (pathname-match-p candidate (make-pathname :directory (pathname-directory candidate)
+                                                                       :defaults pattern)))
+                    (push candidate result)))))))))
 
 (defun open (filespec &key (direction :input) (element-type 'character) (if-exists nil if-exists-p)
                            (if-does-not-exist nil if-does-not-exist-p) external-format)
@@ -262,7 +293,8 @@ wild."
 
 (defun load (filespec &key (verbose *load-verbose*) (print *load-print*) (if-does-not-exist t)
                            external-format)
-  "Reads and evaluates the forms of the file FILESPEC, or of the stream."
+  "Reads and evaluates the forms of the file FILESPEC, or of the stream; a
+file that COMPILE-FILE wrote is loaded as compiled code."
   (if (streamp filespec)
       (%load-stream filespec print)
       (let* ((pathname (merge-pathnames filespec))
@@ -272,9 +304,11 @@ wild."
         (cond ((null found)
                (if if-does-not-exist (error 'file-error :pathname pathname) nil))
               (t (when verbose (format t "~&; loading ~A~%" (namestring found)))
-                 (with-open-file (stream found)
-                   (let ((*load-pathname* pathname) (*load-truename* found))
-                     (%load-stream stream print))))))))
+                 (let ((*load-pathname* pathname) (*load-truename* found))
+                   ;; A file that COMPILE-FILE wrote is loaded as compiled code.
+                   (if (and (fboundp '%fasl-file-p) (%fasl-file-p found))
+                       (%load-fasl found print)
+                       (with-open-file (stream found) (%load-stream stream print)))))))))
 
 (defun %load-stream (stream print)
   (let ((*package* *package*) (eof (list :eof)))

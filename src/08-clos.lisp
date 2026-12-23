@@ -183,7 +183,9 @@
 (defun deftype-expander (name) (get name '%type-expander))
 (defmacro deftype (name lambda-list &body body)
   "Defines the type NAME as an abbreviation for the type that BODY returns."
-  `(progn (setf (get ',name '%type-expander) ,(%macro-expander name lambda-list body)) ',name))
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (setf (get ',name '%type-expander) ,(%macro-expander name lambda-list body))
+     ',name))
 
 (defun typep (object type &optional environment)
   "True when OBJECT is of TYPE."
@@ -464,8 +466,9 @@ determined only when both name classes, or TYPE-2 is T."
         (setq methods (append methods slot-methods))))
     (let ((default-initargs (cdr (assoc :default-initargs options))))
       `(progn
-         (%ensure-class ',name ',superclasses (list ,@(nreverse slot-forms))
-                        (list ,@(%default-initarg-forms default-initargs)))
+         (eval-when (:compile-toplevel :load-toplevel :execute)
+           (%ensure-class ',name ',superclasses (list ,@(nreverse slot-forms))
+                          (list ,@(%default-initarg-forms default-initargs))))
          ,@methods
          (find-class ',name)))))
 (defun %default-initarg-forms (initargs)

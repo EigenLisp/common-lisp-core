@@ -109,7 +109,7 @@ output shows the values and the report of an error it expects."
   (list "src/02-macros.lisp" "src/03-numbers.lisp" "src/04-sequences.lisp" "src/05-packages.lisp"
         "src/06-reader.lisp" "src/07-printer.lisp" "src/08-clos.lisp" "src/09-conditions.lisp"
         "src/10-repl.lisp" "src/11-system.lisp" "src/12-streams.lisp" "src/13-files.lisp"
-        "src/14-loop.lisp" "src/99-image.lisp")
+        "src/14-loop.lisp" "src/15-compile-file.lisp" "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun core-boot-parts (table)

@@ -328,7 +328,11 @@
      (if (or (memq :execute (cadr form)) (memq 'eval (cadr form)))
          (convert-body (cddr form) environment)
          (list :constant nil)))
-    ((load-time-value) (list :constant (eval-compiled (cadr form))))
+    ;; Evaluated now, or, while a file is compiled, through the hook, at load time.
+    ((load-time-value)
+     (list :constant (if *load-time-value-hook*
+                          (funcall *load-time-value-hook* (cadr form))
+                          (eval-compiled (cadr form)))))
     ((values) (list :values (convert-list (cdr form) environment)))
     (t (error "Unknown special operator:" (car form)))))
 
@@ -617,6 +621,9 @@
 ;;; Generation
 
 (setq *label-counter* 0)
+;;; When not NIL, a function of the form of a LOAD-TIME-VALUE, which returns the
+;;; constant that stands for its value: set while a file is compiled.
+(setq *load-time-value-hook* nil)
 (defun new-label () (setq *label-counter* (+ *label-counter* 1)) (list :label *label-counter*))
 
 ;;; Emits INSTRUCTION in FUNCTION, whose effect on the depth of the stack is

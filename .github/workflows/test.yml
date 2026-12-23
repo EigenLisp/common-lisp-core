@@ -110,9 +110,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-          # What the pipe delivers, as a program receives it, for the check.
-          Get-Content -Raw -Encoding UTF8 boot-input.lisp |
-            pwsh -NoProfile -Command '$m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); [IO.File]::WriteAllBytes("piped.bin", $m.ToArray())'
+          # What the pipe delivers, as a program receives it, for the check; the
+          # program is a script of PowerShell 7, given as a file, since Windows
+          # PowerShell drops the quotation marks of arguments to programs.
+          Set-Content capture.ps1 '$m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); [IO.File]::WriteAllBytes((Join-Path $PWD piped.bin), $m.ToArray())'
+          Get-Content -Raw -Encoding UTF8 boot-input.lisp | pwsh -NoProfile -File capture.ps1
           Get-Content -Raw -Encoding UTF8 boot-input.lisp | .\eigenlisp.exe > boot-out.txt 2>&1
           Set-Content boot-status.txt $LASTEXITCODE
           Get-Content -Raw -Encoding UTF8 core-tests.lisp | .\eigenlisp.exe core.image > core-out.txt 2>&1

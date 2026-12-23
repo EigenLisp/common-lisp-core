@@ -264,3 +264,26 @@ or -1.0."
 (defconstant call-arguments-limit 255)
 (defconstant lambda-parameters-limit 255)
 (defconstant multiple-values-limit 64)
+
+;;; Comparison of a float with a rational: the float is converted to a
+;;; rational by RATIONAL and the two are compared exactly (CLHS 12.1.4.1). A
+;;; fixnum below two to the power 53 converts to a double exactly, and is
+;;; compared as a double.
+
+(defun %exact-double-p (rational)
+  "Whether RATIONAL converts to a double exactly, as a small fixnum does."
+  (and (fixnump rational) (< -9007199254740992 rational 9007199254740992)))
+
+(defun %compare-doubles (x y)
+  (cond ((%double-less x y) -1) ((%double-less y x) 1) (t 0)))
+
+(defun %compare2 (a b)
+  "-1, 0 or 1 as the real A is less than, equal to or greater than the real B."
+  (cond ((and (integerp a) (integerp b)) (%integer-compare a b))
+        ((and (rationalp a) (rationalp b)) (%rational-compare a b))
+        ((complexp a) (error 'type-error :datum a :expected-type 'real))
+        ((complexp b) (error 'type-error :datum b :expected-type 'real))
+        ((and (floatp a) (floatp b)) (%compare-doubles a b))
+        ((or (not (%double-finite-p (if (floatp a) a b))) (%exact-double-p (if (floatp a) b a)))
+         (%compare-doubles (%double a) (%double b)))
+        (t (%rational-compare (rational a) (rational b)))))

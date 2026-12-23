@@ -172,6 +172,17 @@ nanoseconds."
 
 (defun sleep (seconds) (%os-sleep (round (* seconds 1000000000))) nil)
 
+(defun %report-time (start)
+  "Writes to *TRACE-OUTPUT* the real time since the internal real time START."
+  (format *trace-output* "~&Evaluation took ~D microseconds of real time.~%" (- (get-internal-real-time) start)))
+
+(defmacro time (form)
+  "Evaluates FORM, writes the real time it took to *TRACE-OUTPUT*, and returns
+its values."
+  (let ((start (gensym "START")))
+    `(let ((,start (get-internal-real-time)))
+       (multiple-value-prog1 ,form (%report-time ,start)))))
+
 ;;; The environment of the process
 
 (defun %read-whole-file (path)

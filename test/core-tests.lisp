@@ -1059,6 +1059,12 @@
 (check 'compiler-macro-function '(test-documented 3)
        (funcall (compiler-macro-function 'test-documented) '(test-documented 3) nil))
 
+;;; Floats compared with rationals exactly; TIME
+(check 'float-rational-compare '(t t nil t)
+       (list (< most-positive-double-float (+ 5 (ceiling (rational most-positive-double-float))))
+             (= 0.5d0 1/2) (< 1/3 0.3333333333333333d0) (= (expt 2 60) (float (expt 2 60) 1d0))))
+(check 'time 3 (let ((*trace-output* (make-string-output-stream))) (time (+ 1 2))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

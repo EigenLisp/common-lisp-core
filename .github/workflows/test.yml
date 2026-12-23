@@ -137,6 +137,11 @@ jobs:
         shell: pwsh
         working-directory: native
         run: |
+          foreach ($name in 'boot-out', 'core-out', 'repl-out', 'repl-err') {
+            Write-Output "--- $name.txt, its first and last lines:"
+            Get-Content "$name.txt" -TotalCount 12
+            Get-Content "$name.txt" -Tail 6
+          }
           $failures = @()
           foreach ($name in 'boot', 'core', 'repl') {
             $status = ([string](Get-Content "$name-status.txt" -Raw)).Trim()
@@ -156,10 +161,5 @@ jobs:
           Get-Content core-out.txt | Select-String -Pattern 'FAIL|core tests'
           if ($failures) {
             $failures | ForEach-Object { Write-Output $_ }
-            foreach ($name in 'boot-out', 'core-out', 'repl-out', 'repl-err') {
-              Write-Output "--- $name.txt, its first and last lines:"
-              Get-Content "$name.txt" -TotalCount 10
-              Get-Content "$name.txt" -Tail 10
-            }
             exit 1
           }

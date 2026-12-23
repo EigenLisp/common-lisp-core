@@ -116,6 +116,8 @@ jobs:
           Set-Content core-status.txt $LASTEXITCODE
           Get-Content -Raw -Encoding UTF8 repl-input.lisp | .\eigenlisp.exe core.image > repl-out.txt 2> repl-err.txt
           Set-Content repl-status.txt $LASTEXITCODE
+          # The statuses are judged by the next step.
+          exit 0
       - name: Boot Core and run its tests in PowerShell 7
         if: matrix.shell == 'pwsh'
         shell: pwsh
@@ -129,6 +131,8 @@ jobs:
           Set-Content core-status.txt $LASTEXITCODE
           Get-Content -Raw -Encoding UTF8 repl-input.lisp | .\eigenlisp.exe core.image > repl-out.txt 2> repl-err.txt
           Set-Content repl-status.txt $LASTEXITCODE
+          # The statuses are judged by the next step.
+          exit 0
       - name: Check the results
         shell: pwsh
         working-directory: native
@@ -151,7 +155,10 @@ jobs:
           Get-Content core-out.txt | Select-String -Pattern 'FAIL|core tests'
           if ($failures) {
             $failures | ForEach-Object { Write-Output $_ }
-            Write-Output '--- the end of the output of the boot:'
-            Get-Content boot-out.txt -Tail 20
+            foreach ($name in 'boot-out', 'core-out', 'repl-out', 'repl-err') {
+              Write-Output "--- $name.txt, its first and last lines:"
+              Get-Content "$name.txt" -TotalCount 10
+              Get-Content "$name.txt" -Tail 10
+            }
             exit 1
           }

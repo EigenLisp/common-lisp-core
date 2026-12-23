@@ -140,7 +140,7 @@ jobs:
           $failures = @()
           foreach ($name in 'boot', 'core', 'repl') {
             $status = ([string](Get-Content "$name-status.txt" -Raw)).Trim()
-            Write-Output "$name: status $status, $((Get-Item "$name-*.txt" | ForEach-Object { "$($_.Name) $($_.Length) octets" }) -join ', ')"
+            Write-Output "${name}: status $status, $((Get-Item "$name-*.txt" | ForEach-Object { "$($_.Name) $($_.Length) octets" }) -join ', ')"
             if ($status -ne '0') { $failures += "$name exited with status $status" }
           }
           $core = [string](Get-Content core-out.txt -Raw)

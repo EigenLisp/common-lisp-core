@@ -43,7 +43,10 @@
       (unless (member name *ansi-skip* :test #'string=)
         (format t "~&START ~A~%" name)
         (finish-output)
-        (let ((passed (handler-case (funcall do-entry entry sink) (error () nil))))
+        ;; A test that invokes ABORT, or a restart that ABORT stands for here,
+        ;; ends itself as a failure, not the loop.
+        (let ((passed (restart-case (handler-case (funcall do-entry entry sink) (error () nil))
+                        (abort () :report "Abandon the test." nil))))
           (get-output-stream-string sink)
           (format t "~&~:[FAIL~;PASS~] ~A~%" passed name)
           (finish-output))))))

@@ -31,6 +31,8 @@
 (defparameter *kernel* (namestring (merge-pathnames "build/eigenlisp" *core-directory*)))
 (defparameter *core-image* (namestring (merge-pathnames "build/core.image" *core-directory*)))
 (defparameter *suite-image* (namestring (merge-pathnames "build/ansi-suite.image" *core-directory*)))
+(defparameter *scratch-directory* (merge-pathnames "build/ansi-scratch/" *core-directory*)
+  "The directory in which the kernels run, where the tests make their files.")
 
 (defun file-text (name)
   "The text of the file NAME of this directory."
@@ -44,7 +46,9 @@ limit; returns the lines of its output and its exit status."
     (finish-output stream)
     (close stream)
     (multiple-value-bind (output error-output status)
+        ;; The tests make and delete files, in a directory of their own.
         (uiop:run-program (list "timeout" (princ-to-string *time-limit*) *kernel* image)
+                          :directory (ensure-directories-exist *scratch-directory*)
                           :input path :output :string :error-output :string :ignore-error-status t)
       (declare (ignore error-output))
       (values (uiop:split-string output :separator '(#\Newline)) status))))

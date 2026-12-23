@@ -1033,6 +1033,32 @@
          (setf (readtable-case *readtable*) :downcase)
          (list (prin1-to-string 'foo) (prin1-to-string '|foo|))))
 
+;;; 24-documentation.lisp: documentation strings, compiler macros and
+;;; COMPUTE-APPLICABLE-METHODS
+(defun test-documented (x) "Doc of the function." x)
+(defvar *test-documented* 1 "Doc of the variable.")
+(defclass test-documented-class () () (:documentation "Doc of the class."))
+(defgeneric test-documented-generic (x) (:documentation "Doc of the generic function."))
+(defmethod test-documented-generic ((x integer)) 1)
+(defmethod test-documented-generic ((x number)) 2)
+(defstruct test-documented-structure "Doc of the structure." a)
+(check 'documentation-definers
+       '("Doc of the function." "Doc of the variable." "Doc of the class." "Doc of the class."
+         "Doc of the generic function." "Doc of the structure.")
+       (list (documentation 'test-documented 'function) (documentation '*test-documented* 'variable)
+             (documentation 'test-documented-class 'type) (documentation (find-class 'test-documented-class) t)
+             (documentation 'test-documented-generic 'function)
+             (documentation 'test-documented-structure 'structure)))
+(check 'setf-documentation '("X" "X")
+       (let ((f (lambda () 1))) (list (setf (documentation f t) "X") (documentation f 'function))))
+(check 'compute-applicable-methods '(2 t)
+       (let ((methods (compute-applicable-methods #'test-documented-generic '(1))))
+         (list (length methods)
+               (eq (first methods) (find-method #'test-documented-generic '() (list (find-class 'integer)))))))
+(define-compiler-macro test-documented (&whole form x) (declare (ignore x)) form)
+(check 'compiler-macro-function '(test-documented 3)
+       (funcall (compiler-macro-function 'test-documented) '(test-documented 3) nil))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

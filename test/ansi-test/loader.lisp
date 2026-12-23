@@ -10,6 +10,7 @@
 
 (defvar *ansi-root* nil "The directory of ansi-test, a namestring ending in a slash.")
 (defvar *ansi-load-failures* nil "The forms that failed: lists (FILE NAME MESSAGE), newest first.")
+(defvar *ansi-trace* nil "When true, the loader prints each form before it evaluates it.")
 
 (defun ansi-path (name)
   "The namestring of the file NAME of ansi-test."
@@ -65,6 +66,9 @@ evaluated and the number that failed."
               (cond ((eq form eof) (return))
                     ((eq form :skipped))
                     (t (setq count (+ count 1))
+                       (when *ansi-trace*
+                         (format t "~&EVAL ~A ~S~%" name (ansi-form-name form))
+                         (finish-output))
                        (handler-case (eval form)
                          (error (condition)
                            (setq failed (+ failed 1))

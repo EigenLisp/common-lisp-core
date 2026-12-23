@@ -286,13 +286,32 @@ determined only when both name classes, or TYPE-2 is T."
 (defun %set-fdefinition (name function)
   (if (consp name) (%set-setf-function (cadr name) function) (fset name function)))
 
+(defun %standard-name-p (name)
+  "True when the function NAME is named by a symbol of COMMON-LISP."
+  (eq (symbol-package (if (consp name) (cadr name) name)) (find-package "COMMON-LISP")))
+
 (defun ensure-generic-function (name &key lambda-list)
-  "The generic function NAME, made when it does not exist."
+  "The generic function NAME, made when it does not exist. A function of the
+standard that Core defines as an ordinary function becomes the primary method
+of the new generic function, specialized on T, so that methods add to its
+behavior; any other ordinary function, macro or special operator of that name
+is an error (CLHS, DEFGENERIC and DEFMETHOD)."
   (or (gethash name *generic-functions*)
-      (let ((record (%make-structure 'generic-function 3)))
+      (let ((existing (and (fboundp name) (%fdefinition name)))
+            (record (%make-structure 'generic-function 3)))
+        (when (and (symbolp name) (or (get name (quote macro-function)) (%special-form-p name)))
+          (error "~S names a macro or a special operator, not a generic function." name))
+        (when (and existing (not (%standard-name-p name)))
+          (error "~S names an ordinary function, not a generic function." name))
         (%structure-set record 0 name)
         (%structure-set record 1 lambda-list)
         (%structure-set record 2 nil)
+        (when existing
+          (%add-method record (%make-method nil
+                                            (make-list (%required-count lambda-list)
+                                                       :initial-element (find-class t))
+                                            (lambda (arguments next-methods)
+                                              (apply existing arguments)))))
         (let ((function (lambda (&rest arguments) (%dispatch record arguments))))
           (push (cons function record) *generic-function-records*)
           (%set-fdefinition name function)

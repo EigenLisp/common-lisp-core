@@ -105,6 +105,11 @@ or for (SETF NAME) a symbol made for it."
   (or (%fdefinition (%check-function-name name)) (error 'undefined-function :name name)))
 (defun fmakunbound (name) (%set-fdefinition (%check-function-name name) nil) name)
 (defun makunbound (symbol) (%object-set (%check-symbol symbol) 1 (%unbound)) symbol)
+(defun room (&optional (detail :default))
+  "Collects garbage and prints the octets of the heap in use (CLHS, ROOM)."
+  (%collect-garbage)
+  (format t "~&The heap holds ~D octets of ~D.~%" (%heap-in-use) 67108864)
+  (values))
 (defun lisp-implementation-type () "EigenLisp")
 (defun lisp-implementation-version () "0.1.0 (proof of concept)")
 (defun software-type () (if (%host-windows-p) "Windows" "Linux"))

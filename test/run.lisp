@@ -112,7 +112,7 @@ output shows the values and the report of an error it expects."
         "src/06-reader.lisp" "src/07-printer.lisp" "src/08-clos.lisp" "src/09-conditions.lisp"
         "src/10-repl.lisp" "src/11-system.lisp" "src/12-streams.lisp" "src/13-files.lisp"
         "src/14-loop.lisp" "src/15-compile-file.lisp" "src/16-irrational.lisp" "src/17-random.lisp"
-        "src/18-sequences.lisp"
+        "src/18-sequences.lisp" "src/19-types.lisp"
         "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 

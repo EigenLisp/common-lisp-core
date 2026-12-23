@@ -215,10 +215,16 @@ STANDARD-CLASS."
      ',name))
 
 (defun typep (object type &optional environment)
-  "True when OBJECT is of TYPE."
+  "True when OBJECT is of TYPE, a type specifier or a class."
+  (when (%class-p type)
+    (return-from typep (and (member type (class-precedence-list (class-of object))) t)))
   (let ((name (if (consp type) (car type) type))
         (arguments (if (consp type) (cdr type) nil)))
     (case name
+      ((cons)
+       (and (consp object)
+            (or (null arguments) (eq (car arguments) '*) (typep (car object) (car arguments)))
+            (or (null (cdr arguments)) (eq (cadr arguments) '*) (typep (cdr object) (cadr arguments)))))
       ((t) t)
       ((nil) nil)
       ((and) (every (lambda (type) (typep object type)) arguments))
@@ -247,7 +253,9 @@ STANDARD-CLASS."
       ((array simple-array vector simple-vector string simple-string base-string simple-base-string
         bit-vector simple-bit-vector)
        (%array-type-p object name arguments))
-      ((standard-char base-char) (characterp object))
+      ((base-char) (characterp object))
+      ((standard-char) (and (characterp object) (standard-char-p object)))
+      ((extended-char) nil)
       ((complex)
        (and (complexp object)
             (or (null arguments) (eq (car arguments) '*)

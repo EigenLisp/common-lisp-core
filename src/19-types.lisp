@@ -1,0 +1,238 @@
+;;;; 19-types.lisp
+;;;; SUBTYPEP (CLHS 4.2, SUBTYPEP).
+;;;;
+;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+;;;;
+;;;; 08-clos.lisp defines a SUBTYPEP for the boot that decides only between the
+;;;; names of classes. This file, loaded last, replaces it. Both type
+;;;; specifiers are first normalized: types defined by DEFTYPE are expanded;
+;;;; classes become their names; the integer types FIXNUM, BIT, MOD,
+;;;; SIGNED-BYTE and UNSIGNED-BYTE become ranges of INTEGER; the float types
+;;;; become DOUBLE-FLOAT, the only float type of Core; and the array types
+;;;; become (ARRAY ...) or (SIMPLE-ARRAY ...). The relation is then decided
+;;;; for the combinations of AND, OR, NOT, MEMBER and EQL, for numeric ranges,
+;;;; array types, CONS types and classes. When it cannot be decided, the second
+;;;; value is NIL, as the standard permits.
+
+;;; Normalization
+
+(defun %float-type-name-p (name) (member name '(float double-float single-float short-float long-float)))
+
+(defun %normalize-type (type)
+  (let* ((type (if (%class-p type)
+                   (let ((name (class-name type)))
+                     (if (and name (eq (find-class name nil) type)) name type))
+                   type))
+         (type (%expand-type type))
+         (name (if (consp type) (car type) type))
+         (arguments (if (consp type) (cdr type) nil)))
+    (flet ((size () (if (or (null arguments) (eq (car arguments) '*)) nil (car arguments))))
+      (cond ((eq name 'fixnum) (list 'integer most-negative-fixnum most-positive-fixnum))
+            ((eq name 'bignum) (list 'and 'integer (list 'not (list 'integer most-negative-fixnum most-positive-fixnum))))
+            ((eq name 'bit) '(integer 0 1))
+            ((eq name 'mod) (list 'integer 0 (- (car arguments) 1)))
+            ((eq name 'unsigned-byte) (list 'integer 0 (if (size) (- (ash 1 (size)) 1) '*)))
+            ((eq name 'signed-byte)
+             (if (size)
+                 (list 'integer (- (ash 1 (- (size) 1))) (- (ash 1 (- (size) 1)) 1))
+                 'integer))
+            ((eq name 'boolean) '(member nil t))
+            ((eq name 'atom) '(not cons))
+            ((eq name 'eql) (list 'member (car arguments)))
+            ((member name '(base-char standard-char)) (if (eq name 'standard-char) 'standard-char 'character))
+            ((eq name 'extended-char) nil)
+            ((%float-type-name-p name) (cons 'double-float arguments))
+            ((member name '(array simple-array vector simple-vector string simple-string base-string
+                            simple-base-string bit-vector simple-bit-vector))
+             (%normalize-array-type name arguments))
+            ((member name '(and or not))
+             (cons name (mapcar #'%normalize-type arguments)))
+            ((and (eq name 'integer) arguments)
+             ;; Exclusive bounds of integers become inclusive.
+             (let ((low (first arguments)) (high (if (cdr arguments) (second arguments) '*)))
+               (list 'integer
+                     (if (consp low) (+ (car low) 1) low)
+                     (if (consp high) (- (car high) 1) high))))
+            (t type)))))
+
+(defun %normalize-array-type (name arguments)
+  "(ARRAY element-type dimensions) or (SIMPLE-ARRAY ...) for the array type NAME."
+  (let ((simple (member name '(simple-array simple-vector simple-string simple-base-string simple-bit-vector)))
+        (element (case name
+                   ((string simple-string base-string simple-base-string) 'character)
+                   ((bit-vector simple-bit-vector) 'bit)
+                   ((simple-vector) t)
+                   (t (if arguments (first arguments) '*))))
+        (dimensions (case name
+                      ((array simple-array) (if (cdr arguments) (second arguments) '*))
+                      ((vector) (list (if (cdr arguments) (second arguments) '*)))
+                      (t (list (if arguments (first arguments) '*))))))
+    (list (if simple 'simple-array 'array)
+          (if (eq element '*) '* (upgraded-array-element-type element))
+          (if (integerp dimensions) (make-list dimensions :initial-element '*) dimensions))))
+
+;;; Numeric ranges
+
+(defparameter *numeric-kinds* '(integer rational real double-float)
+  "The kinds of numeric range types.")
+
+(defun %numeric-range (type)
+  "The kind and bounds of TYPE, a numeric type, or NIL."
+  (let ((name (if (consp type) (car type) type))
+        (arguments (if (consp type) (cdr type) nil)))
+    (when (member name '(integer rational real double-float ratio number))
+      (list (if (eq name 'number) 'number name)
+            (if arguments (first arguments) '*)
+            (if (cdr arguments) (second arguments) '*)))))
+
+(defun %kind-subtype-p (a b)
+  "Whether every number of the kind A is of the kind B."
+  (or (eq a b) (eq b 'number)
+      (and (eq b 'real) (member a '(integer rational double-float ratio)))
+      (and (eq b 'rational) (member a '(integer ratio)))))
+
+(defun %bound-value (bound) (if (consp bound) (car bound) bound))
+
+(defun %low-within-p (low-a low-b)
+  "Whether the lower bound LOW-A is not below LOW-B."
+  (cond ((eq low-b '*) t)
+        ((eq low-a '*) nil)
+        ((< (%bound-value low-a) (%bound-value low-b)) nil)
+        ((> (%bound-value low-a) (%bound-value low-b)) t)
+        (t (or (consp low-a) (not (consp low-b))))))
+
+(defun %high-within-p (high-a high-b)
+  "Whether the upper bound HIGH-A is not above HIGH-B."
+  (cond ((eq high-b '*) t)
+        ((eq high-a '*) nil)
+        ((> (%bound-value high-a) (%bound-value high-b)) nil)
+        ((< (%bound-value high-a) (%bound-value high-b)) t)
+        (t (or (consp high-a) (not (consp high-b))))))
+
+(defun %range-empty-p (range)
+  (destructuring-bind (kind low high) range
+    (declare (ignore kind))
+    (and (not (eq low '*)) (not (eq high '*))
+         (or (> (%bound-value low) (%bound-value high))
+             (and (= (%bound-value low) (%bound-value high)) (or (consp low) (consp high)))))))
+
+(defun %range-subtypep (a b)
+  (cond ((%range-empty-p a) (values t t))
+        ((not (%kind-subtype-p (first a) (first b)))
+         ;; Integers are rationals only within ratios' exclusion; a range of
+         ;; rationals may hold only integers, which is not decided here.
+         (if (and (member (first a) '(rational real)) (eq (first b) 'integer))
+             (values nil nil)
+             (values nil t)))
+        (t (values (and (%low-within-p (second a) (second b)) (%high-within-p (third a) (third b))) t))))
+
+;;; Arrays
+
+(defun %array-subtypep (a b)
+  (destructuring-bind (kind-a element-a dimensions-a) a
+    (destructuring-bind (kind-b element-b dimensions-b) b
+      (values (and (or (eq kind-b 'array) (eq kind-a 'simple-array))
+                   (or (eq element-b '*) (equal element-a element-b))
+                   (or (eq dimensions-b '*)
+                       (and (listp dimensions-a) (= (length dimensions-a) (length dimensions-b))
+                            (every (lambda (x y) (or (eq y '*) (eql x y))) dimensions-a dimensions-b))))
+              t))))
+
+(defun %normalized-array-type-p (type)
+  (and (consp type) (member (car type) '(array simple-array)) (= (length type) 3)))
+
+;;; Classes
+
+(defun %class-name-p (type) (and (symbolp type) type (not (eq type t)) (find-class type nil) t))
+
+(defun %as-class-type (type)
+  "TYPE as the name of a class, when a range, array or cons type is of exactly
+that class; otherwise TYPE."
+  (cond ((and (%numeric-range type) (eq (second (%numeric-range type)) '*) (eq (third (%numeric-range type)) '*))
+         (let ((kind (first (%numeric-range type)))) (if (eq kind 'double-float) 'double-float kind)))
+        ((equal type '(array * *)) 'array)
+        ((equal type '(array * (*))) 'vector)
+        ((equal type '(array character (*))) 'string)
+        ((equal type '(array bit (*))) 'bit-vector)
+        ((equal type '(simple-array t (*))) 'simple-vector)
+        (t type)))
+
+;;; The relation
+
+(defun %and-results (results)
+  "T T when every result is T T; NIL T when one is NIL T; otherwise NIL NIL."
+  (cond ((every (lambda (r) (and (first r) (second r))) results) (values t t))
+        ((some (lambda (r) (and (not (first r)) (second r))) results) (values nil t))
+        (t (values nil nil))))
+
+(defun %subtypep (a b)
+  (cond ((or (eq b t) (null a) (equal a b)) (values t t))
+        ((and (consp a) (eq (car a) 'or))
+         (%and-results (mapcar (lambda (x) (multiple-value-list (%subtypep x b))) (cdr a))))
+        ((and (consp b) (eq (car b) 'and))
+         (%and-results (mapcar (lambda (y) (multiple-value-list (%subtypep a y))) (cdr b))))
+        ((and (consp a) (eq (car a) 'member))
+         (values (every (lambda (x) (typep x b)) (cdr a)) t))
+        ((and (consp b) (eq (car b) 'or))
+         (if (some (lambda (y) (%subtypep a y)) (cdr b)) (values t t) (values nil nil)))
+        ((and (consp a) (eq (car a) 'and))
+         (if (some (lambda (x) (%subtypep x b)) (cdr a)) (values t t) (values nil nil)))
+        ((and (consp b) (eq (car b) 'not))
+         (multiple-value-bind (included known) (%subtypep a (cadr b))
+           (cond ((and included known) (values nil t))
+                 ((%disjoint-p a (cadr b)) (values t t))
+                 (t (values nil nil)))))
+        ((and (consp a) (eq (car a) 'not))
+         (values nil nil))
+        ((eq a t) (values nil (or (%class-name-p b) (and (consp b) (eq (car b) 'member)))))
+        ((null b) (values nil (or (%class-name-p a) (%numeric-range a) (%normalized-array-type-p a))))
+        ((and (%numeric-range a) (%numeric-range b)) (%range-subtypep (%numeric-range a) (%numeric-range b)))
+        ((and (%normalized-array-type-p a) (%normalized-array-type-p b)) (%array-subtypep a b))
+        ((and (consp a) (eq (car a) 'cons) (consp b) (eq (car b) 'cons))
+         (%and-results (list (multiple-value-list (%subtypep (%normalize-type (if (cdr a) (cadr a) t))
+                                                             (%normalize-type (if (cdr b) (cadr b) t))))
+                             (multiple-value-list (%subtypep (%normalize-type (if (cddr a) (caddr a) t))
+                                                             (%normalize-type (if (cddr b) (caddr b) t)))))))
+        (t (let ((ca (%as-class-type (if (and (consp a) (member (car a) '(cons complex))) (car a) a)))
+                 (cb (%as-class-type b)))
+             (cond ((and (%class-name-p ca) (%class-name-p cb))
+                    (values (and (member (find-class cb) (class-precedence-list (find-class ca))) t) t))
+                   ((and (%class-name-p ca) (or (%numeric-range cb) (%normalized-array-type-p cb)))
+                    ;; A class within a range or an array type: only the class
+                    ;; of the range's kind or of the array type, which is not
+                    ;; equal here, could be.
+                    (values nil (not (eq ca 'standard-char))))
+                   ((and (or (%numeric-range ca) (%normalized-array-type-p ca)) (%class-name-p cb))
+                    (let ((kind (if (%numeric-range ca) (first (%numeric-range ca)) 'array)))
+                      (if (find-class kind nil)
+                          (values (and (member (find-class cb) (class-precedence-list (find-class kind))) t) t)
+                          (values nil nil))))
+                   ((and (eq ca 'standard-char) (%class-name-p cb))
+                    (values (and (member (find-class cb) (class-precedence-list (find-class 'character))) t) t))
+                   (t (values nil nil)))))))
+
+(defun %disjoint-p (a b)
+  "Whether the types A and B, normalized, are known to have no common element."
+  (let ((ra (%numeric-range a)) (rb (%numeric-range b)))
+    (cond ((and ra rb)
+           (or (and (member (first ra) '(integer rational ratio)) (eq (first rb) 'double-float))
+               (and (eq (first ra) 'double-float) (member (first rb) '(integer rational ratio)))
+               (and (not (eq (second ra) '*)) (not (eq (third rb) '*))
+                    (> (%bound-value (second ra)) (%bound-value (third rb))))
+               (and (not (eq (third ra) '*)) (not (eq (second rb) '*))
+                    (< (%bound-value (third ra)) (%bound-value (second rb))))))
+          ((and (consp a) (eq (car a) 'member)) (notany (lambda (x) (typep x b)) (cdr a)))
+          (t (let ((ca (%as-class-type a)) (cb (%as-class-type b)))
+               (and (%class-name-p ca) (%class-name-p cb)
+                    (%built-in-class-p (find-class ca)) (%built-in-class-p (find-class cb))
+                    (not (member (find-class cb) (class-precedence-list (find-class ca))))
+                    (not (member (find-class ca) (class-precedence-list (find-class cb))))
+                    ;; Built-in classes without a common subclass among the
+                    ;; classes of Core are disjoint, except NULL, a subclass
+                    ;; of both SYMBOL and LIST.
+                    (not (and (member ca '(symbol list)) (member cb '(symbol list))))))))))
+
+(defun subtypep (type-1 type-2 &optional environment)
+  "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined."
+  (declare (ignore environment))
+  (%subtypep (%normalize-type type-1) (%normalize-type type-2)))

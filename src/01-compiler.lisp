@@ -244,7 +244,7 @@
         (%character-code 1 character-code) (%make-code 2 make-code)
         (%symbol-value 1 symbol-value) (%set-symbol-value 2 set-symbol-value)
         (%write-octets 4 write-octets) (%read-octets 4 read-octets)
-        (%open-file 3 open-file) (%close-file 1 close-file)
+        (%open-file 2 open-file) (%close-file 1 close-file)
         (%double-from-fixnum 1 double-from-fixnum) (%double-truncate 1 double-truncate)
         (%double-add 2 double-fadd) (%double-sub 2 double-fsub) (%double-mul 2 double-fmul)
         (%double-div 2 double-fdiv) (%double-sqrt 1 double-sqrt)
@@ -252,6 +252,19 @@
         (%double-equal 2 double-feq) (%double-from-bits 2 double-from-bits)
         (%bind 2 (bind push-nil)) (%unbind-one 0 ((unbind 1) push-nil))
         (%unbound 0 push-unbound) (%values-list 1 values-list) (%save-image 2 save-image) (%apply-list 2 apply-list)
+        (%os-file-seek 3 file-seek) (%os-file-status 2 file-status) (%os-delete-file 1 delete-file)
+        (%os-rename-file 2 rename-file) (%os-make-directory 1 make-directory)
+        (%os-remove-directory 1 remove-directory) (%os-open-directory 1 open-directory)
+        (%os-read-directory 2 read-directory) (%os-close-directory 1 close-directory)
+        (%os-current-directory 1 current-directory) (%os-change-directory 1 change-directory)
+        (%os-clock 1 clock) (%os-sleep 1 sleep) (%os-argument-count 0 process-argument-count)
+        (%os-argument 2 process-argument) (%os-environment-count 0 environment-count)
+        (%os-environment-entry 2 environment-entry) (%os-make-pipe 1 make-pipe) (%os-spawn 6 spawn)
+        (%os-wait-process 1 wait-process) (%os-socket-connect 2 socket-connect)
+        (%os-socket-listen 3 socket-listen) (%os-socket-accept 1 socket-accept)
+        (%os-socket-local-port 1 socket-local-port) (%os-udp-socket 0 udp-socket) (%os-send-to 4 send-to)
+        (%os-receive 2 receive) (%os-host-system 0 host-system) (%os-name-server 2 name-server) (%heap-in-use 0 heap-in-use)
+        (%collect-garbage 0 collect)
         (%set-car 2 set-car) (%set-cdr 2 set-cdr)
         (%fixnum-quotient 2 (fixnum-truncate drop))
         (%fixnum-remainder 2 (fixnum-truncate swap drop))))
@@ -316,7 +329,11 @@
      (if (or (memq :execute (cadr form)) (memq 'eval (cadr form)))
          (convert-body (cddr form) environment)
          (list :constant nil)))
-    ((load-time-value) (list :constant (eval-compiled (cadr form))))
+    ;; Evaluated now, or, while a file is compiled, through the hook, at load time.
+    ((load-time-value)
+     (list :constant (if *load-time-value-hook*
+                          (funcall *load-time-value-hook* (cadr form))
+                          (eval-compiled (cadr form)))))
     ((values) (list :values (convert-list (cdr form) environment)))
     (t (error "Unknown special operator:" (car form)))))
 
@@ -605,6 +622,9 @@
 ;;; Generation
 
 (setq *label-counter* 0)
+;;; When not NIL, a function of the form of a LOAD-TIME-VALUE, which returns the
+;;; constant that stands for its value: set while a file is compiled.
+(setq *load-time-value-hook* nil)
 (defun new-label () (setq *label-counter* (+ *label-counter* 1)) (list :label *label-counter*))
 
 ;;; Emits INSTRUCTION in FUNCTION, whose effect on the depth of the stack is

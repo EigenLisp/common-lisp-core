@@ -118,7 +118,7 @@
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
                  (sequence t) (number t) (hash-table t) (package t) (stream t) (class t)
                  (generic-function function) (method t)
-                 (real number) (rational real) (integer rational) (fixnum integer) (bignum integer)
+                 (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
                  (float real) (double-float float)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
                  (keyword symbol) (simple-vector vector) (string vector)))
@@ -135,6 +135,7 @@
    (cond ((%instance-p object) (return-from class-of (%instance-class object)))
          ((fixnump object) 'fixnum)
          ((bignump object) 'bignum)
+         ((ratiop object) 'ratio)
          ((double-float-p object) 'double-float)
          ((characterp object) 'character)
          ((null object) 'null)
@@ -182,7 +183,9 @@
 (defun deftype-expander (name) (get name '%type-expander))
 (defmacro deftype (name lambda-list &body body)
   "Defines the type NAME as an abbreviation for the type that BODY returns."
-  `(progn (setf (get ',name '%type-expander) ,(%macro-expander name lambda-list body)) ',name))
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (setf (get ',name '%type-expander) ,(%macro-expander name lambda-list body))
+     ',name))
 
 (defun typep (object type &optional environment)
   "True when OBJECT is of TYPE."
@@ -204,7 +207,8 @@
       ((float double-float single-float short-float long-float)
        (and (double-float-p object) (%in-range-p object arguments)))
       ((real) (and (realp object) (%in-range-p object arguments)))
-      ((rational) (and (integerp object) (%in-range-p object arguments)))
+      ((rational) (and (rationalp object) (%in-range-p object arguments)))
+      ((ratio) (ratiop object))
       ((mod) (and (integerp object) (<= 0 object) (< object (car arguments))))
       ((unsigned-byte)
        (and (integerp object) (<= 0 object)
@@ -216,7 +220,7 @@
       ((simple-array array simple-string base-string simple-base-string)
        (if (member name '(simple-string base-string simple-base-string)) (stringp object) (vectorp object)))
       ((standard-char base-char) (characterp object))
-      ((complex ratio) nil)
+      ((complex) nil)
       ((compiled-function) (functionp object))
       (t (let ((expander (deftype-expander name)))
            (cond (expander (typep object (funcall expander (if (consp type) type (list type)) nil)))
@@ -282,13 +286,32 @@ determined only when both name classes, or TYPE-2 is T."
 (defun %set-fdefinition (name function)
   (if (consp name) (%set-setf-function (cadr name) function) (fset name function)))
 
+(defun %standard-name-p (name)
+  "True when the function NAME is named by a symbol of COMMON-LISP."
+  (eq (symbol-package (if (consp name) (cadr name) name)) (find-package "COMMON-LISP")))
+
 (defun ensure-generic-function (name &key lambda-list)
-  "The generic function NAME, made when it does not exist."
+  "The generic function NAME, made when it does not exist. A function of the
+standard that Core defines as an ordinary function becomes the primary method
+of the new generic function, specialized on T, so that methods add to its
+behavior; any other ordinary function, macro or special operator of that name
+is an error (CLHS, DEFGENERIC and DEFMETHOD)."
   (or (gethash name *generic-functions*)
-      (let ((record (%make-structure 'generic-function 3)))
+      (let ((existing (and (fboundp name) (%fdefinition name)))
+            (record (%make-structure 'generic-function 3)))
+        (when (and (symbolp name) (or (get name (quote macro-function)) (%special-form-p name)))
+          (error "~S names a macro or a special operator, not a generic function." name))
+        (when (and existing (not (%standard-name-p name)))
+          (error "~S names an ordinary function, not a generic function." name))
         (%structure-set record 0 name)
         (%structure-set record 1 lambda-list)
         (%structure-set record 2 nil)
+        (when existing
+          (%add-method record (%make-method nil
+                                            (make-list (%required-count lambda-list)
+                                                       :initial-element (find-class t))
+                                            (lambda (arguments next-methods)
+                                              (apply existing arguments)))))
         (let ((function (lambda (&rest arguments) (%dispatch record arguments))))
           (push (cons function record) *generic-function-records*)
           (%set-fdefinition name function)
@@ -462,8 +485,9 @@ determined only when both name classes, or TYPE-2 is T."
         (setq methods (append methods slot-methods))))
     (let ((default-initargs (cdr (assoc :default-initargs options))))
       `(progn
-         (%ensure-class ',name ',superclasses (list ,@(nreverse slot-forms))
-                        (list ,@(%default-initarg-forms default-initargs)))
+         (eval-when (:compile-toplevel :load-toplevel :execute)
+           (%ensure-class ',name ',superclasses (list ,@(nreverse slot-forms))
+                          (list ,@(%default-initarg-forms default-initargs))))
          ,@methods
          (find-class ',name)))))
 (defun %default-initarg-forms (initargs)
@@ -557,3 +581,279 @@ determined only when both name classes, or TYPE-2 is T."
   (when (%instance-p object) (print-object object stream) t))
 (setq *print-object-hook* #'%print-instance-hook)
 
+
+;;; Structures (CLHS, DEFSTRUCT)
+;;;
+;;; A structure defined without :TYPE is an instance of a class named by the
+;;; structure, whose class precedence list ends in STRUCTURE-OBJECT, so that
+;;; CLASS-OF, TYPEP, FIND-CLASS and PRINT-OBJECT treat it as they treat other
+;;; instances. A structure defined with :TYPE is a list or a vector.
+;;;
+;;; The description of a structure is kept on the property list of its name,
+;;; at compile time too, for :INCLUDE: a property list with :SLOTS, the slot
+;;; descriptions (NAME INITFORM TYPE READ-ONLY), all included slots first;
+;;; :TYPE, NIL, LIST or VECTOR; and :LAYOUT, the elements of a typed structure
+;;; in order, each :PAD, :NAME or the name of a slot.
+
+(defun %structure-description (name) (get name '%structure-description))
+(defun %structure-class-p (class)
+  "True when CLASS was defined by DEFSTRUCT without :TYPE."
+  (let ((description (%structure-description (class-name class))))
+    (and description (null (getf description :type)))))
+
+(defun %parse-slot-description (description)
+  "The slot description (NAME INITFORM TYPE READ-ONLY) of DESCRIPTION."
+  (if (consp description)
+      (list (first description) (second description)
+            (getf (cddr description) :type t) (getf (cddr description) :read-only))
+      (list description nil t nil)))
+
+(defun %slot-description-override (slot overrides)
+  "SLOT, as an :INCLUDE option of a structure OVERRIDES it."
+  (let ((override (find (first slot) overrides :key (lambda (o) (if (consp o) (car o) o)))))
+    (if override
+        (let ((parsed (%parse-slot-description override)))
+          (list (first slot)
+                (if (and (consp override) (cdr override)) (second parsed) (second slot))
+                (if (and (consp override) (member :type (cddr override))) (third parsed) (third slot))
+                (or (fourth parsed) (fourth slot))))
+        slot)))
+
+(defun %structure-layout (include own-slots type named offset)
+  "The layout of a typed structure: that of the structure INCLUDE, OFFSET
+unused elements, its name when NAMED, and the names of OWN-SLOTS."
+  (and type
+       (append (getf (%structure-description include) :layout)
+               (make-list (or offset 0) :initial-element :pad)
+               (if named (list :name) nil)
+               (mapcar #'first own-slots))))
+
+(defun %define-structure (name include included-slots own-slots type named offset)
+  "Records the description of the structure NAME, and makes its class when it
+has no TYPE."
+  (let ((layout (%structure-layout include own-slots type named offset)))
+    (setf (get name '%structure-description)
+          (list :slots (append included-slots own-slots) :type type :named (or (null type) named)
+                :layout layout))
+    (unless type
+      (let ((class (%make-class name (list (find-class (or include 'structure-object))) nil nil nil)))
+        (%structure-set class 2 (%compute-class-precedence-list class))
+        (%structure-set class 3 (mapcar (lambda (slot) (list (first slot) nil nil))
+                                        (getf (%structure-description name) :slots)))
+        (setf (find-class name) class)))
+    name))
+
+(defun %structure-slot-index (name slot)
+  "The index of SLOT in a structure NAME: in the record of an instance, after
+its class, or in the list or vector of a typed structure."
+  (let ((description (%structure-description name)))
+    (if (getf description :type)
+        (position slot (getf description :layout))
+        (+ 1 (position slot (getf description :slots) :key #'first)))))
+
+(defun %check-structure (object name)
+  "Signals a TYPE-ERROR unless OBJECT is a structure of type NAME."
+  (unless (and (%instance-p object) (typep object name))
+    (error 'type-error :datum object :expected-type name)))
+
+(defun %structure-slot-value (object name index)
+  (%check-structure object name)
+  (%object-ref object index))
+(defun %set-structure-slot-value (object name index value)
+  (%check-structure object name)
+  (%object-set object index value)
+  value)
+
+(defun %make-structure-instance (name values)
+  "A structure NAME, without :TYPE, whose slots hold VALUES."
+  (let* ((class (find-class name))
+         (count (length values))
+         (instance (%allocate-object 127 (+ count 1) (+ count 1))))
+    (%object-set instance 0 class)
+    (let ((index 1))
+      (dolist (value values instance)
+        (%object-set instance index value)
+        (setq index (+ index 1))))))
+
+(defun %make-typed-structure (name values)
+  "A typed structure NAME, as a list or a vector, whose slots hold VALUES."
+  (let* ((description (%structure-description name))
+         (slot-names (mapcar #'first (getf description :slots)))
+         (elements (mapcar (lambda (element)
+                             (cond ((eq element :pad) nil)
+                                   ((eq element :name) name)
+                                   (t (nth (position element slot-names) values))))
+                           (getf description :layout))))
+    (if (eq (getf description :type) 'list) elements (coerce elements 'vector))))
+
+(defun copy-structure (structure)
+  "A new structure of the type of STRUCTURE whose slots hold the same values."
+  (unless (and (%instance-p structure) (%structure-class-p (class-of structure)))
+    (error 'type-error :datum structure :expected-type 'structure-object))
+  (let* ((size (length (%class-slots (class-of structure))))
+         (copy (%allocate-object 127 (+ size 1) (+ size 1))))
+    (dotimes (index (+ size 1) copy)
+      (%object-set copy index (%object-ref structure index)))))
+
+(defmethod print-object ((object structure-object) stream)
+  (write-string "#S(" stream)
+  (prin1 (class-name (class-of object)) stream)
+  (let ((index 1))
+    (dolist (slot (%class-slots (class-of object)))
+      (write-char #\Space stream)
+      (prin1 (%make-keyword (symbol-name (%slot-name slot))) stream)
+      (write-char #\Space stream)
+      (prin1 (%object-ref object index) stream)
+      (setq index (+ index 1))))
+  (write-string ")" stream)
+  object)
+
+;;; The variable of a parameter of a lambda list.
+(defun %parameter-variable (parameter)
+  (cond ((symbolp parameter) parameter)
+        ((consp (car parameter)) (cadr (car parameter)))
+        (t (car parameter))))
+
+(defun %boa-lambda-list (lambda-list slots)
+  "LAMBDA-LIST, a lambda list of a constructor by order of arguments, with the
+initial forms of SLOTS as the defaults of its optional and keyword parameters
+that have none (CLHS 3.4.6)."
+  (let ((state :required))
+    (mapcar (lambda (parameter)
+              (cond ((member parameter lambda-list-keywords) (setq state parameter) parameter)
+                    ((and (member state '(&optional &key))
+                          (or (symbolp parameter) (null (cdr parameter))))
+                     (let ((slot (assoc (%parameter-variable parameter) slots)))
+                       (if slot
+                           (list (if (symbolp parameter) parameter (car parameter)) (second slot))
+                           parameter)))
+                    (t parameter)))
+            lambda-list)))
+
+(defun %structure-constructor (name constructor slots make)
+  "The definition of the constructor CONSTRUCTOR, (NAME) or (NAME LAMBDA-LIST),
+of a structure with SLOTS; MAKE names the function that builds the structure."
+  (if (cdr constructor)
+      (let* ((lambda-list (%boa-lambda-list (second constructor) slots))
+             (variables (mapcar #'%parameter-variable
+                                (remove-if (lambda (p) (member p lambda-list-keywords)) lambda-list))))
+        `(defun ,(first constructor) ,lambda-list
+           (,make ',name (list ,@(mapcar (lambda (slot)
+                                            (if (member (first slot) variables) (first slot) (second slot)))
+                                          slots)))))
+      `(defun ,(first constructor) (&key ,@(mapcar (lambda (slot)
+                                                      (list (list (%make-keyword (symbol-name (first slot)))
+                                                                  (first slot))
+                                                            (second slot)))
+                                                    slots))
+         (,make ',name (list ,@(mapcar #'first slots))))))
+
+(defun %structure-option (options keyword)
+  "The option KEYWORD of OPTIONS, as a list (KEYWORD ARGUMENT ...), or NIL."
+  (find-if (lambda (option) (eq (if (consp option) (car option) option) keyword)) options))
+
+(defun %structure-accessor-definitions (name type slots layout conc-name)
+  "The definitions of the accessors of the SLOTS of a structure NAME, with
+their SETF expanders unless a slot is read-only."
+  (let ((index 0))
+    (mapcan (lambda (slot)
+              (let* ((accessor (intern (concatenate 'string conc-name (symbol-name (first slot)))))
+                     (position (if type (position (first slot) layout) (+ index 1))))
+                (setq index (+ index 1))
+                (list (case type
+                        ((nil) `(defun ,accessor (object) (%structure-slot-value object ',name ,position)))
+                        ((list) `(defun ,accessor (object) (nth ,position object)))
+                        (t `(defun ,accessor (object) (aref object ,position))))
+                      (if (fourth slot)
+                          `(%put-value ',accessor 'setf-expander nil)
+                          `(eval-when (:compile-toplevel :load-toplevel :execute)
+                             (%set-setf-expander
+                              ',accessor
+                              (lambda (arguments value)
+                                ,(case type
+                                   ((nil) `(list '%set-structure-slot-value (car arguments) '',name ,position value))
+                                   ((list) `(list 'setf (list 'nth ,position (car arguments)) value))
+                                   (t `(list 'setf (list 'aref (car arguments) ,position) value))))))))))
+            slots)))
+
+(defmacro defstruct (name-and-options &rest slot-descriptions)
+  "Defines a structure type, its constructors, accessors, predicate and copier."
+  (let* ((name (if (consp name-and-options) (car name-and-options) name-and-options))
+         (options (if (consp name-and-options) (cdr name-and-options) nil))
+         (slot-descriptions (if (stringp (car slot-descriptions)) (cdr slot-descriptions) slot-descriptions))
+         (string-name (symbol-name name))
+         (conc-option (%structure-option options :conc-name))
+         (conc-name (cond ((null conc-option) (concatenate 'string string-name "-"))
+                          ((or (atom conc-option) (null (cdr conc-option)) (null (second conc-option))) "")
+                          (t (string (second conc-option)))))
+         (type-option (%structure-option options :type))
+         (type (and type-option (if (consp (second type-option)) 'vector (second type-option))))
+         (named (and (%structure-option options :named) t))
+         (offset (second (%structure-option options :initial-offset)))
+         (include-option (%structure-option options :include))
+         (include (and (consp include-option) (second include-option)))
+         (included-slots (and include
+                              (mapcar (lambda (slot) (%slot-description-override slot (cddr include-option)))
+                                      (getf (%structure-description include) :slots))))
+         (own-slots (mapcar #'%parse-slot-description slot-descriptions))
+         (slots (append included-slots own-slots))
+         (layout (%structure-layout include own-slots type named offset))
+         (default-constructor (list (intern (concatenate 'string "MAKE-" string-name))))
+         (constructor-options (remove-if-not (lambda (option)
+                                               (eq (if (consp option) (car option) option) :constructor))
+                                             options))
+         (constructors (if (null constructor-options)
+                           (list default-constructor)
+                           (mapcan (lambda (option)
+                                     (cond ((or (atom option) (null (cdr option))) (list default-constructor))
+                                           ((null (second option)) nil)
+                                           (t (list (cdr option)))))
+                                   constructor-options)))
+         (copier-option (%structure-option options :copier))
+         (copier (cond ((and (consp copier-option) (cdr copier-option)) (second copier-option))
+                       ((and (consp copier-option) (null (cdr copier-option))) nil)
+                       (t (intern (concatenate 'string "COPY-" string-name)))))
+         (predicate-option (%structure-option options :predicate))
+         (predicate (cond ((and type (not named)) nil)
+                          ((and (consp predicate-option) (cdr predicate-option)) (second predicate-option))
+                          ((and (consp predicate-option) (null (cdr predicate-option))) nil)
+                          (t (intern (concatenate 'string string-name "-P")))))
+         (print-function (%structure-option options :print-function))
+         (print-object (%structure-option options :print-object))
+         (make (if type '%make-typed-structure '%make-structure-instance))
+         (name-position (position :name layout)))
+    ;; A copier and a predicate that are named explicitly as NIL are not
+    ;; defined: (:COPIER NIL) and (:PREDICATE NIL).
+    (when (and (consp copier-option) (cdr copier-option) (null (second copier-option))) (setq copier nil))
+    (when (and (consp predicate-option) (cdr predicate-option) (null (second predicate-option)))
+      (setq predicate nil))
+    `(progn
+       (eval-when (:compile-toplevel :load-toplevel :execute)
+         (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset))
+       ,@(%structure-accessor-definitions name type slots layout conc-name)
+       ,@(mapcar (lambda (constructor) (%structure-constructor name constructor slots make)) constructors)
+       ,@(when predicate
+           (list (case type
+                   ((nil) `(defun ,predicate (object) (typep object ',name)))
+                   ((list) `(defun ,predicate (object)
+                              (and (listp object) (> (length object) ,name-position)
+                                   (eq (nth ,name-position object) ',name))))
+                   (t `(defun ,predicate (object)
+                         (and (vectorp object) (> (length object) ,name-position)
+                              (eq (aref object ,name-position) ',name)))))))
+       ,@(when copier
+           (list (case type
+                   ((nil) `(defun ,copier (structure)
+                             (%check-structure structure ',name)
+                             (copy-structure structure)))
+                   ((list) `(defun ,copier (structure) (copy-list structure)))
+                   (t `(defun ,copier (structure) (copy-seq structure))))))
+       ,@(when (and (null type) (consp print-function) (cdr print-function))
+           (list `(defmethod print-object ((object ,name) stream)
+                    (funcall (function ,(second print-function)) object stream 0)
+                    object)))
+       ,@(when (and (null type) (consp print-object) (cdr print-object))
+           (list `(defmethod print-object ((object ,name) stream)
+                    (funcall (function ,(second print-object)) object stream)
+                    object)))
+       ',name)))

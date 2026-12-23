@@ -1,5 +1,9 @@
 # Builds the seeded kernel of the EigenLisp VLM and runs the tests of EigenLisp
-# Core on it, on SBCL on x86-64 Linux. The repositories are cloned with git
+# Core on it, on SBCL on x86-64 Linux: once for Linux, and once for Windows,
+# the kernel built with the MinGW-w64 binutils and run under Wine. The kernel
+# for Windows then boots Core and runs its tests on Windows itself, in cmd, in
+# Windows PowerShell and in PowerShell 7, its standard input redirected from
+# a file in cmd and piped in PowerShell. The repositories are cloned with git
 # directly, since they use SHA-256 object names.
 #
 # Copyright (c) 2026 The EigenLisp Contributors. MIT License.
@@ -15,15 +19,19 @@ permissions:
   contents: read
 
 env:
-  # The revisions of the Metamachine and the VLM used. The proof of concept of
-  # Core depends on theirs until all are merged.
-  METAMACHINE_REF: proof-of-concept
-  VLM_REF: proof-of-concept
+  # The revisions of the Metamachine and the VLM used: their open pull
+  # requests, until merged.
+  METAMACHINE_REF: system-call-block
+  VLM_REF: system-interface
 
 jobs:
   sbcl:
-    name: SBCL on x86-64 Linux
+    name: SBCL, the kernel for x86-64 ${{ matrix.os }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, windows]
     steps:
       - name: Clone the repositories
         env:
@@ -37,6 +45,138 @@ jobs:
           git clone -q -b "$VLM_REF" "$SERVER/EigenLisp/virtual-lisp-machine.git" virtual-lisp-machine
       - name: Install SBCL
         run: sudo apt-get update -q && sudo apt-get install -y -q sbcl
+      - name: Install the MinGW-w64 binutils and Wine
+        if: matrix.os == 'windows'
+        run: |
+          sudo apt-get install -y -q binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev wine64
+          # Wine runs with a clean environment and a prefix of its own. Its
+          # 64-bit loader is wine64 in older packages and wine in newer ones.
+          cat > "$RUNNER_TEMP/wine.sh" <<'SCRIPT'
+          #!/bin/sh
+          W=/usr/lib/wine/wine64
+          [ -x "$W" ] || W=$(command -v wine64 || command -v wine)
+          exec env -i HOME="$HOME" PATH=/usr/bin:/bin WINEPREFIX="$HOME/.wine64" WINEDEBUG=-all "$W" "$@"
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/wine.sh"
+          "$RUNNER_TEMP/wine.sh" --version
+          "$RUNNER_TEMP/wine.sh" wineboot -i || true
+          echo "EIGL_WINE=$RUNNER_TEMP/wine.sh" >> "$GITHUB_ENV"
       - name: Run the tests
         working-directory: common-lisp-core
+        env:
+          EIGL_VLM_OS: ${{ matrix.os }}
+          EIGL_NATIVE_INPUTS: ${{ matrix.os == 'windows' && format('{0}/native', runner.temp) || '' }}
         run: sbcl --script test/run.lisp
+      - name: Keep the kernel and the inputs for Windows
+        if: matrix.os == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows
+          path: ${{ runner.temp }}/native
+          retention-days: 7
+
+  windows:
+    name: The kernel on Windows, in ${{ matrix.shell }}
+    needs: sbcl
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [cmd, powershell, pwsh]
+    steps:
+      - name: Fetch the kernel and the inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: native-windows
+          path: native
+      - name: Boot Core and run its tests in cmd
+        if: matrix.shell == 'cmd'
+        shell: cmd
+        working-directory: native
+        run: |
+          eigenlisp.exe < boot-input.lisp > boot-out.txt 2>&1
+          >boot-status.txt echo %ERRORLEVEL%
+          eigenlisp.exe core.image < core-tests.lisp > core-out.txt 2>&1
+          >core-status.txt echo %ERRORLEVEL%
+          eigenlisp.exe core.image < repl-input.lisp > repl-out.txt 2> repl-err.txt
+          >repl-status.txt echo %ERRORLEVEL%
+      # Windows PowerShell reads a file without a byte-order mark as ANSI and
+      # pipes text to a program as ASCII unless told otherwise; the input is
+      # UTF-8, and so is set the encoding of the pipe.
+      - name: Boot Core and run its tests in Windows PowerShell
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        working-directory: native
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          # What the pipe delivers, as a program receives it, for the check; the
+          # program is a script of PowerShell 7, given as a file, since Windows
+          # PowerShell drops the quotation marks of arguments to programs.
+          Set-Content capture.ps1 '$m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); [IO.File]::WriteAllBytes((Join-Path $PWD piped.bin), $m.ToArray())'
+          Get-Content -Raw -Encoding UTF8 boot-input.lisp | pwsh -NoProfile -File capture.ps1
+          Get-Content -Raw -Encoding UTF8 boot-input.lisp | .\eigenlisp.exe > boot-out.txt 2>&1
+          Set-Content boot-status.txt $LASTEXITCODE
+          Get-Content -Raw -Encoding UTF8 core-tests.lisp | .\eigenlisp.exe core.image > core-out.txt 2>&1
+          Set-Content core-status.txt $LASTEXITCODE
+          Get-Content -Raw -Encoding UTF8 repl-input.lisp | .\eigenlisp.exe core.image > repl-out.txt 2> repl-err.txt
+          Set-Content repl-status.txt $LASTEXITCODE
+          # The statuses are judged by the next step.
+          exit 0
+      - name: Boot Core and run its tests in PowerShell 7
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        working-directory: native
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          Get-Content -Raw -Encoding UTF8 boot-input.lisp | .\eigenlisp.exe > boot-out.txt 2>&1
+          Set-Content boot-status.txt $LASTEXITCODE
+          Get-Content -Raw -Encoding UTF8 core-tests.lisp | .\eigenlisp.exe core.image > core-out.txt 2>&1
+          Set-Content core-status.txt $LASTEXITCODE
+          Get-Content -Raw -Encoding UTF8 repl-input.lisp | .\eigenlisp.exe core.image > repl-out.txt 2> repl-err.txt
+          Set-Content repl-status.txt $LASTEXITCODE
+          # The statuses are judged by the next step.
+          exit 0
+      - name: Check the results
+        shell: pwsh
+        working-directory: native
+        run: |
+          foreach ($name in 'boot-out', 'core-out', 'repl-out', 'repl-err') {
+            Write-Output "--- $name.txt, its first and last lines:"
+            Get-Content "$name.txt" -TotalCount 12
+            Get-Content "$name.txt" -Tail 6
+          }
+          if (Test-Path piped.bin) {
+            $sent = [IO.File]::ReadAllBytes("$PWD/boot-input.lisp")
+            $got = [IO.File]::ReadAllBytes("$PWD/piped.bin")
+            $first = -1
+            for ($i = 0; $i -lt [Math]::Min($sent.Length, $got.Length); $i++) { if ($sent[$i] -ne $got[$i]) { $first = $i; break } }
+            Write-Output "--- the pipe: $($sent.Length) octets in the file, $($got.Length) received; first difference at $first"
+            Write-Output ("first octets received: " + (($got[0..15] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '))
+            if ($first -ge 0) {
+              Write-Output ("sent from there: " + (($sent[$first..($first + 15)] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '))
+              Write-Output ("received from there: " + (($got[$first..($first + 15)] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '))
+            }
+          }
+          $failures = @()
+          foreach ($name in 'boot', 'core', 'repl') {
+            $status = ([string](Get-Content "$name-status.txt" -Raw)).Trim()
+            Write-Output "${name}: status $status, $((Get-Item "$name-*.txt" | ForEach-Object { "$($_.Name) $($_.Length) octets" }) -join ', ')"
+            if ($status -ne '0') { $failures += "$name exited with status $status" }
+          }
+          $core = [string](Get-Content core-out.txt -Raw)
+          if ($core -notmatch 'core tests: \d+ run, 0 failed') { $failures += 'the core tests failed' }
+          $out = [string](Get-Content repl-out.txt -Raw)
+          $err = [string](Get-Content repl-err.txt -Raw)
+          foreach ($expected in '* 3', '* 1', ':TWO', '"three"', '* (1 3)') {
+            if (-not $out.Contains($expected)) { $failures += "the REPL did not print $expected" }
+          }
+          foreach ($expected in 'Error: The value 5 is not of type LIST.', '[USE-VALUE]') {
+            if (-not $err.Contains($expected)) { $failures += "the REPL did not report $expected" }
+          }
+          Get-Content core-out.txt | Select-String -Pattern 'FAIL|core tests'
+          if ($failures) {
+            $failures | ForEach-Object { Write-Output $_ }
+            exit 1
+          }

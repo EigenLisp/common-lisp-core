@@ -12,6 +12,15 @@
 calling FUNCTION with no arguments. Returns true when the image is written."
   (%save-image function (%list-to-octets (append (%string-codes path 0) (list 0)))))
 
+(defun save-image-and-quit (path function)
+  "Saves an image to the file PATH, a string, that starts by calling FUNCTION,
+and ends the program, with status 0 when the image is written. Called from a
+form that the read-eval-print loop evaluates, it saves the image once that
+form is abandoned, outside the special bindings of the loop."
+  (throw '%save-image-request (list path function)))
+
 ;;; The extensions of EigenLisp, exported from the package EIGENLISP.
-(import (list (intern "SAVE-IMAGE") (intern "*EVALUATOR-MODE*") (intern "QUIT")) "EIGENLISP")
-(export (list (intern "SAVE-IMAGE") (intern "*EVALUATOR-MODE*") (intern "QUIT")) "EIGENLISP")
+(let ((names (list (intern "SAVE-IMAGE") (intern "SAVE-IMAGE-AND-QUIT") (intern "*EVALUATOR-MODE*")
+                   (intern "QUIT"))))
+  (import names "EIGENLISP")
+  (export names "EIGENLISP"))

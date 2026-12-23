@@ -248,7 +248,7 @@
       (use-package use package)
       package)))
 
-(defun symbol-package (symbol) (%object-ref symbol 4))
+(defun symbol-package (symbol) (%object-ref (%check-symbol symbol) 4))
 (defun keywordp (object) (and (symbolp object) (eq (symbol-package object) *keyword-package*)))
 
 ;;; Returns the symbol named NAME accessible in PACKAGE, and its status.
@@ -340,7 +340,9 @@ NIL when it was made."
 (defmacro do-external-symbols ((variable &optional (package '*package*) result) &body body)
   `(block nil (%do-symbols-function (lambda (,variable) ,@body) ,package t) ,result))
 
-(defmacro in-package (name) `(setq *package* (%package ',(string name))))
+(defmacro in-package (name)
+  "Makes the package NAME current, at compile time too."
+  `(eval-when (:compile-toplevel :load-toplevel :execute) (setq *package* (%package ',(string name)))))
 
 (defmacro defpackage (name &rest options)
   "Defines the package NAME, or adds to it, with the options :NICKNAMES, :USE,
@@ -363,10 +365,11 @@ NIL when it was made."
                forms))
         ((:documentation) nil)
         (t (error "Unsupported DEFPACKAGE option:" (car option)))))
-    `(progn (unless (find-package ,name) (make-package ,name :nicknames ',nicknames))
-            (use-package ',use ,name)
-            ,@(nreverse forms)
-            (find-package ,name))))
+    `(eval-when (:compile-toplevel :load-toplevel :execute)
+       (unless (find-package ,name) (make-package ,name :nicknames ',nicknames))
+       (use-package ',use ,name)
+       ,@(nreverse forms)
+       (find-package ,name))))
 
 ;;; Initialization: the packages of the symbols of the seed.
 

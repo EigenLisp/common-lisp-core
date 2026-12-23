@@ -307,6 +307,84 @@
          (make-array (length list) :element-type '(unsigned-byte 8) :initial-contents list))
         (t (make-array (length list) :initial-contents list))))
 
+;;; Sequence types (CLHS 17.1, 15.1.2.1)
+
+(defun %expand-type (type)
+  "TYPE with the types defined by DEFTYPE at its head expanded."
+  (let* ((name (if (consp type) (car type) type))
+         (expander (and (symbolp name) (fboundp 'deftype-expander) (deftype-expander name))))
+    (if expander (%expand-type (funcall expander (if (consp type) type (list type)) nil)) type)))
+
+(defun %element-kind (element-type)
+  "The kind of vector that stores elements of ELEMENT-TYPE: :STRING for
+characters, :OCTETS for integers of at most 8 bits, and :VECTOR otherwise."
+  (let* ((type (%expand-type element-type))
+         (name (if (consp type) (car type) type)))
+    (cond ((member name '(character base-char standard-char extended-char)) :string)
+          ((eq name 'bit) :octets)
+          ((and (eq name 'unsigned-byte) (consp type) (integerp (second type)) (<= (second type) 8)) :octets)
+          ((and (eq name 'mod) (consp type) (integerp (second type)) (<= (second type) 256)) :octets)
+          (t :vector))))
+
+(defun upgraded-array-element-type (typespec &optional environment)
+  "The element type of the most specialized array that can hold elements of
+TYPESPEC (CLHS, UPGRADED-ARRAY-ELEMENT-TYPE)."
+  (case (%element-kind typespec) (:string 'character) (:octets '(unsigned-byte 8)) (t t)))
+
+(defun %type-size (size)
+  "The size of a type specifier, or NIL for *."
+  (if (eq size '*) nil size))
+
+(defun %sequence-type (type)
+  "The kind of sequence that the type specifier TYPE denotes, :LIST, :CONS,
+:NULL, :VECTOR, :STRING or :OCTETS, or NIL when it denotes none; and its size,
+or NIL."
+  (let* ((type (%expand-type type))
+         (name (if (consp type) (car type) type))
+         (arguments (if (consp type) (cdr type) nil)))
+    (case name
+      ((list) (values :list nil))
+      ((cons) (values :cons nil))
+      ((null) (values :null nil))
+      ((string simple-string base-string simple-base-string) (values :string (%type-size (car arguments))))
+      ((simple-vector) (values :vector (%type-size (car arguments))))
+      ((vector) (values (%element-kind (if arguments (first arguments) t)) (%type-size (second arguments))))
+      ((array simple-array)
+       (let ((dimensions (second arguments)))
+         (if (or (eql dimensions 1) (and (consp dimensions) (null (cdr dimensions))))
+             (values (%element-kind (if arguments (first arguments) t))
+                     (if (consp dimensions) (%type-size (car dimensions)) nil))
+             (values nil nil))))
+      (t (values nil nil)))))
+
+(defun %sequence-of-type-p (sequence type)
+  "True when SEQUENCE is of the sequence type TYPE."
+  (multiple-value-bind (kind size) (%sequence-type type)
+    (and (case kind
+           ((:list) (listp sequence))
+           ((:cons) (consp sequence))
+           ((:null) (null sequence))
+           ((:string) (stringp sequence))
+           ((:octets) (%octet-vector-p sequence))
+           ((:vector) (and (vectorp sequence) (not (stringp sequence)) (not (%octet-vector-p sequence)))))
+         (or (null size) (= size (length sequence))))))
+
+(defun %make-sequence-of-type (list type)
+  "A sequence of the sequence type TYPE holding the elements of LIST; a
+TYPE-ERROR when TYPE denotes no sequence, or when its size or kind does not
+admit LIST (CLHS 17.1)."
+  (multiple-value-bind (kind size) (%sequence-type type)
+    (when (or (null kind)
+              (and size (/= size (length list)))
+              (and (eq kind :cons) (null list))
+              (and (eq kind :null) list))
+      (error 'type-error :datum list :expected-type type))
+    (case kind
+      ((:list :cons :null) list)
+      ((:string) (make-array (length list) :element-type 'character :initial-contents list))
+      ((:octets) (make-array (length list) :element-type '(unsigned-byte 8) :initial-contents list))
+      (t (make-array (length list) :initial-contents list)))))
+
 (defun some (predicate sequence &rest sequences)
   (let ((lists (mapcar #'%sequence-list (cons sequence sequences))))
     (loop (when (%any-empty lists) (return nil))
@@ -353,21 +431,57 @@
 (defun copy-seq (sequence) (subseq sequence 0))
 
 (defun concatenate (result-type &rest sequences)
-  (%list-sequence (apply #'append (mapcar (lambda (s) (copy-list (%sequence-list s))) sequences))
+  (%make-sequence-of-type (apply #'append (mapcar (lambda (s) (copy-list (%sequence-list s))) sequences))
                   result-type))
 
 (defun coerce (object result-type)
-  (cond ((member result-type '(float double-float single-float)) (float object))
-        ((eq result-type 'character) (character object))
-        ((member result-type '(list string vector simple-vector))
-         (%list-sequence (%sequence-list object) result-type))
-        ((eq result-type t) object)
-        (t (error "Unsupported coercion:" (list object result-type)))))
+  "OBJECT converted to RESULT-TYPE: a sequence type, CHARACTER, a float type,
+FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
+  (let* ((type (%expand-type result-type))
+         (name (if (consp type) (car type) type)))
+    (cond ((eq name t) object)
+          ((member name '(float double-float single-float short-float long-float))
+           (if (realp object) (float object) (error 'type-error :datum object :expected-type result-type)))
+          ((member name '(character base-char standard-char))
+           (if (characterp object) object (character object)))
+          ((eq name 'function)
+           (cond ((functionp object) object)
+                 ((and (consp object) (eq (car object) 'lambda)) (eval (list 'function object)))
+                 ((and (symbolp object) (fboundp object) (not (macro-function object))) (symbol-function object))
+                 (t (error 'type-error :datum object :expected-type 'function))))
+          ((nth-value 0 (%sequence-type type))
+           (if (and (or (listp object) (vectorp object)) (%sequence-of-type-p object type))
+               object
+               (%make-sequence-of-type (%sequence-list object) result-type)))
+          ((typep object type) object)
+          (t (error 'type-error :datum object :expected-type result-type)))))
 
 (defun map (result-type function sequence &rest sequences)
   (let ((result (apply #'mapcar function (%sequence-list sequence)
                        (mapcar #'%sequence-list sequences))))
-    (if (null result-type) nil (%list-sequence result result-type))))
+    (if (null result-type) nil (%make-sequence-of-type result result-type))))
+
+(defun map-into (result-sequence function &rest sequences)
+  "Stores the results of FUNCTION on the elements of SEQUENCES into the
+elements of RESULT-SEQUENCE, as many as the shortest allows, and returns
+RESULT-SEQUENCE (CLHS, MAP-INTO)."
+  (let ((lists (mapcar #'%sequence-list sequences))
+        (count (length result-sequence)))
+    (dotimes (index count result-sequence)
+      (when (%any-empty lists) (return result-sequence))
+      (setf (elt result-sequence index) (apply function (%cars lists)))
+      (setq lists (%cdrs lists)))))
+
+(defun make-sequence (result-type size &key (initial-element nil initial-element-p))
+  "A sequence of RESULT-TYPE of SIZE elements, each INITIAL-ELEMENT (CLHS,
+MAKE-SEQUENCE)."
+  (let ((kind (%sequence-type result-type)))
+    (%make-sequence-of-type
+     (make-list size :initial-element (cond (initial-element-p initial-element)
+                                             ((eq kind :string) (code-char 32))
+                                             ((eq kind :octets) 0)
+                                             (t nil)))
+     result-type)))
 
 (defun reduce (function sequence &key key from-end (start 0) end
                                       (initial-value nil initial-value-p))
@@ -438,15 +552,22 @@
         ((or (>= i end1) (>= j end2)) sequence-1)
       (setf (elt sequence-1 i) (elt sequence-2 j)))))
 
-(defun search (sequence-1 sequence-2 &key key test)
-  (let ((pattern (%sequence-list sequence-1))
-        (length (length sequence-1))
-        (i 0))
-    (do ((tail (%sequence-list sequence-2) (cdr tail)))
-        ((< (length tail) length) nil)
-      (when (every (lambda (a b) (%test test (%key key a) (%key key b))) pattern tail)
-        (return i))
-      (setq i (+ i 1)))))
+(defun search (sequence-1 sequence-2 &key from-end test test-not key (start1 0) end1 (start2 0) end2)
+  "The index in SEQUENCE-2 of the leftmost, or with FROM-END the rightmost,
+subsequence that matches the bounded SEQUENCE-1 element by element, or NIL
+(CLHS, SEARCH)."
+  (let* ((pattern (if (listp sequence-1) (coerce sequence-1 'simple-vector) sequence-1))
+         (text (if (listp sequence-2) (coerce sequence-2 'simple-vector) sequence-2))
+         (end1 (or end1 (length pattern)))
+         (end2 (or end2 (length text)))
+         (count (- end1 start1))
+         (result nil))
+    (do ((i start2 (+ i 1)))
+        ((> (+ i count) end2) result)
+      (when (dotimes (j count t)
+              (let ((a (%key key (aref pattern (+ start1 j)))) (b (%key key (aref text (+ i j)))))
+                (unless (if test-not (not (funcall test-not a b)) (%test test a b)) (return nil))))
+        (if from-end (setq result i) (return i))))))
 
 (defun mismatch (sequence-1 sequence-2 &key key test)
   (let ((i 0))
@@ -565,6 +686,13 @@ by their elements."
                              (unless (and found (equalp value other)) (return-from compare nil))))
                          a)
                 t)))
+        ;; Structures of the same type, slot by slot (CLHS, EQUALP), once CLOS is
+        ;; defined.
+        ((and (%structure-p a) (%structure-p b) (fboundp '%structure-class-p)
+              (%instance-p a) (eq (%instance-class a) (%instance-class b))
+              (%structure-class-p (%instance-class a)))
+         (dotimes (index (length (%class-slots (%instance-class a))) t)
+           (unless (equalp (%object-ref a (+ index 1)) (%object-ref b (+ index 1))) (return nil))))
         (t nil)))
 
 ;;; Hash tables: a structure of type HASH-TABLE whose slots are the test, the
@@ -580,11 +708,16 @@ by their elements."
 ;;; one bucket.
 (defun sxhash (object) (%hash object 'equal 4))
 (defun %hash (object test depth)
-  (cond ((fixnump object) (logand object 1073741823))
+  ;; Numbers that are EQUALP are equal by =, whatever their types (CLHS, EQUALP).
+  (cond ((and (eq test 'equalp) (numberp object)) 0)
+        ((fixnump object) (logand object 1073741823))
         ((characterp object)
          (if (eq test 'equalp) (char-code (char-upcase object)) (char-code object)))
         ((symbolp object) (%string-hash (symbol-name object)))
         ((bignump object) (logand (reduce #'+ (%integer-mag object)) 1073741823))
+        ((ratiop object)
+         (logand (logxor (%hash (numerator object) test depth) (%hash (denominator object) test depth))
+                 1073741823))
         ((double-float-p object)
          (if (eq test 'equalp)
              0

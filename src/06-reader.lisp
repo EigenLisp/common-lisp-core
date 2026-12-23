@@ -5,11 +5,11 @@
 ;;;;
 ;;;; The reader reads the standard syntax, with the readtable case :UPCASE:
 ;;;; lists and dotted lists, quote, backquote (without nesting), strings,
-;;;; integers in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
+;;;; integers and ratios in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
 ;;;; (read as double floats), symbols with package prefixes and escapes,
 ;;;; comments, and the dispatching macros #', #\, #(, #|, #:, #., #+ and #-.
-;;;; Ratios, complex numbers, arrays of other ranks and readtables are not part
-;;;; of the proof of concept.
+;;;; Complex numbers, arrays of other ranks and readtables are not yet part of
+;;;; Core.
 ;;;;
 ;;;; Input is read from the standard input, decoded as UTF-8, through the
 ;;;; buffer of the seed, or from a string. The last form of this file makes
@@ -17,7 +17,11 @@
 
 (defvar *read-base* 10)
 (defvar *read-eval* t)
-(defvar *features* '(:eigenlisp :common-lisp :ansi-cl :x86-64 :linux :64-bit)
+(defvar *read-suppress* nil
+  "When true, the reader reads tokens and dispatching macros as NIL (CLHS,
+*READ-SUPPRESS*).")
+(defvar *features*
+  (list :eigenlisp :common-lisp :ansi-cl :x86-64 (if (= (%os-host-system) 1) :windows :linux) :64-bit)
   "The features of this implementation, as keywords.")
 
 ;;; The source of characters: :STANDARD-INPUT, or a cons of a string and the
@@ -49,7 +53,9 @@
 (defun %reader-peek-code ()
   (let ((code (%reader-next-code))) (%reader-unread-code code) code))
 
-(defun %whitespace-code-p (code) (member code '(32 9 10 13 12)))
+;;; U+FEFF, the byte-order mark that begins files written by some programs of
+;;; Windows, is read as whitespace.
+(defun %whitespace-code-p (code) (member code '(32 9 10 13 12 65279)))
 (defun %terminating-code-p (code) (member code '(40 41 39 96 44 34 59)))
 (defun %delimiter-code-p (code)
   (or (= code -1) (%whitespace-code-p code) (%terminating-code-p code)))
@@ -157,7 +163,9 @@
 (defun %read-token-object ()
   (multiple-value-bind (characters escaped) (%read-token)
     (let ((string (%token-string characters)))
-      (cond ((and (not escaped) (string= string ".")) '%dot)
+      (cond ((and *read-suppress* (not escaped) (string= string ".")) '%dot)
+            (*read-suppress* nil)
+            ((and (not escaped) (string= string ".")) '%dot)
             ((and (not escaped) (%parse-number string *read-base*)))
             (t (%token-symbol characters))))))
 
@@ -204,11 +212,14 @@ RADIX, or NIL when one is not a digit."
            (integer-radix (if (< end length) 10 radix))
            (weights (and (> end start) (%digit-list string start end integer-radix))))
       (when weights (return-from %parse-number (* sign (%digits-value weights integer-radix)))))
-    ;; A ratio is not supported.
+    ;; A ratio: digits in RADIX, a slash, and digits (CLHS 2.3.2.1.2).
     (let ((slash (position #\/ string)))
-      (when (and slash (%digit-list string start slash radix)
-                 (%digit-list string (+ slash 1) length radix) (< (+ slash 1) length))
-        (%reader-error "ratios are not supported in the proof of concept" string)))
+      (when (and slash (> slash start) (< (+ slash 1) length))
+        (let ((numerator (%digit-list string start slash radix))
+              (denominator (%digit-list string (+ slash 1) length radix)))
+          (when (and numerator denominator)
+            (return-from %parse-number
+              (/ (* sign (%digits-value numerator radix)) (%digits-value denominator radix)))))))
     (%parse-float string start length sign)))
 
 (defun %exponent-marker-p (character) (find (char-upcase character) "EDFSL"))
@@ -310,7 +321,26 @@ the sign."
         (t (%reader-error "bad feature expression" expression))))
 
 (defun %read-feature-expression ()
-  (let ((*package* *keyword-package*)) (%read-required)))
+  (let ((*package* *keyword-package*) (*read-suppress* nil)) (%read-required)))
+
+;;; Further dispatching macros: pairs of a character, in upper case, and a
+;;; function of the numeric argument.
+(defvar *extra-dispatch-macros* nil)
+
+;;; Reads the object of the dispatching macro CHARACTER while *READ-SUPPRESS* is
+;;; true, and returns NIL: #\\ reads a character, even a delimiter, and the rest
+;;; of a token; #* reads a token; ## is complete; the other
+;;; characters, such as #', #(, #., #P, #S, #C, #A and #=, are followed by an
+;;; object.
+(defun %read-suppressed-dispatch (character)
+  (cond ((char= character #\\)
+         (%reader-next-code)
+         (unless (%delimiter-code-p (%reader-peek-code)) (%read-token))
+         nil)
+        ((char= character #\*) (%read-token) nil)
+        ((char= character #\#) nil)
+        ((char= character #\() (%read-list) nil)
+        (t (%read-required) nil)))
 
 (defun %read-dispatch ()
   (let ((code (%reader-next-code)) (argument nil))
@@ -319,7 +349,9 @@ the sign."
             (setq argument (+ (* 10 (or argument 0)) weight))
             (setq code (%reader-next-code))))
     (let ((character (char-upcase (code-char code))))
-      (cond ((char= character #\') (list 'function (%read-required)))
+      (cond ((and *read-suppress* (not (member character '(#\| #\+ #\-))))
+             (%read-suppressed-dispatch character))
+            ((char= character #\') (list 'function (%read-required)))
             ((char= character #\\) (%read-character-literal))
             ((char= character #\() (coerce (%read-list) 'vector))
             ((char= character #\|) (%skip-block-comment) *nothing-marker*)
@@ -336,12 +368,19 @@ the sign."
                  (or (%parse-number (%token-string characters) radix)
                      (%reader-error "not a number in the radix" radix)))))
             ((member character '(#\+ #\-))
-             (let ((feature (%read-feature-expression))
-                   (form (%read-required)))
-               (if (eq (not (%feature-true-p feature)) (char= character #\-))
-                   form
-                   *nothing-marker*)))
-            (t (%reader-error "unsupported dispatching macro character" character))))))
+             ;; The feature expression is read as keywords, and a form that is
+             ;; skipped is read with *READ-SUPPRESS* true (CLHS 2.4.8.17).
+             ;; Within a skipped form both are read suppressed.
+             (if *read-suppress*
+                 (progn (%read-required) (%read-required) *nothing-marker*)
+                 (let ((feature (%read-feature-expression)))
+                   (if (eq (not (%feature-true-p feature)) (char= character #\+))
+                       (let ((*read-suppress* t)) (%read-required) *nothing-marker*)
+                       (%read-required)))))
+            (t (let ((function (cdr (assoc character *extra-dispatch-macros*))))
+                 (if function
+                     (funcall function argument)
+                     (%reader-error "unsupported dispatching macro character" character))))))))
 
 ;;; The reader of Core
 

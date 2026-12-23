@@ -24,7 +24,7 @@
 ;;;; instances by the forms of MAKE-LOAD-FORM. The form of a LOAD-TIME-VALUE
 ;;;; is compiled and called when the file is loaded.
 
-(defconstant +fasl-version+ 1 "The version of the format of FASL files.")
+(defconstant +fasl-version+ 2 "The version of the format of FASL files.")
 (defvar *fasl-type* "fasl" "The type of the pathnames of compiled files.")
 
 ;;; The operations of a FASL.
@@ -49,6 +49,7 @@
 (defconstant +fasl-load-time-value+ 18)
 (defconstant +fasl-top-level+ 19)
 (defconstant +fasl-end+ 20)
+(defconstant +fasl-complex+ 21)
 
 (defvar *%fasl-key* nil "The key of the instruction set of the VLM, once computed.")
 
@@ -151,6 +152,10 @@ by SLOT-NAMES, by default all, to their values in OBJECT."
            (%fasl-octet +fasl-ratio+)
            (%fasl-write (numerator object))
            (%fasl-write (denominator object)))
+          ((complexp object)
+           (%fasl-octet +fasl-complex+)
+           (%fasl-write (realpart object))
+           (%fasl-write (imagpart object)))
           ((double-float-p object)
            (%fasl-octet +fasl-double+)
            (%fasl-unsigned (%double-high-bits object))
@@ -274,6 +279,7 @@ OBJECT itself."
              (if negative (- value) value)))
       ((4) (let ((numerator (%fasl-read))) (/ numerator (%fasl-read))))
       ((5) (let ((high (%fasl-read-unsigned))) (%double-from-bits high (%fasl-read-unsigned))))
+      ((21) (let ((real (%fasl-read))) (complex real (%fasl-read))))
       ((6) (code-char (%fasl-read-unsigned)))
       ((7) (let ((string (make-string (%fasl-read-unsigned))))
              (%fasl-note string)

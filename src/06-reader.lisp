@@ -7,7 +7,7 @@
 ;;;; lists and dotted lists, quote, backquote (without nesting), strings,
 ;;;; integers and ratios in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
 ;;;; (read as double floats), symbols with package prefixes and escapes,
-;;;; comments, and the dispatching macros #', #\, #(, #|, #:, #., #+ and #-.
+;;;; comments, and the dispatching macros #', #\, #(, #|, #:, #., #C, #+ and #-.
 ;;;; Complex numbers, arrays of other ranks and readtables are not yet part of
 ;;;; Core.
 ;;;;
@@ -354,6 +354,13 @@ the sign."
             ((char= character #\') (list 'function (%read-required)))
             ((char= character #\\) (%read-character-literal))
             ((char= character #\() (coerce (%read-list) 'vector))
+            ((char= character #\C)
+             ;; A list of two reals, the real and imaginary parts (CLHS 2.4.8.11).
+             (let ((parts (%read-required)))
+               (unless (and (consp parts) (consp (cdr parts)) (null (cddr parts))
+                            (realp (car parts)) (realp (cadr parts)))
+                 (%reader-error "#C requires a list of two reals" parts))
+               (complex (car parts) (cadr parts))))
             ((char= character #\|) (%skip-block-comment) *nothing-marker*)
             ((char= character #\:)
              (multiple-value-bind (characters escaped) (%read-token)

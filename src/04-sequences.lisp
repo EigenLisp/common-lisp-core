@@ -436,12 +436,21 @@ admit LIST (CLHS 17.1)."
 
 (defun coerce (object result-type)
   "OBJECT converted to RESULT-TYPE: a sequence type, CHARACTER, a float type,
-FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
+COMPLEX, FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
   (let* ((type (%expand-type result-type))
          (name (if (consp type) (car type) type)))
     (cond ((eq name t) object)
           ((member name '(float double-float single-float short-float long-float))
            (if (realp object) (float object) (error 'type-error :datum object :expected-type result-type)))
+          ((eq name 'complex)
+           ;; A real becomes the complex of itself and a zero of its type,
+           ;; which for a rational is the rational itself (CLHS 12.1.5.3).
+           (let ((part (and (consp type) (cdr type) (cadr type))))
+             (cond ((not (numberp object)) (error 'type-error :datum object :expected-type result-type))
+                   ((member part '(float double-float single-float short-float long-float))
+                    (complex (float (realpart object)) (float (imagpart object))))
+                   ((complexp object) object)
+                   (t (complex object)))))
           ((member name '(character base-char standard-char))
            (if (characterp object) object (character object)))
           ((eq name 'function)
@@ -717,6 +726,9 @@ by their elements."
         ((bignump object) (logand (reduce #'+ (%integer-mag object)) 1073741823))
         ((ratiop object)
          (logand (logxor (%hash (numerator object) test depth) (%hash (denominator object) test depth))
+                 1073741823))
+        ((complexp object)
+         (logand (logxor (%hash (realpart object) test depth) (* 3 (%hash (imagpart object) test depth)))
                  1073741823))
         ((double-float-p object)
          (if (eq test 'equalp)

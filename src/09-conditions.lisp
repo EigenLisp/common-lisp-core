@@ -88,6 +88,10 @@
    (operands :initarg :operands :initform nil :reader arithmetic-error-operands)))
 (define-condition division-by-zero (arithmetic-error) ()
   (:report "Division by zero."))
+(define-condition floating-point-overflow (arithmetic-error) ())
+(define-condition floating-point-underflow (arithmetic-error) ())
+(define-condition floating-point-inexact (arithmetic-error) ())
+(define-condition floating-point-invalid-operation (arithmetic-error) ())
 
 (define-condition package-error (error) ((package :initarg :package :reader package-error-package)))
 (define-condition stream-error (error) ((stream :initarg :stream :reader stream-error-stream)))

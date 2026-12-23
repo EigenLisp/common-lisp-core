@@ -119,7 +119,7 @@
                  (sequence t) (number t) (hash-table t) (package t) (stream t) (class t)
                  (generic-function function) (method t)
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
-                 (float real) (double-float float)
+                 (float real) (double-float float) (complex number)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
                  (keyword symbol) (simple-vector vector) (string vector)))
   (%define-built-in-class (first entry) (rest entry)))
@@ -136,6 +136,7 @@
          ((fixnump object) 'fixnum)
          ((bignump object) 'bignum)
          ((ratiop object) 'ratio)
+         ((complexp object) 'complex)
          ((double-float-p object) 'double-float)
          ((characterp object) 'character)
          ((null object) 'null)
@@ -220,7 +221,11 @@
       ((simple-array array simple-string base-string simple-base-string)
        (if (member name '(simple-string base-string simple-base-string)) (stringp object) (vectorp object)))
       ((standard-char base-char) (characterp object))
-      ((complex) nil)
+      ((complex)
+       (and (complexp object)
+            (or (null arguments) (eq (car arguments) '*)
+                (let ((part (upgraded-complex-part-type (car arguments))))
+                  (and (typep (realpart object) part) (typep (imagpart object) part))))))
       ((compiled-function) (functionp object))
       (t (let ((expander (deftype-expander name)))
            (cond (expander (typep object (funcall expander (if (consp type) type (list type)) nil)))
@@ -244,6 +249,15 @@
       ((simple-vector) (list 'simple-vector (length object)))
       ((structure-object) (%structure-type object))
       (t name))))
+
+(defun upgraded-complex-part-type (typespec &optional environment)
+  "The type of the parts of the most specialized complex that can hold parts of
+TYPESPEC: DOUBLE-FLOAT for a float type, RATIONAL for a rational type, and
+REAL otherwise."
+  (let ((name (if (consp typespec) (car typespec) typespec)))
+    (cond ((member name '(float double-float single-float short-float long-float)) 'double-float)
+          ((member name '(rational integer ratio fixnum bignum bit mod signed-byte unsigned-byte)) 'rational)
+          (t 'real))))
 
 (defun subtypep (type-1 type-2 &optional environment)
   "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined;

@@ -263,7 +263,7 @@
         (%os-wait-process 1 wait-process) (%os-socket-connect 2 socket-connect)
         (%os-socket-listen 3 socket-listen) (%os-socket-accept 1 socket-accept)
         (%os-socket-local-port 1 socket-local-port) (%os-udp-socket 0 udp-socket) (%os-send-to 4 send-to)
-        (%os-receive 2 receive) (%os-host-system 0 host-system)
+        (%os-receive 2 receive) (%os-host-system 0 host-system) (%os-name-server 2 name-server)
         (%set-car 2 set-car) (%set-cdr 2 set-cdr)
         (%fixnum-quotient 2 (fixnum-truncate drop))
         (%fixnum-remainder 2 (fixnum-truncate swap drop))))

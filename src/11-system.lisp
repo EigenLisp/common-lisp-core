@@ -276,8 +276,8 @@ the identifier of the process."
 (defun %socket-accept (socket) (%check-system-result (%os-socket-accept socket) "Accepting a connection"))
 (defun %socket-local-port (socket) (%check-system-result (%os-socket-local-port socket) "Reading a port"))
 
-;;; Names of hosts: dotted addresses, localhost, /etc/hosts, then the first
-;;; name server of /etc/resolv.conf over UDP.
+;;; Names of hosts: dotted addresses, localhost, the hosts file of the host,
+;;; then a query over UDP to its first name server.
 
 (defun %parse-dotted-address (string)
   (let ((parts nil) (start 0))
@@ -310,7 +310,7 @@ the identifier of the process."
   (or (%parse-dotted-address name)
       (and (string-equal name "localhost") (list 127 0 0 1))
       (ignore-errors
-       (dolist (line (%file-lines "/etc/hosts") nil)
+       (dolist (line (%file-lines (%hosts-file)) nil)
          (let ((fields (%split-fields (subseq line 0 (or (position #\# line) (length line))))))
            (when (and fields (member name (cdr fields) :test #'string-equal))
              (let ((address (%parse-dotted-address (car fields))))
@@ -318,13 +318,30 @@ the identifier of the process."
       (%dns-query name)
       (error "Cannot resolve the host name" name)))
 
+(defun %hosts-file ()
+  "The path of the hosts file: /etc/hosts on Linux, and on Windows the file in
+the directory of the system."
+  (if (%host-windows-p)
+      (concatenate 'string (substitute #\/ #\\ (or (%getenv "SystemRoot") "C:/Windows"))
+                   "/System32/drivers/etc/hosts")
+      "/etc/hosts"))
+
+(defun %name-server ()
+  "The address of the first name server of the host, or NIL: on Linux from
+/etc/resolv.conf, and on Windows as the host reports it."
+  (if (%host-windows-p)
+      (let* ((buffer (%make-octet-buffer 64))
+             (length (%os-name-server 0 buffer)))
+        (and (< 0 length 64) (%parse-dotted-address (%octets-string buffer 0 length))))
+      (ignore-errors
+       (dolist (line (%file-lines "/etc/resolv.conf") nil)
+         (let ((fields (%split-fields line)))
+           (when (and (equal (car fields) "nameserver") (%parse-dotted-address (cadr fields)))
+             (return (%parse-dotted-address (cadr fields)))))))))
+
 (defun %dns-query (name)
   "The first IPv4 address of NAME from the first name server, or NIL."
-  (let ((server (ignore-errors
-                 (dolist (line (%file-lines "/etc/resolv.conf") nil)
-                   (let ((fields (%split-fields line)))
-                     (when (and (equal (car fields) "nameserver") (%parse-dotted-address (cadr fields)))
-                       (return (%parse-dotted-address (cadr fields)))))))))
+  (let ((server (%name-server)))
     (when server
       (let ((query (%dns-question name))
             (socket (%check-system-result (%os-udp-socket) "Making a UDP socket"))

@@ -365,6 +365,7 @@
         (nth-value 1 (if (%host-windows-p)
                          (run-program "findstr" '("b") :input "abc" :output :string)
                          (run-program "tr" '("a-z" "A-Z") :input "abc" :output :string)))))
+(check 'name-server 4 (length (%name-server)))
 (check 'sockets "hello over TCP"
        (let* ((listener (socket-listen "127.0.0.1" 0))
               (client (socket-connect "localhost" (%socket-local-port listener)))

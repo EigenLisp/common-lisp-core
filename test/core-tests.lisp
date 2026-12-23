@@ -171,6 +171,7 @@
        (read-from-string "(a #+(or) (nopackage:x 1/2 #\\) #S(s) #.(error \"evaluated\")) b)"))
 (check 'read-skipped-negative-feature '(c)
        (read-from-string "(#-eigenlisp (#+nothing nopackage:y #\\( #*101) c)"))
+(check 'read-byte-order-mark '(foo bar) (read-from-string (format nil "(~Afoo bar)" (code-char 65279))))
 (check 'read-kept-feature '(d e) (read-from-string "(#+eigenlisp d #-nothing e)"))
 (check 'read-suppress '(nil nil)
        (let ((*read-suppress* t)) (list (read-from-string "nopackage:z") (read-from-string "#p\"x\""))))

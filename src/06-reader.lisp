@@ -53,7 +53,9 @@
 (defun %reader-peek-code ()
   (let ((code (%reader-next-code))) (%reader-unread-code code) code))
 
-(defun %whitespace-code-p (code) (member code '(32 9 10 13 12)))
+;;; U+FEFF, the byte-order mark that begins files written by some programs of
+;;; Windows, is read as whitespace.
+(defun %whitespace-code-p (code) (member code '(32 9 10 13 12 65279)))
 (defun %terminating-code-p (code) (member code '(40 41 39 96 44 34 59)))
 (defun %delimiter-code-p (code)
   (or (= code -1) (%whitespace-code-p code) (%terminating-code-p code)))

@@ -322,10 +322,13 @@ the sign."
           (setq bits (+ bits 1)))))
 
 ;;; The double nearest N times two to the power SCALE, for a positive integer
-;;; N, rounded to nearest, ties to even.
+;;; N, rounded to nearest, ties to even: 53 significant bits for a normal
+;;; double, fewer for a subnormal, whose least bit is two to the power -1074.
 (defun %integer-to-double (n scale)
   (let* ((length (integer-length n))
-         (excess (- length 53)))
+         (top (+ length scale))
+         (precision (if (>= top -1021) 53 (+ top 1074)))
+         (excess (- length precision)))
     (when (> excess 0)
       (let* ((kept (ash n (- excess)))
              (dropped (- n (ash kept excess)))
@@ -333,12 +336,19 @@ the sign."
         (setq n (if (or (> dropped half) (and (= dropped half) (oddp kept))) (+ kept 1) kept))
         (setq scale (+ scale excess))
         (when (= (integer-length n) 54) (setq n (ash n -1)) (setq scale (+ scale 1)))))
-    ;; N has at most 53 bits: place its leading bit as the hidden bit.
     (let* ((length (integer-length n))
-           (mantissa (ash n (- 53 length)))
-           (biased (+ 1075 scale (- length 53))))
-      (%double-from-bits (logior (ash biased 20) (logand (ash mantissa -32) 1048575))
-                         (logand mantissa 4294967295)))))
+           (exponent (+ length -1 scale)))
+      (cond ((= n 0) (%double-from-bits 0 0))
+            ((> exponent 1023) (%double-from-bits 2146435072 0))
+            ((>= exponent -1022)
+             ;; Place the leading bit of N as the hidden bit.
+             (let ((mantissa (ash n (- 53 length))) (biased (+ exponent 1023)))
+               (%double-from-bits (logior (ash biased 20) (logand (ash mantissa -32) 1048575))
+                                  (logand mantissa 4294967295))))
+            (t
+             ;; A subnormal: the fraction is N in units of two to the power -1074.
+             (let ((fraction (ash n (+ scale 1074))))
+               (%double-from-bits (ash fraction -32) (logand fraction 4294967295))))))))
 
 ;;; Dispatching macros
 

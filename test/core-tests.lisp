@@ -1065,6 +1065,18 @@
              (= 0.5d0 1/2) (< 1/3 0.3333333333333333d0) (= (expt 2 60) (float (expt 2 60) 1d0))))
 (check 'time 3 (let ((*trace-output* (make-string-output-stream))) (time (+ 1 2))))
 
+;;; Subnormal doubles read and print; shifts and lengths of bignums
+(check 'subnormal-doubles '(t t t "2.225073858507201d-308")
+       (list (eql (read-from-string "4.9d-324") least-positive-double-float)
+             (eql (read-from-string "2.4703282292062328d-324") least-positive-double-float)
+             (eql (read-from-string "2.4703282292062327d-324") 0d0)
+             (prin1-to-string (read-from-string "2.2250738585072011d-308"))))
+(check 'print-least-positive-double t
+       (eql least-positive-double-float (read-from-string (prin1-to-string least-positive-double-float))))
+(check 'ash-bignum-right '(2 -2 -2 0 -1)
+       (list (ash (expt 2 100) -99) (ash (- (expt 2 100)) -99) (ash (- 1 (expt 2 100)) -99)
+             (ash (expt 2 100) -200) (ash (- (expt 2 100)) -200)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

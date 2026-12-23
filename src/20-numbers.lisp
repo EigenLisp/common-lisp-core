@@ -73,16 +73,49 @@
                   (incf count)))
           (setq n (ash n (- +chunk+))))))
 
+;;; Shifts and lengths of bignums work on their digits, 30 bits each, without
+;;; the division by a power of two of 03-numbers.lisp.
+
+(defun %mag-shift-right (mag count)
+  "The magnitude MAG shifted right by COUNT bits."
+  (let ((digits (nthcdr (floor count 30) mag))
+        (bits (mod count 30))
+        (result nil))
+    (if (= bits 0)
+        digits
+        (loop (when (null digits) (return (nreverse result)))
+              (push (%fixnum-logand (%fixnum-logior (%fixnum-shift (car digits) (- bits))
+                                                    (%fixnum-shift (if (cdr digits) (cadr digits) 0) (- 30 bits)))
+                                    +chunk-mask+)
+                    result)
+              (setq digits (cdr digits))))))
+
+(defun ash (integer count)
+  "INTEGER shifted left by COUNT bits, or right when COUNT is negative."
+  (%check-integer integer)
+  (%check-integer count)
+  (cond ((= count 0) integer)
+        ((< count 0)
+         (cond ((fixnump integer) (%fixnum-shift integer (if (< count -62) -62 count)))
+               ((minusp integer) (- -1 (ash (- -1 integer) count)))
+               (t (%make-integer 1 (%mag-shift-right (%integer-mag integer) (- count))))))
+        ((and (fixnump integer) (< count 61)
+              (< (- (%fixnum-shift 1 (- 61 count))) integer (%fixnum-shift 1 (- 61 count))))
+         (%fixnum-shift integer count))
+        (t (%make-integer (%integer-sign integer) (%mag-shift-left (%integer-mag integer) count)))))
+
 (defun integer-length (integer)
   "The number of bits needed to represent INTEGER in two's complement, without
 the sign."
-  (let ((n (if (minusp (%check-integer integer)) (- -1 integer) integer)) (bits 0))
-    (loop (when (fixnump n) (return))
-          (setq n (ash n -30))
-          (setq bits (+ bits 30)))
-    (loop (when (zerop n) (return bits))
-          (setq n (%fixnum-shift n -1))
-          (setq bits (+ bits 1)))))
+  (cond ((minusp (%check-integer integer)) (integer-length (- -1 integer)))
+        ((fixnump integer)
+         (let ((n integer) (bits 0))
+           (loop (when (= n 0) (return bits))
+                 (setq n (%fixnum-shift n -1))
+                 (setq bits (+ bits 1)))))
+        (t (let ((count (%object-ref integer 0)))
+             (+ (* 30 (- count 1)) (integer-length (%raw-ref32 integer (- count 1))))))))
+
 
 (defconstant boole-clr 0)
 (defconstant boole-set 1)

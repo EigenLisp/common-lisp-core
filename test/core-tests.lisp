@@ -534,7 +534,7 @@
 
 ;;; COMPILE-FILE and compiled files
 (defparameter *fasl-source*
-  (concatenate 'string (directory-namestring *test-file*) "eigenlisp-fasl-test.lisp"))
+  (namestring (make-pathname :name "eigenlisp-fasl-test" :type "lisp" :defaults (pathname *test-file*))))
 (with-open-file (stream *fasl-source* :direction :output :if-exists :supersede)
   (write-string "(defpackage :fasl-test (:use :common-lisp))
 (in-package :fasl-test)

@@ -21,8 +21,8 @@ permissions:
 env:
   # The revisions of the Metamachine and the VLM used: their open pull
   # requests, until merged.
-  METAMACHINE_REF: system-call-block
-  VLM_REF: system-interface
+  METAMACHINE_REF: main
+  VLM_REF: main
 
 jobs:
   sbcl:

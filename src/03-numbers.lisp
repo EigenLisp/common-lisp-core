@@ -1,5 +1,6 @@
 ;;;; 03-numbers.lisp
-;;;; Numbers: fixnums, bignums, ratios and double floats, and generic arithmetic.
+;;;; Numbers: fixnums, bignums, ratios, double floats and complex numbers, and
+;;;; generic arithmetic.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
@@ -19,8 +20,13 @@
 ;;;; A ratio is an object with the widetag #x9F and two boxed slots, its
 ;;;; numerator and its denominator: integers without a common divisor, the
 ;;;; denominator greater than 1 (CLHS 12.1.3). Arithmetic on rationals is exact;
-;;;; a rational and a float combine as floats (CLHS 12.1.4.1). Complex numbers
-;;;; are not yet part of Core.
+;;;; a rational and a float combine as floats (CLHS 12.1.4.1).
+;;;;
+;;;; A complex is an object with the widetag #xAF and two boxed slots, its real
+;;;; part and its imaginary part: two rationals, the imaginary part not zero, or
+;;;; two double floats (CLHS 12.1.5). A real and a complex combine as complexes
+;;;; (CLHS 12.1.5.2); the irrational and transcendental functions are in
+;;;; 16-irrational.lisp.
 
 (setq *inline-primitives*
       (append *inline-primitives*
@@ -49,7 +55,8 @@
 (defun ratiop (object) (%fixnum-equal (%widetag-of object) 159))
 (defun rationalp (object) (or (integerp object) (ratiop object)))
 (defun realp (object) (or (rationalp object) (double-float-p object)))
-(defun numberp (object) (realp object))
+(defun complexp (object) (%fixnum-equal (%widetag-of object) 175))
+(defun numberp (object) (or (realp object) (complexp object)))
 
 ;;; EQL compares numbers of the same type by value, and other objects by
 ;;; identity.
@@ -57,6 +64,8 @@
   (cond ((eq a b) t)
         ((and (bignump a) (bignump b)) (%fixnum-equal (%integer-compare a b) 0))
         ((and (ratiop a) (ratiop b))
+         (and (eql (%object-ref a 0) (%object-ref b 0)) (eql (%object-ref a 1) (%object-ref b 1))))
+        ((and (complexp a) (complexp b))
          (and (eql (%object-ref a 0) (%object-ref b 0)) (eql (%object-ref a 1) (%object-ref b 1))))
         ((and (double-float-p a) (double-float-p b))
          (and (%fixnum-equal (%double-high-bits a) (%double-high-bits b))
@@ -338,18 +347,88 @@ integer when the denominator divides the numerator."
       (let ((magnitude (%integer-to-double (+ (* 2 quotient) (if (zerop remainder) 0 1)) (- (+ shift 1)))))
         (if (minusp (numerator r)) (%double-sub (%double-from-fixnum 0) magnitude) magnitude)))))
 
+;;; Complex numbers
+
+(defun %make-complex (real imaginary)
+  "A complex of the parts REAL and IMAGINARY, which are already of one type."
+  (let ((complex (%allocate-object 175 2 2)))
+    (%object-set complex 0 real)
+    (%object-set complex 1 imaginary)
+    complex))
+
+(defun complex (realpart &optional (imagpart 0))
+  "The number whose real part is REALPART and whose imaginary part is IMAGPART:
+REALPART itself when both are rational and IMAGPART is zero; otherwise a
+complex, of floats when either part is a float (CLHS, COMPLEX)."
+  (unless (realp realpart) (error 'type-error :datum realpart :expected-type 'real))
+  (unless (realp imagpart) (error 'type-error :datum imagpart :expected-type 'real))
+  (cond ((and (rationalp realpart) (rationalp imagpart))
+         (if (eql imagpart 0) realpart (%make-complex realpart imagpart)))
+        (t (%make-complex (%double realpart) (%double imagpart)))))
+
+(defun realpart (number)
+  "The real part of NUMBER."
+  (cond ((complexp number) (%object-ref number 0))
+        ((realp number) number)
+        (t (error 'type-error :datum number :expected-type 'number))))
+
+(defun imagpart (number)
+  "The imaginary part of NUMBER: for a real, a zero of its type."
+  (cond ((complexp number) (%object-ref number 1))
+        ((double-float-p number) (%double-from-fixnum 0))
+        ((realp number) 0)
+        (t (error 'type-error :datum number :expected-type 'number))))
+
+(defun %complex-add (a b)
+  (complex (%add2 (realpart a) (realpart b)) (%add2 (imagpart a) (imagpart b))))
+(defun %complex-sub (a b)
+  (complex (%sub2 (realpart a) (realpart b)) (%sub2 (imagpart a) (imagpart b))))
+(defun %complex-mul (a b)
+  (let ((ar (realpart a)) (ai (imagpart a)) (br (realpart b)) (bi (imagpart b)))
+    (complex (%sub2 (%mul2 ar br) (%mul2 ai bi)) (%add2 (%mul2 ar bi) (%mul2 ai br)))))
+
+;;; The quotient of the complexes A and B: exactly for rationals, and for
+;;; floats by Smith's method, which scales by the larger part of B to avoid
+;;; overflow in its squared magnitude.
+(defun %complex-div (a b)
+  (let ((ar (realpart a)) (ai (imagpart a)) (br (realpart b)) (bi (imagpart b)))
+    (cond ((and (rationalp br) (rationalp bi) (rationalp ar) (rationalp ai))
+           (let ((denominator (%add2 (%mul2 br br) (%mul2 bi bi))))
+             (when (zerop denominator) (%division-by-zero a))
+             (complex (%div2 (%add2 (%mul2 ar br) (%mul2 ai bi)) denominator)
+                      (%div2 (%sub2 (%mul2 ai br) (%mul2 ar bi)) denominator))))
+          ((and (zerop br) (zerop bi)) (%division-by-zero a))
+          ((not (%fixnum-less (%compare2 (abs br) (abs bi)) 0))
+           (let* ((ratio (%div2 bi br)) (denominator (%add2 br (%mul2 bi ratio))))
+             (complex (%div2 (%add2 ar (%mul2 ai ratio)) denominator)
+                      (%div2 (%sub2 ai (%mul2 ar ratio)) denominator))))
+          (t (let* ((ratio (%div2 br bi)) (denominator (%add2 (%mul2 br ratio) bi)))
+               (complex (%div2 (%add2 (%mul2 ar ratio) ai) denominator)
+                        (%div2 (%sub2 (%mul2 ai ratio) ar) denominator)))))))
+
+;;; Whether the numbers A and B are equal by =: a complex equals another
+;;; number when their real parts and their imaginary parts are equal.
+(defun %number-equal2 (a b)
+  (if (or (complexp a) (complexp b))
+      (and (numberp a) (numberp b)
+           (%fixnum-equal (%compare2 (realpart a) (realpart b)) 0)
+           (%fixnum-equal (%compare2 (imagpart a) (imagpart b)) 0))
+      (%fixnum-equal (%compare2 a b) 0)))
+
 ;;; Generic operations of two arguments
 
 (defun %add2 (a b)
   (cond ((and (fixnump a) (fixnump b) (%small-p a) (%small-p b)) (%fixnum-add a b))
         ((and (integerp a) (integerp b)) (%integer-add a b))
         ((and (rationalp a) (rationalp b)) (%rational-add a b))
+        ((or (complexp a) (complexp b)) (%complex-add a b))
         (t (%double-add (%double a) (%double b)))))
 
 (defun %sub2 (a b)
   (cond ((and (fixnump a) (fixnump b) (%small-p a) (%small-p b)) (%fixnum-sub a b))
         ((and (integerp a) (integerp b)) (%integer-add a (%integer-negate b)))
         ((and (rationalp a) (rationalp b)) (%rational-add a (%rational-mul b -1)))
+        ((or (complexp a) (complexp b)) (%complex-sub a b))
         (t (%double-sub (%double a) (%double b)))))
 
 (defun %mul2 (a b)
@@ -359,6 +438,7 @@ integer when the denominator divides the numerator."
          (%fixnum-mul a b))
         ((and (integerp a) (integerp b)) (%integer-mul a b))
         ((and (rationalp a) (rationalp b)) (%rational-mul a b))
+        ((or (complexp a) (complexp b)) (%complex-mul a b))
         (t (%double-mul (%double a) (%double b)))))
 
 (defun %div2 (a b)
@@ -367,6 +447,7 @@ integer when the denominator divides the numerator."
            (if (eql remainder 0) quotient (%make-rational a b))))
         ((and (rationalp a) (rationalp b))
          (if (zerop b) (%division-by-zero a) (%rational-div a b)))
+        ((or (complexp a) (complexp b)) (%complex-div a b))
         (t (let ((divisor (%double b)))
              (if (%double-equal divisor (%double-from-fixnum 0))
                  (%division-by-zero a)
@@ -376,6 +457,8 @@ integer when the denominator divides the numerator."
 (defun %compare2 (a b)
   (cond ((and (integerp a) (integerp b)) (%integer-compare a b))
         ((and (rationalp a) (rationalp b)) (%rational-compare a b))
+        ((complexp a) (error 'type-error :datum a :expected-type 'real))
+        ((complexp b) (error 'type-error :datum b :expected-type 'real))
         (t (let ((x (%double a)) (y (%double b)))
              (cond ((%double-less x y) -1) ((%double-less y x) 1) (t 0))))))
 
@@ -412,8 +495,13 @@ integer when the denominator divides the numerator."
   (cond ((null (cdr numbers)) (%check-number (car numbers)) t)
         ((funcall test (%compare2 (car numbers) (cadr numbers))) (%compare-all test (cdr numbers)))
         (t nil)))
+(defun %all-equal (number numbers)
+  (cond ((null numbers) t)
+        ((%number-equal2 number (%check-number (car numbers))) (%all-equal number (cdr numbers)))
+        (t nil)))
 (defun = (number &rest numbers)
-  (%compare-all (lambda (c) (%fixnum-equal c 0)) (cons number numbers)))
+  (%check-number number)
+  (%all-equal number numbers))
 (defun < (number &rest numbers)
   (%compare-all (lambda (c) (%fixnum-equal c -1)) (cons number numbers)))
 (defun > (number &rest numbers)
@@ -428,7 +516,7 @@ integer when the denominator divides the numerator."
         (t (apply #'/= numbers))))
 (defun %any-equal (number numbers)
   (cond ((null numbers) nil)
-        ((%fixnum-equal (%compare2 number (car numbers)) 0) t)
+        ((%number-equal2 number (car numbers)) t)
         (t (%any-equal number (cdr numbers)))))
 
 (defun max (number &rest numbers)
@@ -438,12 +526,18 @@ integer when the denominator divides the numerator."
 
 (defun 1+ (number) (%add2 number 1))
 (defun 1- (number) (%sub2 number 1))
-(defun zerop (number) (%fixnum-equal (%compare2 number 0) 0))
+(defun zerop (number)
+  (if (complexp number)
+      (and (zerop (realpart number)) (zerop (imagpart number)))
+      (%fixnum-equal (%compare2 number 0) 0)))
 (defun plusp (number) (%fixnum-equal (%compare2 number 0) 1))
 (defun minusp (number) (%fixnum-equal (%compare2 number 0) -1))
-(defun abs (number) (if (minusp number) (- number) number))
+(defun abs (number)
+  "The absolute value of NUMBER; for a complex, its magnitude."
+  (if (complexp number) (%complex-abs number) (if (minusp number) (- number) number)))
 (defun signum (number)
   (cond ((zerop number) number)
+        ((complexp number) (/ number (abs number)))
         ((double-float-p number) (if (minusp number) (%double -1) (%double 1)))
         ((minusp number) -1)
         (t 1)))
@@ -531,9 +625,12 @@ even, and the remainder."
          1 integers))
 
 (defun expt (base power)
-  "BASE raised to POWER, an integer."
-  (cond ((minusp power) (/ 1 (expt base (- power))))
-        ((zerop power) (if (double-float-p base) (%double 1) 1))
+  "BASE raised to POWER."
+  (cond ((not (integerp power)) (%expt-general base power))
+        ((minusp power) (/ 1 (expt base (- power))))
+        ((zerop power) (cond ((double-float-p base) (%double 1))
+                             ((and (complexp base) (double-float-p (realpart base))) (complex (%double 1) (%double 0)))
+                             (t 1)))
         ((evenp power) (let ((half (expt base (ash power -1)))) (* half half)))
         (t (* base (expt base (- power 1))))))
 
@@ -550,9 +647,19 @@ even, and the remainder."
 
 (defun float (number &optional prototype) (%double number))
 (defun sqrt (number)
-  (if (minusp number)
-      (error "Complex numbers are not supported in the proof of concept:" (list 'sqrt number))
-      (%double-sqrt (%double number))))
+  "The principal square root of NUMBER: a complex for a negative real."
+  (cond ((complexp number) (%complex-sqrt number))
+        ((minusp number) (complex 0 (%double-sqrt (%double (- number)))))
+        (t (%double-sqrt (%double number)))))
+
+;;; The magnitude of the complex Z, scaled by its larger part so that squaring
+;;; neither overflows nor underflows.
+(defun %complex-abs (z)
+  (let* ((x (abs (%double (realpart z)))) (y (abs (%double (imagpart z)))) (larger (max x y)))
+    (if (zerop larger)
+        larger
+        (let ((a (/ x larger)) (b (/ y larger)))
+          (* larger (%double-sqrt (+ (* a a) (* b b))))))))
 
 ;;; The decimal digits of the integer N, most significant first.
 (defun %decimal-digits (n)

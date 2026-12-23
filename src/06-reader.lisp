@@ -3,13 +3,13 @@
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
-;;;; The reader reads the standard syntax, with the readtable case :UPCASE:
-;;;; lists and dotted lists, quote, backquote (without nesting), strings,
-;;;; integers and ratios in *READ-BASE* and in the radixes of #X, #O and #B, decimal floats
-;;;; (read as double floats), symbols with package prefixes and escapes,
-;;;; comments, and the dispatching macros #', #\, #(, #|, #:, #., #+ and #-.
-;;;; Complex numbers, arrays of other ranks and readtables are not yet part of
-;;;; Core.
+;;;; The reader reads through the current readtable, *READTABLE*, whose case
+;;;; it applies. The standard readtable gives the standard syntax: lists and
+;;;; dotted lists, quote, backquote (without nesting), strings, integers and
+;;;; ratios in *READ-BASE*, decimal floats (read as double floats), symbols
+;;;; with package prefixes and escapes, comments, and the dispatching macros
+;;;; #', #\, #(, #*, #|, #:, #., #A, #B, #C, #O, #R, #S, #X, #=, ##, #+ and #-;
+;;;; 13-files.lisp adds #P.
 ;;;;
 ;;;; Input is read from the standard input, decoded as UTF-8, through the
 ;;;; buffer of the seed, or from a string. The last form of this file makes
@@ -53,12 +53,26 @@
 (defun %reader-peek-code ()
   (let ((code (%reader-next-code))) (%reader-unread-code code) code))
 
-;;; U+FEFF, the byte-order mark that begins files written by some programs of
-;;; Windows, is read as whitespace.
-(defun %whitespace-code-p (code) (member code '(32 9 10 13 12 65279)))
-(defun %terminating-code-p (code) (member code '(40 41 39 96 44 34 59)))
+;;; The syntax of a character is its entry in the current readtable (see
+;;; Readtables, below): a list of its syntax type, :WHITESPACE, :TERMINATING,
+;;; :NON-TERMINATING, :SINGLE-ESCAPE or :MULTIPLE-ESCAPE; for a macro
+;;; character, its function, of a stream and the character; the function of
+;;; Core that reads its syntax, of the code of the character, or NIL; and for a
+;;; dispatching macro character, its table of dispatch functions. A character
+;;; without an entry is a constituent.
+(defvar *readtable*)
+
+(defun %syntax-entry (code)
+  (cond ((< code 0) nil)
+        ((< code 128) (svref (%structure-ref *readtable* 1) code))
+        (t (gethash code (%structure-ref *readtable* 2)))))
+(defun %syntax-type (code)
+  (let ((entry (%syntax-entry code))) (if entry (car entry) :constituent)))
+
+(defun %whitespace-code-p (code) (eq (%syntax-type code) :whitespace))
+(defun %terminating-code-p (code) (eq (%syntax-type code) :terminating))
 (defun %delimiter-code-p (code)
-  (or (= code -1) (%whitespace-code-p code) (%terminating-code-p code)))
+  (or (= code -1) (member (%syntax-type code) '(:whitespace :terminating))))
 
 (defun %reader-error (message &optional object)
   (error (concatenate 'string "Reader error: " message) object))
@@ -85,20 +99,22 @@
 ;;; source.
 (defun %read-object (eof)
   (let ((code (%reader-next-code)))
-    (cond ((= code -1) eof)
-          ((%whitespace-code-p code) (%read-object eof))
-          ((= code 59) (%skip-to-line-end) *nothing-marker*)
-          ((= code 40) (%read-list))
-          ((= code 41) *close-marker*)
-          ((= code 39) (list 'quote (%read-required)))
-          ((= code 96) (list 'quasiquote (%read-required)))
-          ((= code 44)
-           (if (= (%reader-peek-code) 64)
-               (progn (%reader-next-code) (list 'unquote-splicing (%read-required)))
-               (list 'unquote (%read-required))))
-          ((= code 34) (%read-string))
-          ((= code 35) (%read-dispatch))
-          (t (%reader-unread-code code) (%read-token-object)))))
+    (if (= code -1)
+        eof
+        (let ((entry (%syntax-entry code)))
+          (case (if entry (car entry) :constituent)
+            ((:whitespace) (%read-object eof))
+            ((:terminating :non-terminating)
+             (cond ((fourth entry) (%read-dispatch (fourth entry)))
+                   ((third entry) (funcall (third entry) code))
+                   (t (%call-reader-macro (second entry) *reader-source* (code-char code)))))
+            (t (%reader-unread-code code) (%read-token-object)))))))
+
+;;; The object that the reader macro FUNCTION reads, or the marker of nothing
+;;; when it returns no values.
+(defun %call-reader-macro (function &rest arguments)
+  (let ((values (multiple-value-list (apply function arguments))))
+    (if values (car values) *nothing-marker*)))
 
 ;;; Reads an object, skipping comments; signals an error at the end of input.
 (defun %read-required ()
@@ -125,12 +141,17 @@
                        (push nil items)))
                   (t (push object items)))))))
 
-(defun %read-string ()
+;;; Reads a string, which ends at the character of code END, the one that
+;;; began it; a single escape character escapes the next (CLHS 2.4.5).
+(defun %read-string (end)
   (let ((codes nil))
     (loop (let ((code (%reader-next-code)))
             (cond ((= code -1) (%reader-error "end of input in a string"))
-                  ((= code 34) (return (map 'string #'code-char (nreverse codes))))
-                  ((= code 92) (push (%reader-next-code) codes))
+                  ((= code end) (return (map 'string #'code-char (nreverse codes))))
+                  ((eq (%syntax-type code) :single-escape)
+                   (let ((next (%reader-next-code)))
+                     (when (= next -1) (%reader-error "end of input in a string"))
+                     (push next codes)))
                   (t (push code codes)))))))
 
 ;;; Tokens
@@ -139,25 +160,53 @@
 ;;; whether any character was escaped. The first character may be given.
 (defun %read-token ()
   (let ((characters nil) (escaped nil))
-    (loop (let ((code (%reader-next-code)))
-            (cond ((%delimiter-code-p code)
+    (loop (let* ((code (%reader-next-code))
+                 (type (if (= code -1) :end (%syntax-type code))))
+            (cond ((member type '(:end :whitespace :terminating))
                    ;; Whitespace that ends a token is consumed with it.
-                   (unless (%whitespace-code-p code) (%reader-unread-code code))
+                   (unless (eq type :whitespace) (%reader-unread-code code))
                    (return (values (nreverse characters) escaped)))
-                  ((= code 92)
+                  ((eq type :single-escape)
                    (setq escaped t)
-                   (push (cons (%reader-next-code) t) characters))
-                  ((= code 124)
+                   (let ((next (%reader-next-code)))
+                     (when (= next -1) (%reader-error "end of input after a single escape"))
+                     (push (cons next t) characters)))
+                  ((eq type :multiple-escape)
                    (setq escaped t)
                    (loop (let ((code (%reader-next-code)))
                            (cond ((= code -1) (%reader-error "end of input in a symbol"))
-                                 ((= code 124) (return))
-                                 ((= code 92) (push (cons (%reader-next-code) t) characters))
+                                 ((eq (%syntax-type code) :multiple-escape) (return))
+                                 ((eq (%syntax-type code) :single-escape)
+                                  (push (cons (%reader-next-code) t) characters))
                                  (t (push (cons code t) characters))))))
                   (t (push (cons code nil) characters)))))))
 
-(defun %token-string (characters)
-  (map 'string (lambda (c) (if (cdr c) (code-char (car c)) (char-upcase (code-char (car c)))))
+;;; The case in which the unescaped letters of the token CHARACTERS are read:
+;;; the readtable case, except that :INVERT preserves the case of a token whose
+;;; unescaped letters are not all of one case (CLHS 23.1.2).
+(defun %token-case-mode (characters)
+  (let ((case (if (boundp '*readtable*) (%structure-ref *readtable* 0) :upcase)))
+    (if (eq case :invert)
+        (let ((upper nil) (lower nil))
+          (dolist (c characters)
+            (unless (cdr c)
+              (let ((character (code-char (car c))))
+                (when (upper-case-p character) (setq upper t))
+                (when (lower-case-p character) (setq lower t)))))
+          (if (and upper lower) :preserve :invert))
+        case)))
+
+(defun %token-string (characters &optional (mode (%token-case-mode characters)))
+  (map 'string
+       (lambda (c)
+         (let ((character (code-char (car c))))
+           (if (cdr c)
+               character
+               (case mode
+                 ((:upcase) (char-upcase character))
+                 ((:downcase) (char-downcase character))
+                 ((:invert) (if (upper-case-p character) (char-downcase character) (char-upcase character)))
+                 (t character)))))
        characters))
 
 (defun %read-token-object ()
@@ -171,15 +220,16 @@
 
 ;;; The symbol of a token, with its package prefix.
 (defun %token-symbol (characters)
-  (let ((colon (position-if (lambda (c) (and (= (car c) 58) (not (cdr c)))) characters)))
-    (cond ((null colon) (values (intern (%token-string characters) *package*)))
-          ((= colon 0) (values (intern (%token-string (cdr characters)) *keyword-package*)))
-          (t (let* ((package-name (%token-string (subseq characters 0 colon)))
+  (let ((mode (%token-case-mode characters))
+        (colon (position-if (lambda (c) (and (= (car c) 58) (not (cdr c)))) characters)))
+    (cond ((null colon) (values (intern (%token-string characters mode) *package*)))
+          ((= colon 0) (values (intern (%token-string (cdr characters) mode) *keyword-package*)))
+          (t (let* ((package-name (%token-string (subseq characters 0 colon) mode))
                     (package (or (find-package package-name)
                                  (%reader-error "no package named" package-name)))
                     (internal (and (< (+ colon 1) (length characters))
                                    (= (car (nth (+ colon 1) characters)) 58)))
-                    (name (%token-string (nthcdr (if internal (+ colon 2) (+ colon 1)) characters))))
+                    (name (%token-string (nthcdr (if internal (+ colon 2) (+ colon 1)) characters) mode)))
                (if internal
                    (values (intern name package))
                    (multiple-value-bind (symbol status) (find-symbol name package)
@@ -323,10 +373,6 @@ the sign."
 (defun %read-feature-expression ()
   (let ((*package* *keyword-package*) (*read-suppress* nil)) (%read-required)))
 
-;;; Further dispatching macros: pairs of a character, in upper case, and a
-;;; function of the numeric argument.
-(defvar *extra-dispatch-macros* nil)
-
 ;;; Reads the object of the dispatching macro CHARACTER while *READ-SUPPRESS* is
 ;;; true, and returns NIL: #\\ reads a character, even a delimiter, and the rest
 ;;; of a token; #* reads a token; ## is complete; the other
@@ -342,49 +388,371 @@ the sign."
         ((char= character #\() (%read-list) nil)
         (t (%read-required) nil)))
 
-(defun %read-dispatch ()
+;;; Reads a dispatching macro: an optional decimal argument, a sub-character,
+;;; and the syntax of the function TABLE gives that sub-character, in upper
+;;; case. An entry of TABLE is a list of its function, of a stream, the
+;;; sub-character and the argument; the function of Core that reads its
+;;; syntax, of the argument, or NIL; and whether that function reads its
+;;; syntax itself while *READ-SUPPRESS* is true.
+(defun %read-dispatch (table)
   (let ((code (%reader-next-code)) (argument nil))
     (loop (let ((weight (and (>= code 48) (<= code 57) (- code 48))))
             (unless weight (return))
             (setq argument (+ (* 10 (or argument 0)) weight))
             (setq code (%reader-next-code))))
-    (let ((character (char-upcase (code-char code))))
-      (cond ((and *read-suppress* (not (member character '(#\| #\+ #\-))))
-             (%read-suppressed-dispatch character))
-            ((char= character #\') (list 'function (%read-required)))
-            ((char= character #\\) (%read-character-literal))
-            ((char= character #\() (coerce (%read-list) 'vector))
-            ((char= character #\|) (%skip-block-comment) *nothing-marker*)
-            ((char= character #\:)
-             (multiple-value-bind (characters escaped) (%read-token)
-               (make-symbol (%token-string characters))))
-            ((char= character #\.)
-             (if *read-eval*
-                 (eval-compiled (%read-required))
-                 (%reader-error "*READ-EVAL* is false")))
-            ((member character '(#\X #\O #\B))
-             (let ((radix (cdr (assoc character '((#\X . 16) (#\O . 8) (#\B . 2))))))
-               (multiple-value-bind (characters escaped) (%read-token)
-                 (or (%parse-number (%token-string characters) radix)
-                     (%reader-error "not a number in the radix" radix)))))
-            ((member character '(#\+ #\-))
-             ;; The feature expression is read as keywords, and a form that is
-             ;; skipped is read with *READ-SUPPRESS* true (CLHS 2.4.8.17).
-             ;; Within a skipped form both are read suppressed.
+    (when (= code -1) (%reader-error "end of input in a dispatching macro"))
+    (let* ((character (code-char code))
+           (entry (gethash (char-upcase character) table)))
+      (cond ((null entry)
              (if *read-suppress*
-                 (progn (%read-required) (%read-required) *nothing-marker*)
-                 (let ((feature (%read-feature-expression)))
-                   (if (eq (not (%feature-true-p feature)) (char= character #\+))
-                       (let ((*read-suppress* t)) (%read-required) *nothing-marker*)
-                       (%read-required)))))
-            (t (let ((function (cdr (assoc character *extra-dispatch-macros*))))
-                 (if function
-                     (funcall function argument)
-                     (%reader-error "unsupported dispatching macro character" character))))))))
+                 (%read-suppressed-dispatch (char-upcase character))
+                 (%reader-error "unsupported dispatching macro character" character)))
+            ((second entry)
+             (if (and *read-suppress* (not (third entry)))
+                 (%read-suppressed-dispatch (char-upcase character))
+                 (funcall (second entry) argument)))
+            (t (%call-reader-macro (first entry) *reader-source* character argument))))))
+
+(defun %read-bit-vector (argument)
+  "#*: a bit vector; with an argument N, of N bits, the last repeated (CLHS
+2.4.8.4)."
+  (let* ((text (if (%delimiter-code-p (%reader-peek-code)) "" (%token-string (%read-token))))
+         (count (length text)))
+    (unless (every (lambda (c) (member c '(#\0 #\1))) text)
+      (%reader-error "#* requires bits" text))
+    (when (and argument (or (> count argument) (and (> argument 0) (= count 0))))
+      (%reader-error "#* has the wrong number of bits for its argument" argument))
+    (let ((bits (make-array (or argument count) :element-type 'bit)))
+      (dotimes (i (length bits) bits)
+        (setf (aref bits i) (if (char= (char text (min i (- count 1))) #\1) 1 0))))))
+
+(defun %read-array (argument)
+  "#nA: an array of rank N from nested sequences (CLHS 2.4.8.12)."
+  (unless argument (%reader-error "#A requires a rank" argument))
+  (let* ((contents (%read-required))
+         (dimensions (let ((dimensions nil) (level contents))
+                       (dotimes (i argument (nreverse dimensions))
+                         (unless (or (listp level) (vectorp level))
+                           (%reader-error "#A contents do not have the rank" argument))
+                         (push (length level) dimensions)
+                         (setq level (if (plusp (length level)) (elt level 0) nil))))))
+    (make-array dimensions :initial-contents contents)))
+
+(defun %read-complex (argument)
+  "#C: a list of two reals, the real and imaginary parts (CLHS 2.4.8.11)."
+  (let ((parts (%read-required)))
+    (unless (and (consp parts) (consp (cdr parts)) (null (cddr parts))
+                 (realp (car parts)) (realp (cadr parts)))
+      (%reader-error "#C requires a list of two reals" parts))
+    (complex (car parts) (cadr parts))))
+
+(defun %read-in-radix (radix)
+  "A rational in RADIX, from 2 to 36 (CLHS 2.4.8.7 to 2.4.8.10)."
+  (unless (and (integerp radix) (<= 2 radix 36)) (%reader-error "the radix is not from 2 to 36" radix))
+  (multiple-value-bind (characters escaped) (%read-token)
+    (let ((number (and (not escaped) (%parse-number (%token-string characters) radix))))
+      (unless (rationalp number) (%reader-error "not a rational in the radix" radix))
+      number)))
+
+(defun %read-feature-conditional (plus)
+  "#+ when PLUS, #-: the next object when the feature expression is true for
+#+, false for #-, and otherwise nothing. The feature expression is read as
+keywords, and a form that is skipped is read with *READ-SUPPRESS* true (CLHS
+2.4.8.17). Within a skipped form both are read suppressed."
+  (if *read-suppress*
+      (progn (%read-required) (%read-required) *nothing-marker*)
+      (let ((feature (%read-feature-expression)))
+        (if (eq (not (%feature-true-p feature)) plus)
+            (let ((*read-suppress* t)) (%read-required) *nothing-marker*)
+            (%read-required)))))
+
+;;; Labels: #n= and #n# (CLHS 2.4.8.15, 2.4.8.16). *READ-LABELS* holds the
+;;; labels of the outermost call of the reader, an alist from the numbers of
+;;; labels to the objects they label, or to their placeholders while the
+;;; objects are read.
+(defvar *read-labels* nil)
+
+(defun %read-label-definition (argument)
+  (unless argument (%reader-error "#= requires a label" argument))
+  (when (assoc argument *read-labels*) (%reader-error "the label is already defined" argument))
+  (let* ((placeholder (list '%label-placeholder argument))
+         (entry (cons argument placeholder)))
+    (push entry *read-labels*)
+    (let ((object (%read-required)))
+      (setf (cdr entry) object)
+      (%replace-placeholder object placeholder object nil))))
+
+(defun %read-label-reference (argument)
+  (let ((entry (assoc argument *read-labels*)))
+    (unless entry (%reader-error "the label is not defined" argument))
+    (cdr entry)))
+
+;;; Replaces PLACEHOLDER by OBJECT within TREE: in the cars and cdrs of conses
+;;; and the elements of arrays, each visited once; returns TREE, or OBJECT when
+;;; TREE is the placeholder.
+(defun %replace-placeholder (tree placeholder object visited)
+  (let ((visited (list visited)))
+    (labels ((walk (x)
+               (cond ((eq x placeholder) object)
+                     ((member x (car visited) :test #'eq) x)
+                     ((consp x)
+                      (push x (car visited))
+                      (setf (car x) (walk (car x)))
+                      (setf (cdr x) (walk (cdr x)))
+                      x)
+                     ((and (arrayp x) (not (stringp x)) (not (bit-vector-p x)))
+                      (push x (car visited))
+                      (dotimes (i (array-total-size x) x)
+                        (setf (row-major-aref x i) (walk (row-major-aref x i)))))
+                     (t x))))
+      (walk tree))))
+
+(defun %read-structure (argument)
+  "#S: a structure, made by the keyword constructor of the structure type its
+list names, with the slot names as keywords (CLHS 2.4.8.13)."
+  (let ((form (%read-required)))
+    (unless (and (consp form) (symbolp (car form)) (listp (cdr form)) (evenp (length (cdr form))))
+      (%reader-error "#S requires a structure type and slot values" form))
+    (let ((constructor (get (car form) '%keyword-constructor)))
+      (unless constructor (%reader-error "#S names no structure with a keyword constructor" (car form)))
+      (let ((arguments nil))
+        (do ((tail (cdr form) (cddr tail))) ((null tail))
+          (push (intern (string (car tail)) *keyword-package*) arguments)
+          (push (cadr tail) arguments))
+        (apply constructor (nreverse arguments))))))
+
+(defun %standard-dispatch-table ()
+  "The table of the standard dispatching macro character #."
+  (let ((table (make-hash-table)))
+    (flet ((add (character function &optional suppress-safe)
+             (setf (gethash character table)
+                   (list (%standard-dispatch-function function) function suppress-safe))))
+      (add #\' (lambda (argument) (list 'function (%read-required))))
+      (add #\\ (lambda (argument) (%read-character-literal)))
+      (add #\( (lambda (argument)
+                 (let ((elements (%read-list)))
+                   (if argument
+                       (let ((vector (make-array argument :initial-element (car (last elements)))))
+                         (when (> (length elements) argument)
+                           (%reader-error "more elements than the length of the vector" argument))
+                         (when (and (> argument 0) (null elements))
+                           (%reader-error "a vector with a length and no elements" argument))
+                         (let ((i 0)) (dolist (e elements vector) (setf (svref vector i) e) (setq i (+ i 1)))))
+                       (coerce elements 'simple-vector)))))
+      (add #\* #'%read-bit-vector)
+      (add #\A #'%read-array)
+      (add #\C #'%read-complex)
+      (add #\| (lambda (argument) (%skip-block-comment) *nothing-marker*) t)
+      (add #\: (lambda (argument)
+                 (multiple-value-bind (characters escaped) (%read-token)
+                   (make-symbol (%token-string characters)))))
+      (add #\. (lambda (argument)
+                 (if *read-eval*
+                     (eval-compiled (%read-required))
+                     (%reader-error "*READ-EVAL* is false"))))
+      (add #\B (lambda (argument) (%read-in-radix 2)))
+      (add #\O (lambda (argument) (%read-in-radix 8)))
+      (add #\X (lambda (argument) (%read-in-radix 16)))
+      (add #\R (lambda (argument) (%read-in-radix argument)))
+      (add #\+ (lambda (argument) (%read-feature-conditional t)) t)
+      (add #\- (lambda (argument) (%read-feature-conditional nil)) t)
+      (add #\S #'%read-structure)
+      (add #\= #'%read-label-definition)
+      (add #\# #'%read-label-reference))
+    table))
+
+;;; Readtables (CLHS 23.1.2). A readtable is a structure of type READTABLE: 0,
+;;; its case; 1, a simple vector of the syntax entries of the characters of
+;;; codes below 128; 2, a hash table of those of the other characters.
+
+(defun readtablep (object) (eq (%structure-type object) 'readtable))
+
+(defun %make-readtable ()
+  (let ((readtable (%make-structure 'readtable 3)))
+    (%structure-set readtable 0 :upcase)
+    (%structure-set readtable 1 (make-array 128 :initial-element nil))
+    (%structure-set readtable 2 (make-hash-table))
+    readtable))
+
+(defun %readtable-entry (readtable code)
+  (if (< code 128)
+      (svref (%structure-ref readtable 1) code)
+      (gethash code (%structure-ref readtable 2))))
+(defun %set-readtable-entry (readtable code entry)
+  (if (< code 128)
+      (setf (svref (%structure-ref readtable 1) code) entry)
+      (if entry
+          (setf (gethash code (%structure-ref readtable 2)) entry)
+          (remhash code (%structure-ref readtable 2))))
+  entry)
+
+(defun %copy-entry (entry)
+  "A copy of the syntax entry ENTRY, with a copy of its dispatch table."
+  (and entry
+       (list (first entry) (second entry) (third entry)
+             (and (fourth entry)
+                  (let ((table (make-hash-table)))
+                    (maphash (lambda (key value) (setf (gethash key table) value)) (fourth entry))
+                    table)))))
+
+;;; The function of a standard macro character, for GET-MACRO-CHARACTER: it
+;;; reads with the function of Core FUNCTION from STREAM, and returns no values
+;;; for a comment.
+(defun %standard-macro-function (function)
+  (lambda (stream character)
+    (let ((object (%with-reader-stream stream (lambda () (funcall function (char-code character))))))
+      (cond ((eq object *nothing-marker*) (values))
+            ((eq object *close-marker*) (%reader-error "an unmatched close parenthesis" character))
+            (t object)))))
+(defun %standard-dispatch-function (function)
+  (lambda (stream character argument)
+    (let ((object (%with-reader-stream stream (lambda () (funcall function argument)))))
+      (if (eq object *nothing-marker*) (values) object))))
+
+;;; Calls THUNK with the reader reading from STREAM, when that is not already
+;;; its source.
+(defun %with-reader-stream (stream thunk)
+  (if (or (eq stream *reader-source*) (null stream) (eq stream t))
+      (funcall thunk)
+      (let ((*reader-source* (%input-stream stream))) (funcall thunk))))
+
+(defun %make-standard-readtable ()
+  (let ((readtable (%make-readtable)))
+    (dolist (code '(9 10 12 13 32 65279))
+      (%set-readtable-entry readtable code (list :whitespace nil nil nil)))
+    (%set-readtable-entry readtable 92 (list :single-escape nil nil nil))
+    (%set-readtable-entry readtable 124 (list :multiple-escape nil nil nil))
+    (flet ((macro (code function)
+             (%set-readtable-entry readtable code
+                                   (list :terminating (%standard-macro-function function) function nil))))
+      (macro 40 (lambda (code) (%read-list)))
+      (macro 41 (lambda (code) *close-marker*))
+      (macro 39 (lambda (code) (list 'quote (%read-required))))
+      (macro 96 (lambda (code) (list 'quasiquote (%read-required))))
+      (macro 44 (lambda (code)
+                  (if (= (%reader-peek-code) 64)
+                      (progn (%reader-next-code) (list 'unquote-splicing (%read-required)))
+                      (list 'unquote (%read-required)))))
+      (macro 34 #'%read-string)
+      (macro 59 (lambda (code) (%skip-to-line-end) *nothing-marker*)))
+    (let ((table (%standard-dispatch-table)))
+      (%set-readtable-entry readtable 35
+                            (list :non-terminating (%dispatcher table) nil table)))
+    readtable))
+
+(defun %dispatcher (table)
+  "The function of a dispatching macro character whose table is TABLE."
+  (lambda (stream character)
+    (let ((object (%with-reader-stream stream (lambda () (%read-dispatch table)))))
+      (if (eq object *nothing-marker*) (values) object))))
+
+(defvar *standard-readtable* (%make-standard-readtable)
+  "The standard readtable, which is never modified (CLHS 2.1.1.2).")
+
+(defun %readtable-designator (readtable)
+  (cond ((null readtable) *standard-readtable*)
+        ((readtablep readtable) readtable)
+        (t (error 'type-error :datum readtable :expected-type '(or null readtable)))))
+
+(defun copy-readtable (&optional (from-readtable *readtable*) to-readtable)
+  "A copy of FROM-READTABLE, by default the current one, NIL for the standard
+readtable; copied into TO-READTABLE when it is given."
+  (let ((from (%readtable-designator from-readtable))
+        (to (or to-readtable (%make-readtable))))
+    (unless (readtablep to) (error 'type-error :datum to :expected-type 'readtable))
+    (%structure-set to 0 (%structure-ref from 0))
+    (dotimes (code 128)
+      (setf (svref (%structure-ref to 1) code) (%copy-entry (svref (%structure-ref from 1) code))))
+    (clrhash (%structure-ref to 2))
+    (maphash (lambda (code entry) (setf (gethash code (%structure-ref to 2)) (%copy-entry entry)))
+             (%structure-ref from 2))
+    to))
+
+(setq *readtable* (copy-readtable nil))
+
+(defun readtable-case (readtable)
+  "The case of READTABLE: :UPCASE, :DOWNCASE, :PRESERVE or :INVERT."
+  (unless (readtablep readtable) (error 'type-error :datum readtable :expected-type 'readtable))
+  (%structure-ref readtable 0))
+(defun %set-readtable-case (readtable case)
+  (unless (readtablep readtable) (error 'type-error :datum readtable :expected-type 'readtable))
+  (unless (member case '(:upcase :downcase :preserve :invert))
+    (error 'type-error :datum case :expected-type '(member :upcase :downcase :preserve :invert)))
+  (%structure-set readtable 0 case)
+  case)
+(%set-setf-expander 'readtable-case
+                    (lambda (arguments value) (list '%set-readtable-case (car arguments) value)))
+
+(defun %check-readtable (readtable)
+  (unless (readtablep readtable) (error 'type-error :datum readtable :expected-type 'readtable))
+  readtable)
+
+(defun set-syntax-from-char (to-char from-char &optional (to-readtable *readtable*) from-readtable)
+  "Gives TO-CHAR in TO-READTABLE the syntax of FROM-CHAR in FROM-READTABLE, by
+default the standard readtable; a dispatching macro character's table is
+copied with it."
+  (%set-readtable-entry (%check-readtable to-readtable) (char-code to-char)
+                        (%copy-entry (%readtable-entry (%readtable-designator from-readtable)
+                                                       (char-code from-char))))
+  t)
+
+(defun set-macro-character (char new-function &optional non-terminating-p (readtable *readtable*))
+  "Makes CHAR a macro character of READTABLE, read by NEW-FUNCTION."
+  (%set-readtable-entry (%check-readtable readtable) (char-code char)
+                        (list (if non-terminating-p :non-terminating :terminating)
+                              (if (symbolp new-function) (symbol-function new-function) new-function)
+                              nil nil))
+  t)
+
+(defun get-macro-character (char &optional (readtable *readtable*))
+  "The function of the macro character CHAR in READTABLE, and whether it is
+non-terminating; NIL and NIL when CHAR is not a macro character."
+  (let ((entry (%readtable-entry (%readtable-designator readtable) (char-code char))))
+    (if (and entry (member (first entry) '(:terminating :non-terminating)))
+        (values (second entry) (eq (first entry) :non-terminating))
+        (values nil nil))))
+
+(defun make-dispatch-macro-character (char &optional non-terminating-p (readtable *readtable*))
+  "Makes CHAR a dispatching macro character of READTABLE, with an empty table."
+  (let ((table (make-hash-table)))
+    (%set-readtable-entry (%check-readtable readtable) (char-code char)
+                          (list (if non-terminating-p :non-terminating :terminating)
+                                (%dispatcher table) nil table)))
+  t)
+
+(defun %dispatch-table (disp-char readtable)
+  (let ((entry (%readtable-entry readtable (char-code disp-char))))
+    (or (and entry (fourth entry))
+        (error "Not a dispatching macro character:" disp-char))))
+
+(defun set-dispatch-macro-character (disp-char sub-char new-function &optional (readtable *readtable*))
+  "Makes NEW-FUNCTION the function of SUB-CHAR after DISP-CHAR in READTABLE."
+  (when (digit-char-p sub-char) (error "A digit cannot be the sub-character of a dispatching macro:" sub-char))
+  (setf (gethash (char-upcase sub-char) (%dispatch-table disp-char (%check-readtable readtable)))
+        (list (if (symbolp new-function) (symbol-function new-function) new-function) nil nil))
+  t)
+
+(defun get-dispatch-macro-character (disp-char sub-char &optional (readtable *readtable*))
+  "The function of SUB-CHAR after DISP-CHAR in READTABLE, or NIL."
+  (let ((entry (gethash (char-upcase sub-char)
+                        (%dispatch-table disp-char (%readtable-designator readtable)))))
+    (and entry (not (digit-char-p sub-char)) (first entry))))
+
+(defun %add-standard-dispatch (character function)
+  "Adds the dispatching macro #CHARACTER, read by the function of Core
+FUNCTION of the argument, to the standard readtable and the current one."
+  (dolist (readtable (list *standard-readtable* *readtable*))
+    (setf (gethash character (%dispatch-table #\# readtable))
+          (list (%standard-dispatch-function function) function nil))))
 
 ;;; The reader of Core
 
-(defun %read-from-source (eof-error-p eof-value)
+(defun %read-from-source (eof-error-p eof-value &optional recursive-p)
+  (if recursive-p
+      (%read-from-source-1 eof-error-p eof-value)
+      (let ((*read-labels* nil)) (%read-from-source-1 eof-error-p eof-value))))
+
+(defun %read-from-source-1 (eof-error-p eof-value)
   (let ((eof (list :eof)))
     (loop (let ((object (%read-object eof)))
             (cond ((eq object eof)

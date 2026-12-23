@@ -93,6 +93,9 @@
 (defun terpri (&optional stream) (write-char #\Newline stream) nil)
 (defun fresh-line (&optional stream)
   (if (= (%structure-ref (%output-stream stream) 3) 0) nil (progn (terpri stream) t)))
+(defun %output-column (stream)
+  (let ((column (%structure-ref stream 3)))
+    (if (integerp column) column 0)))
 (defun write-line (string &optional stream &key (start 0) end)
   (write-string string stream :start start :end end) (terpri stream) string)
 (defun finish-output (&optional stream) nil)
@@ -281,7 +284,7 @@ it in place of a newline."
 (defun %stream-read (&optional stream (eof-error-p t) eof-value recursive-p)
   "Reads an object from STREAM."
   (let ((*reader-source* (%check-open (%input-stream stream))))
-    (%read-from-source eof-error-p eof-value)))
+    (%read-from-source eof-error-p eof-value recursive-p)))
 
 (defun read-preserving-whitespace (&optional stream (eof-error-p t) eof-value recursive-p)
   (%stream-read stream eof-error-p eof-value recursive-p))

@@ -91,6 +91,7 @@
 (defvar *print-case* :upcase)
 (defvar *print-level* nil)
 (defvar *print-length* nil)
+(defvar *print-array* t)
 (defvar *read-default-float-format* 'single-float)
 
 (defun %write-integer (integer base stream)
@@ -270,6 +271,26 @@
     (%output-object (aref vector i) stream (+ level 1)))
   (write-char #\) stream))
 
+;;; An array of a rank other than 1: #nA and its elements as nested lists.
+(defun %output-array (array stream level)
+  (let ((dimensions (array-dimensions array)) (index 0))
+    (write-char #\# stream)
+    (%write-integer (length dimensions) 10 stream)
+    (write-char #\A stream)
+    (if (null dimensions)
+        (progn (write-char #\Space stream) (%output-object (row-major-aref array 0) stream level))
+        (labels ((walk (dimensions level)
+                   (if (null dimensions)
+                       (progn (%output-object (row-major-aref array index) stream level)
+                              (setq index (+ index 1)))
+                       (progn
+                         (write-char #\( stream)
+                         (dotimes (i (car dimensions))
+                           (unless (= i 0) (write-char #\Space stream))
+                           (walk (cdr dimensions) (+ level 1)))
+                         (write-char #\) stream)))))
+          (walk dimensions level)))))
+
 ;;; Other objects print unreadably.
 (defun %write-unreadable (object stream)
   (write-string "#<" stream)
@@ -313,22 +334,33 @@
          (write-char #\/ stream)
          (%write-integer (denominator object) *print-base* stream))
         ((double-float-p object) (%write-double object stream))
+        ((complexp object)
+         (write-string "#C(" stream)
+         (%output-object (realpart object) stream level)
+         (write-char #\Space stream)
+         (%output-object (imagpart object) stream level)
+         (write-char #\) stream))
         ((symbolp object) (%write-symbol object stream))
         ((characterp object) (%write-character object stream))
         ((stringp object) (%write-string-object object stream))
         ((consp object) (%output-list object stream level))
+        ((and (arrayp object) (not *print-array*) (not *print-readably*)) (%write-unreadable object stream))
+        ((bit-vector-p object)
+         (write-string "#*" stream)
+         (dotimes (i (length object)) (write-char (if (eql (aref object i) 1) #\1 #\0) stream)))
         ((vectorp object) (%output-vector object stream level))
+        ((arrayp object) (%output-array object stream level))
         (t (%write-unreadable object stream)))
   object)
 
 (defun write (object &key (stream *standard-output*) (escape *print-escape*) (base *print-base*)
                           (radix *print-radix*) (readably *print-readably*) (pretty *print-pretty*)
                           (level *print-level*) (length *print-length*) (case *print-case*)
-                          (circle *print-circle*))
+                          (circle *print-circle*) (array *print-array*))
   "Prints OBJECT to STREAM under the printer variables given."
   (let ((*print-escape* escape) (*print-base* base) (*print-radix* radix)
         (*print-readably* readably) (*print-pretty* pretty) (*print-level* level)
-        (*print-length* length) (*print-case* case) (*print-circle* circle))
+        (*print-length* length) (*print-case* case) (*print-circle* circle) (*print-array* array))
     (%output-object object (%output-stream stream))))
 
 (defun prin1 (object &optional stream) (write object :stream stream :escape t))
@@ -341,9 +373,9 @@
 (defun prin1-to-string (object) (with-output-to-string (s) (prin1 object s)))
 (defun princ-to-string (object) (with-output-to-string (s) (princ object s)))
 
-;;; FORMAT: the directives ~A ~S ~D ~B ~O ~X ~C ~F ~% ~& ~| ~~, ~{ ~} with ~^,
-;;; ~[ ~; ~] with ~:[, and ~* , with numeric parameters for column widths and
-;;; the : and @ modifiers where they apply.
+;;; FORMAT: the directives ~A ~S ~D ~B ~O ~X ~C ~F ~P ~T ~% ~& ~| ~~, ~{ ~} with
+;;; ~^, ~[ ~; ~] with ~:[, ~( ~), and ~* with its : and @ forms, with numeric
+;;; parameters for column widths and the : and @ modifiers where they apply.
 
 (defun format (destination control &rest arguments)
   "Writes ARGUMENTS under the control string CONTROL to DESTINATION: a
@@ -374,9 +406,9 @@ stream, T for *STANDARD-OUTPUT*, or NIL for a new string."
     (loop (let ((tilde (position #\~ control :start index)))
             (unless tilde (error "Unmatched directive in" control))
             (multiple-value-bind (parameters colon at directive next) (%parse-directive control (+ tilde 1))
-              (cond ((member directive '(#\{ #\[)) (setq depth (+ depth 1)))
-                    ((and (= depth 0) (char= directive close)) (return (values tilde next)))
-                    ((member directive '(#\} #\])) (setq depth (- depth 1))))
+              (cond ((and (= depth 0) (char= directive close)) (return (values tilde next)))
+                    ((member directive '(#\{ #\[ #\()) (setq depth (+ depth 1)))
+                    ((member directive '(#\} #\] #\))) (setq depth (- depth 1))))
               (setq index next))))))
 
 (defun %pad (string width left stream)
@@ -385,9 +417,25 @@ stream, T for *STANDARD-OUTPUT*, or NIL for a new string."
     (write-string string stream)
     (when left (dotimes (i padding) (write-char #\Space stream)))))
 
-;;; Interprets CONTROL with ARGUMENTS; returns the arguments not used. Signals
-;;; :ESCAPE by throwing when ~^ finds no arguments left.
-(defun %format (stream control arguments)
+;;; The column at which STREAM writes next, when it is known; otherwise 0.
+(defun %output-column (stream)
+  (let ((column (%structure-ref stream 1)))
+    (if (integerp column) column 0)))
+
+;;; The text of a ~( directive, converted as its modifiers say (CLHS 22.3.8.1).
+(defun %convert-case (text colon at)
+  (cond ((and colon at) (string-upcase text))
+        (colon (string-capitalize text))
+        (at (let* ((text (string-downcase text))
+                   (first (position-if #'alpha-char-p text)))
+              (when first (setf (char text first) (char-upcase (char text first))))
+              text))
+        (t (string-downcase text))))
+
+;;; Interprets CONTROL with ARGUMENTS; returns the arguments not used. ALL is
+;;; the whole list of arguments of CONTROL, from which ~:* and ~@* count.
+;;; Signals :ESCAPE by throwing when ~^ finds no arguments left.
+(defun %format (stream control arguments &optional (all arguments))
   (let ((index 0) (length (length control)))
     (loop
       (when (>= index length) (return arguments))
@@ -421,9 +469,31 @@ stream, T for *STANDARD-OUTPUT*, or NIL for a new string."
             ((#\&) (fresh-line stream))
             ((#\|) (write-char (code-char 12) stream))
             ((#\~) (write-char #\~ stream))
-            ((#\*) (if colon
-                       (error "~:* is not supported in the proof of concept")
-                       (dotimes (i (or (car parameters) 1)) (pop arguments))))
+            ((#\*) (cond (at (setq arguments (nthcdr (or (car parameters) 0) all)))
+                         (colon (setq arguments (nthcdr (max 0 (- (length all) (length arguments)
+                                                                  (or (car parameters) 1)))
+                                                        all)))
+                         (t (dotimes (i (or (car parameters) 1)) (pop arguments)))))
+            ((#\P) (when colon
+                     (setq arguments (nthcdr (max 0 (- (length all) (length arguments) 1)) all)))
+                   (let ((plural (not (eql (pop arguments) 1))))
+                     (write-string (if at (if plural "ies" "y") (if plural "s" "")) stream)))
+            ((#\T) (let ((column (%output-column stream))
+                         (first (or (car parameters) 1))
+                         (increment (or (cadr parameters) 1)))
+                     (dotimes (i (if at
+                                     (let ((end (+ column first)))
+                                       (+ first (if (> increment 0) (mod (- end) increment) 0)))
+                                     (cond ((< column first) (- first column))
+                                           ((> increment 0) (- increment (mod (- column first) increment)))
+                                           (t 0))))
+                       (write-char #\Space stream))))
+            ((#\()
+             (multiple-value-bind (close after) (%matching-directive control next #\))
+               (let ((text (make-string-output-stream)))
+                 (setq arguments (%format text (subseq control next close) arguments all))
+                 (write-string (%convert-case (get-output-stream-string text) colon at) stream)
+                 (setq index after))))
             ((#\^) (when (null arguments) (throw '%format-escape arguments)))
             ((#\{)
              (multiple-value-bind (close after) (%matching-directive control next #\})
@@ -444,7 +514,7 @@ stream, T for *STANDARD-OUTPUT*, or NIL for a new string."
                                   (if (pop arguments) 1 0)
                                   (or (car parameters) (pop arguments)))))
                  (let ((clause (nth choice clauses)))
-                   (when clause (setq arguments (%format stream clause arguments))))
+                   (when clause (setq arguments (%format stream clause arguments all))))
                  (setq index after))))
             (t (error "Unsupported FORMAT directive:" directive))))))))
 
@@ -454,8 +524,8 @@ stream, T for *STANDARD-OUTPUT*, or NIL for a new string."
     (loop (let ((tilde (position #\~ text :start index)))
             (unless tilde (push (subseq text start) clauses) (return (nreverse clauses)))
             (multiple-value-bind (parameters colon at directive next) (%parse-directive text (+ tilde 1))
-              (cond ((member directive '(#\[ #\{)) (setq depth (+ depth 1)))
-                    ((member directive '(#\] #\})) (setq depth (- depth 1)))
+              (cond ((member directive '(#\[ #\{ #\()) (setq depth (+ depth 1)))
+                    ((member directive '(#\] #\} #\))) (setq depth (- depth 1)))
                     ((and (= depth 0) (char= directive #\;))
                      (push (subseq text start tilde) clauses)
                      (setq start next)))

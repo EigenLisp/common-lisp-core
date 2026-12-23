@@ -183,7 +183,7 @@
                  t)
                 (previous (funcall previous object stream))
                 (t nil)))))
-(push (cons #\P (lambda (argument) (pathname (%read-required)))) *extra-dispatch-macros*)
+(%add-standard-dispatch #\P (lambda (argument) (pathname (%read-required))))
 
 ;;; Files
 

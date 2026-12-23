@@ -24,7 +24,7 @@
 ;;;; instances by the forms of MAKE-LOAD-FORM. The form of a LOAD-TIME-VALUE
 ;;;; is compiled and called when the file is loaded.
 
-(defconstant +fasl-version+ 1 "The version of the format of FASL files.")
+(defconstant +fasl-version+ 2 "The version of the format of FASL files.")
 (defvar *fasl-type* "fasl" "The type of the pathnames of compiled files.")
 
 ;;; The operations of a FASL.
@@ -49,6 +49,8 @@
 (defconstant +fasl-load-time-value+ 18)
 (defconstant +fasl-top-level+ 19)
 (defconstant +fasl-end+ 20)
+(defconstant +fasl-complex+ 21)
+(defconstant +fasl-array+ 22)
 
 (defvar *%fasl-key* nil "The key of the instruction set of the VLM, once computed.")
 
@@ -151,11 +153,26 @@ by SLOT-NAMES, by default all, to their values in OBJECT."
            (%fasl-octet +fasl-ratio+)
            (%fasl-write (numerator object))
            (%fasl-write (denominator object)))
+          ((complexp object)
+           (%fasl-octet +fasl-complex+)
+           (%fasl-write (realpart object))
+           (%fasl-write (imagpart object)))
           ((double-float-p object)
            (%fasl-octet +fasl-double+)
            (%fasl-unsigned (%double-high-bits object))
            (%fasl-unsigned (%double-low-bits object)))
           ((characterp object) (%fasl-octet +fasl-character+) (%fasl-unsigned (char-code object)))
+          ((and (arrayp object) (or (%array-header-p object) (simple-bit-vector-p object)))
+           ;; An array other than a simple vector, string or vector of octets:
+           ;; its element type, dimensions, fill pointer and adjustability,
+           ;; then its elements in row-major order (CLHS 3.2.4.2.2).
+           (%fasl-octet +fasl-array+)
+           (%fasl-write (array-element-type object))
+           (%fasl-write (array-dimensions object))
+           (%fasl-write (and (array-has-fill-pointer-p object) (fill-pointer object)))
+           (%fasl-write (adjustable-array-p object))
+           (%fasl-register object)
+           (dotimes (index (array-total-size object)) (%fasl-write (row-major-aref object index))))
           ((stringp object) (%fasl-register object) (%fasl-octet +fasl-string+) (%fasl-text object))
           ((symbolp object)
            (%fasl-register object)
@@ -274,6 +291,14 @@ OBJECT itself."
              (if negative (- value) value)))
       ((4) (let ((numerator (%fasl-read))) (/ numerator (%fasl-read))))
       ((5) (let ((high (%fasl-read-unsigned))) (%double-from-bits high (%fasl-read-unsigned))))
+      ((21) (let ((real (%fasl-read))) (complex real (%fasl-read))))
+      ((22) (let* ((element-type (%fasl-read)) (dimensions (%fasl-read))
+                   (fill-pointer (%fasl-read)) (adjustable (%fasl-read))
+                   (array (make-array dimensions :element-type element-type
+                                                 :fill-pointer fill-pointer :adjustable adjustable)))
+              (%fasl-note array)
+              (dotimes (index (array-total-size array) array)
+                (setf (row-major-aref array index) (%fasl-read)))))
       ((6) (code-char (%fasl-read-unsigned)))
       ((7) (let ((string (make-string (%fasl-read-unsigned))))
              (%fasl-note string)

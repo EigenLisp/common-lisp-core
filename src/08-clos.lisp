@@ -33,6 +33,16 @@
 (defun %class-slots (class) (%structure-ref class 3))
 (defun %class-default-initargs (class) (%structure-ref class 4))
 (defun %built-in-class-p (class) (%structure-ref class 5))
+(defun %metaclass-name (class)
+  "The name of the class of CLASS: BUILT-IN-CLASS, STRUCTURE-CLASS or
+STANDARD-CLASS."
+  (cond ((eq (class-name class) 'standard-object) 'standard-class)
+        ((eq (class-name class) 'structure-object) 'structure-class)
+        ((%built-in-class-p class) 'built-in-class)
+        ((and (find-class 'structure-object nil)
+              (member (find-class 'structure-object) (class-precedence-list class)))
+         'structure-class)
+        (t 'standard-class)))
 
 (defun find-class (name &optional (errorp t) environment)
   "The class named NAME; NIL or an error when there is none."
@@ -116,12 +126,14 @@
 
 (%define-built-in-class 't nil)
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
-                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class t)
-                 (generic-function function) (method t)
+                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
+                 (generic-function function) (standard-generic-function generic-function) (method t)
+                 (standard-method method) (pathname t) (logical-pathname pathname) (random-state t)
+                 (built-in-class class) (standard-class class) (structure-class class)
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
-                 (float real) (double-float float)
+                 (float real) (double-float float) (complex number)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
-                 (keyword symbol) (simple-vector vector) (string vector)))
+                 (keyword symbol) (simple-vector vector) (string vector) (bit-vector vector)))
   (%define-built-in-class (first entry) (rest entry)))
 
 ;;; Instances
@@ -136,6 +148,7 @@
          ((fixnump object) 'fixnum)
          ((bignump object) 'bignum)
          ((ratiop object) 'ratio)
+         ((complexp object) 'complex)
          ((double-float-p object) 'double-float)
          ((characterp object) 'character)
          ((null object) 'null)
@@ -143,17 +156,25 @@
          ((symbolp object) 'symbol)
          ((consp object) 'cons)
          ((stringp object) 'string)
+         ((bit-vector-p object) 'bit-vector)
          ((simple-vector-p object) 'simple-vector)
          ((vectorp object) 'vector)
-         ((functionp object) (if (%generic-function-record object) 'generic-function 'function))
+         ((arrayp object) 'array)
+         ((functionp object) (if (%generic-function-record object) 'standard-generic-function 'function))
          ((hash-table-p object) 'hash-table)
+         ((readtablep object) 'readtable)
          ((packagep object) 'package)
          ((streamp object) 'stream)
-         ((%class-p object) 'class)
+         ((%class-p object) (%metaclass-name object))
+         ((eq (%structure-type object) 'method) 'standard-method)
+         ((eq (%structure-type object) 'pathname) 'pathname)
+         ((eq (%structure-type object) 'random-state) 'random-state)
          ((%structure-p object) 'structure-object)
          (t 't))))
 
 (defun %slot-index (instance name)
+  (unless (%instance-p instance)
+    (error "~S has no slot named ~S: it is not an instance of a class with slots." instance name))
   (let ((position (position name (%class-slots (%instance-class instance)) :key #'%slot-name)))
     (if position
         (+ position 1)
@@ -217,10 +238,15 @@
        (and (integerp object)
             (or (null arguments) (eq (car arguments) '*)
                 (let ((limit (ash 1 (- (car arguments) 1)))) (and (<= (- limit) object) (< object limit))))))
-      ((simple-array array simple-string base-string simple-base-string)
-       (if (member name '(simple-string base-string simple-base-string)) (stringp object) (vectorp object)))
+      ((array simple-array vector simple-vector string simple-string base-string simple-base-string
+        bit-vector simple-bit-vector)
+       (%array-type-p object name arguments))
       ((standard-char base-char) (characterp object))
-      ((complex) nil)
+      ((complex)
+       (and (complexp object)
+            (or (null arguments) (eq (car arguments) '*)
+                (let ((part (upgraded-complex-part-type (car arguments))))
+                  (and (typep (realpart object) part) (typep (imagpart object) part))))))
       ((compiled-function) (functionp object))
       (t (let ((expander (deftype-expander name)))
            (cond (expander (typep object (funcall expander (if (consp type) type (list type)) nil)))
@@ -228,6 +254,31 @@
                   (and (member (find-class name) (class-precedence-list (class-of object))) t))
                  ((eq (%structure-type object) name) t)
                  (t (error "Unknown type specifier:" type))))))))
+
+(defun %array-type-p (object name arguments)
+  "Whether OBJECT is of the array type NAME with ARGUMENTS: its element type,
+as upgraded, and its dimensions, or for the vector types its size."
+  (and (arrayp object)
+       (let ((simple (member name '(simple-array simple-vector simple-string simple-base-string
+                                    simple-bit-vector)))
+             (element (case name
+                        ((string simple-string base-string simple-base-string) 'character)
+                        ((bit-vector simple-bit-vector) 'bit)
+                        ((simple-vector) t)
+                        (t (if arguments (first arguments) '*))))
+             (dimensions (case name
+                           ((array simple-array) (if (cdr arguments) (second arguments) '*))
+                           ((vector) (list (if (cdr arguments) (second arguments) '*)))
+                           (t (list (if arguments (first arguments) '*))))))
+         (and (or (not simple) (%simple-array-p object))
+              (or (eq element '*) (equal (upgraded-array-element-type element) (array-element-type object)))
+              (%dimensions-match-p (array-dimensions object) dimensions)))))
+
+(defun %dimensions-match-p (actual specified)
+  (cond ((eq specified '*) t)
+        ((integerp specified) (= specified (length actual)))
+        (t (and (= (length actual) (length specified))
+                (every (lambda (a s) (or (eq s '*) (eql a s))) actual specified)))))
 
 (defun %in-range-p (number arguments)
   (let ((low (if arguments (first arguments) '*))
@@ -240,10 +291,21 @@
     (case name
       ((null) 'null)
       ((keyword) 'keyword)
-      ((string) (list 'simple-string (length object)))
-      ((simple-vector) (list 'simple-vector (length object)))
+      ((string vector bit-vector array simple-vector)
+       (if (%simple-array-p object)
+           (list 'simple-array (array-element-type object) (array-dimensions object))
+           (list 'and name (list 'not 'simple-array))))
       ((structure-object) (%structure-type object))
       (t name))))
+
+(defun upgraded-complex-part-type (typespec &optional environment)
+  "The type of the parts of the most specialized complex that can hold parts of
+TYPESPEC: DOUBLE-FLOAT for a float type, RATIONAL for a rational type, and
+REAL otherwise."
+  (let ((name (if (consp typespec) (car typespec) typespec)))
+    (cond ((member name '(float double-float single-float short-float long-float)) 'double-float)
+          ((member name '(rational integer ratio fixnum bignum bit mod signed-byte unsigned-byte)) 'rational)
+          (t 'real))))
 
 (defun subtypep (type-1 type-2 &optional environment)
   "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined;
@@ -298,7 +360,7 @@ behavior; any other ordinary function, macro or special operator of that name
 is an error (CLHS, DEFGENERIC and DEFMETHOD)."
   (or (gethash name *generic-functions*)
       (let ((existing (and (fboundp name) (%fdefinition name)))
-            (record (%make-structure 'generic-function 3)))
+            (record (%make-structure 'generic-function 5)))
         (when (and (symbolp name) (or (get name (quote macro-function)) (%special-form-p name)))
           (error "~S names a macro or a special operator, not a generic function." name))
         (when (and existing (not (%standard-name-p name)))
@@ -306,6 +368,8 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
         (%structure-set record 0 name)
         (%structure-set record 1 lambda-list)
         (%structure-set record 2 nil)
+        (%structure-set record 3 nil)
+        (%structure-set record 4 nil)
         (when existing
           (%add-method record (%make-method nil
                                             (make-list (%required-count lambda-list)
@@ -374,6 +438,10 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
 
 ;;; Standard method combination.
 (defun %dispatch (record arguments)
+  (if (%structure-ref record 3)
+      (%dispatch-combined record arguments)
+      (%dispatch-standard record arguments)))
+(defun %dispatch-standard (record arguments)
   (let* ((methods (%applicable-methods record arguments))
          (primaries (remove-if-not (lambda (m) (null (%method-qualifiers m))) methods))
          (befores (remove-if-not (lambda (m) (equal (%method-qualifiers m) '(:before))) methods))
@@ -444,9 +512,210 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
 
 (defmacro defgeneric (name lambda-list &rest options)
   `(progn (ensure-generic-function ',name :lambda-list ',lambda-list)
+          (%set-generic-function-combination ',name ',(cdr (assoc :method-combination options)))
           ,@(mapcar (lambda (option) `(defmethod ,name ,@(cdr option)))
                     (remove-if-not (lambda (option) (eq (car option) :method)) options))
           (%fdefinition ',name)))
+
+;;; Method combination (CLHS 7.6.6). A generic function whose record names a
+;;; method combination other than STANDARD, in slot 3, is called through its
+;;; effective method: the form that the function of the combination makes from
+;;; the applicable methods, compiled with CALL-METHOD and MAKE-METHOD and kept
+;;; for each list of applicable methods.
+
+(defvar *method-combinations* (make-hash-table :test 'eq)
+  "The method combinations: functions of a generic function, its applicable
+methods, most specific first, and the arguments of the combination, which
+return the effective method form.")
+
+(defun method-qualifiers (method)
+  "The qualifiers of METHOD."
+  (%method-qualifiers method))
+
+(defun %set-generic-function-combination (name combination)
+  (let ((record (gethash name *generic-functions*)))
+    (%structure-set record 3 (if (or (null combination) (eq (car combination) 'standard)) nil combination))
+    (%structure-set record 4 (make-hash-table :test 'equal))))
+
+(defun %generic-function-of-record (record)
+  (car (rassoc record *generic-function-records* :test #'eq)))
+
+(defun %dispatch-combined (record arguments)
+  (let* ((methods (%applicable-methods record arguments))
+         (cache (%structure-ref record 4))
+         (effective (or (gethash methods cache)
+                        (setf (gethash methods cache) (%effective-method-function record methods)))))
+    (funcall effective arguments)))
+
+(defun %effective-method-function (record methods)
+  (let* ((combination (%structure-ref record 3))
+         (function (or (gethash (car combination) *method-combinations*)
+                       (error "No method combination named ~S." (car combination))))
+         (form (funcall function (%generic-function-of-record record) methods (cdr combination))))
+    (compile nil `(lambda (%arguments)
+                    (macrolet ((call-method (method &optional next-methods)
+                                 (%call-method-form method next-methods)))
+                      ,form)))))
+
+(defun %call-method-form (method next-methods)
+  `(%call-method ,(%method-designator-form method) %arguments
+                 (list ,@(mapcar #'%method-designator-form next-methods))))
+
+(defun %method-designator-form (designator)
+  (if (and (consp designator) (eq (car designator) 'make-method))
+      `(%make-method nil nil (lambda (%arguments %next) ,(cadr designator)))
+      `',designator))
+
+(defun %qualifier-pattern-match-p (pattern qualifiers)
+  "Whether QUALIFIERS match PATTERN, in which * matches anything (CLHS
+DEFINE-METHOD-COMBINATION)."
+  (cond ((eq pattern '*) t)
+        ((and (null pattern) (null qualifiers)) t)
+        ((and (consp pattern) (consp qualifiers))
+         (and (or (eq (car pattern) '*) (equal (car pattern) (car qualifiers)))
+              (%qualifier-pattern-match-p (cdr pattern) (cdr qualifiers))))
+        (t nil)))
+
+;;; The methods of METHODS in each group of GROUPS, a list of pairs of a list
+;;; of qualifier patterns or a predicate, and the options :ORDER and :REQUIRED
+;;; with their values; each method goes to the first group it matches.
+(defun %method-groups (methods groups name)
+  (let ((result (make-list (length groups))))
+    (dolist (method methods)
+      (let ((index (position-if (lambda (group)
+                                  (let ((test (car group)))
+                                    (if (functionp test)
+                                        (funcall test (%method-qualifiers method))
+                                        (some (lambda (pattern)
+                                                (%qualifier-pattern-match-p pattern (%method-qualifiers method)))
+                                              test))))
+                                groups)))
+        (unless index
+          (error "The method with the qualifiers ~S matches no group of the method combination ~S."
+                 (%method-qualifiers method) name))
+        (push method (nth index result))))
+    (mapcar (lambda (members group)
+              (let ((members (nreverse members)) (options (cdr group)))
+                (when (and (getf options :required) (null members))
+                  (error "The method combination ~S requires a method in each of its required groups." name))
+                (if (eq (getf options :order :most-specific-first) :most-specific-last)
+                    (reverse members)
+                    members)))
+            result groups)))
+
+(defun %define-method-combination (name function)
+  (setf (gethash name *method-combinations*) function)
+  name)
+
+(defmacro define-method-combination (name &rest arguments)
+  "Defines the method combination NAME, in its short form, with options, or in
+its long form, with a lambda list and method group specifiers (CLHS,
+DEFINE-METHOD-COMBINATION)."
+  (if (or (null arguments) (keywordp (car arguments)))
+      (%short-method-combination name arguments)
+      (%long-method-combination name (first arguments) (second arguments) (cddr arguments))))
+
+(defun %short-method-combination (name options)
+  `(%define-method-combination
+    ',name
+    (lambda (generic-function methods arguments)
+      (%short-combination-form ',name ',(getf options :operator name)
+                               ',(getf options :identity-with-one-argument) methods arguments))))
+
+(defun %short-combination-form (name operator identity methods arguments)
+  "The effective method form of the short-form combination NAME: OPERATOR of
+the primary methods, which have the qualifier NAME, within the :AROUND methods."
+  (let* ((order (if arguments (car arguments) :most-specific-first))
+         (groups (%method-groups methods (list (list (list '(:around))) (list (list (list name)))) name))
+         (arounds (first groups))
+         (primaries (if (eq order :most-specific-last) (reverse (second groups)) (second groups))))
+    (when (null primaries)
+      (error "No primary method of the method combination ~S." name))
+    (let ((form (if (and identity (null (cdr primaries)))
+                    (list 'call-method (car primaries))
+                    (cons operator (mapcar (lambda (method) (list 'call-method method)) primaries)))))
+      (if arounds
+          (list 'call-method (car arounds) (append (cdr arounds) (list (list 'make-method form))))
+          form))))
+
+(defun %long-method-combination (name lambda-list groups body)
+  (let ((arguments-option nil) (generic-function-option nil))
+    (loop (cond ((and (consp (car body)) (eq (car (car body)) :arguments))
+                 (setq arguments-option (cdr (pop body))))
+                ((and (consp (car body)) (eq (car (car body)) :generic-function))
+                 (setq generic-function-option (cadr (pop body))))
+                (t (return))))
+    (let ((group-variables (mapcar #'car groups))
+          (group-tests (mapcar (lambda (group)
+                                 (let ((items (cdr group)) (tests nil))
+                                   (loop (when (or (null items) (keywordp (car items))) (return))
+                                         (push (pop items) tests))
+                                   (setq tests (nreverse tests))
+                                   (let ((options nil))
+                                     (do ((tail items (cddr tail))) ((null tail))
+                                       (push (list 'quote (car tail)) options)
+                                       (push (cadr tail) options))
+                                     `(list ,(if (and (= (length tests) 1) (car tests) (symbolp (car tests))
+                                                      (not (eq (car tests) '*)))
+                                                 (list 'function (car tests))
+                                                 (list 'quote tests))
+                                            ,@(nreverse options)))))
+                               groups)))
+      `(%define-method-combination
+        ',name
+        (lambda (%generic-function %methods %options)
+          (declare (ignorable %generic-function))
+          (apply (lambda ,lambda-list
+                   (destructuring-bind ,group-variables
+                       (%method-groups %methods (list ,@group-tests) ',name)
+                     (let (,@(when generic-function-option `((,generic-function-option %generic-function))))
+                       ,(if arguments-option
+                            `(list 'apply
+                                   (list 'lambda ',(%arguments-lambda-list arguments-option)
+                                         (let () ,@body))
+                                   '%arguments)
+                            `(let () ,@body)))))
+                 %options))))))
+
+(defun %arguments-lambda-list (lambda-list)
+  "LAMBDA-LIST of the :ARGUMENTS option, which ignores arguments beyond those
+it names."
+  (if (intersection lambda-list '(&rest &key &body))
+      lambda-list
+      (append lambda-list (list '&rest (gensym "IGNORE")))))
+
+(define-method-combination + :identity-with-one-argument t)
+(define-method-combination and :identity-with-one-argument t)
+(define-method-combination append :identity-with-one-argument nil)
+(define-method-combination list :identity-with-one-argument nil)
+(define-method-combination max :identity-with-one-argument t)
+(define-method-combination min :identity-with-one-argument t)
+(define-method-combination nconc :identity-with-one-argument t)
+(define-method-combination or :identity-with-one-argument t)
+(define-method-combination progn :identity-with-one-argument t)
+
+;;; Methods by their qualifiers and specializers
+
+(defun find-method (generic-function qualifiers specializers &optional (errorp t))
+  "The method of GENERIC-FUNCTION with QUALIFIERS and SPECIALIZERS, classes or
+lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
+  (let ((record (%generic-function-record generic-function)))
+    (unless record (error 'type-error :datum generic-function :expected-type 'generic-function))
+    (or (find-if (lambda (method)
+                   (and (equal (%method-qualifiers method) qualifiers)
+                        (= (length (%method-specializers method)) (length specializers))
+                        (every (lambda (a b) (if (consp a) (and (consp b) (eql (cadr a) (cadr b))) (eq a b)))
+                               (%method-specializers method) specializers)))
+                 (%generic-function-methods record))
+        (and errorp (error "No method of ~S with the qualifiers ~S and the specializers ~S."
+                           (%structure-ref record 0) qualifiers specializers)))))
+
+(defun remove-method (generic-function method)
+  "Removes METHOD from GENERIC-FUNCTION; returns GENERIC-FUNCTION."
+  (let ((record (%generic-function-record generic-function)))
+    (%structure-set record 2 (remove method (%generic-function-methods record)))
+    (when (%structure-ref record 4) (clrhash (%structure-ref record 4)))
+    generic-function))
 
 ;;; Classes
 
@@ -832,6 +1101,9 @@ their SETF expanders unless a slot is read-only."
          (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset))
        ,@(%structure-accessor-definitions name type slots layout conc-name)
        ,@(mapcar (lambda (constructor) (%structure-constructor name constructor slots make)) constructors)
+       ,@(let ((keyword-constructor (find-if (lambda (constructor) (null (cdr constructor))) constructors)))
+           (when (and keyword-constructor (null type))
+             (list `(setf (get ',name '%keyword-constructor) ',(first keyword-constructor)))))
        ,@(when predicate
            (list (case type
                    ((nil) `(defun ,predicate (object) (typep object ',name)))

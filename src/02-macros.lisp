@@ -24,15 +24,31 @@
 
 ;;; Symbols
 
-(defun boundp (symbol) (not (eq (%object-ref symbol 1) (%unbound))))
-(defun symbol-value (symbol) (%symbol-value symbol))
-(defun set (symbol value) (%set-symbol-value symbol value))
-(defun symbol-function (symbol) (%object-ref symbol 2))
-(defun fboundp (symbol)
-  (if (symbolp symbol)
-      (functionp (%object-ref symbol 2))
-      (functionp (get (cadr symbol) 'setf-function))))
-(defun symbol-name (symbol) (%object-ref symbol 0))
+;;; The functions below read and write the slots of symbols through unchecked
+;;; primitives, so they check their arguments first: a TYPE-ERROR, as the
+;;; standard requires, in place of a fault of the kernel.
+(defun %check-symbol (object)
+  (if (symbolp object) object (error 'type-error :datum object :expected-type 'symbol)))
+(defun %function-name-p (object)
+  "True when OBJECT is a function name: a symbol or a list (SETF symbol)."
+  (or (symbolp object)
+      (and (consp object) (eq (car object) 'setf) (consp (cdr object)) (symbolp (cadr object))
+           (null (cddr object)))))
+(defun %check-function-name (object)
+  (if (%function-name-p object)
+      object
+      (error 'type-error :datum object :expected-type '(or symbol (cons (eql setf) (cons symbol null))))))
+
+(defun boundp (symbol) (not (eq (%object-ref (%check-symbol symbol) 1) (%unbound))))
+(defun symbol-value (symbol) (%symbol-value (%check-symbol symbol)))
+(defun set (symbol value) (%set-symbol-value (%check-symbol symbol) value))
+(defun symbol-function (symbol) (%object-ref (%check-symbol symbol) 2))
+(defun fboundp (name)
+  (%check-function-name name)
+  (if (symbolp name)
+      (functionp (%object-ref name 2))
+      (functionp (get (cadr name) 'setf-function))))
+(defun symbol-name (symbol) (%object-ref (%check-symbol symbol) 0))
 (defun %set-setf-function (name function) (%put name 'setf-function function) function)
 (defun %setf-function (name)
   (let ((function (get name 'setf-function)))

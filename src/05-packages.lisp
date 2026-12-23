@@ -248,7 +248,7 @@
       (use-package use package)
       package)))
 
-(defun symbol-package (symbol) (%object-ref symbol 4))
+(defun symbol-package (symbol) (%object-ref (%check-symbol symbol) 4))
 (defun keywordp (object) (and (symbolp object) (eq (symbol-package object) *keyword-package*)))
 
 ;;; Returns the symbol named NAME accessible in PACKAGE, and its status.

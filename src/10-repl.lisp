@@ -101,9 +101,10 @@ or for (SETF NAME) a symbol made for it."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      ,@(mapcar (lambda (specifier) `(proclaim ',specifier)) declaration-specifiers)))
 
-(defun fdefinition (name) (or (%fdefinition name) (error 'undefined-function :name name)))
-(defun fmakunbound (name) (%set-fdefinition name nil) name)
-(defun makunbound (symbol) (%object-set symbol 1 (%unbound)) symbol)
+(defun fdefinition (name)
+  (or (%fdefinition (%check-function-name name)) (error 'undefined-function :name name)))
+(defun fmakunbound (name) (%set-fdefinition (%check-function-name name) nil) name)
+(defun makunbound (symbol) (%object-set (%check-symbol symbol) 1 (%unbound)) symbol)
 (defun lisp-implementation-type () "EigenLisp")
 (defun lisp-implementation-version () "0.1.0 (proof of concept)")
 (defun software-type () (if (%host-windows-p) "Windows" "Linux"))

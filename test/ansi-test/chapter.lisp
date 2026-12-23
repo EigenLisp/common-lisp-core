@@ -7,7 +7,8 @@
 ;;;; Each file is reported as it is loaded, LOADING, and each test as it starts
 ;;;; and ends, START then PASS or FAIL, so that a file or a test during which
 ;;;; the kernel stops is known. A test that fails is followed by REASON: the
-;;;; values RT reports that it returned, or what ended it.
+;;;; values RT reports that it returned, or what ended it, on one line, with
+;;;; control characters written as ^@ to ^_ and ^?.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
@@ -40,7 +41,12 @@ characters."
                  (write-char #\Space out)
                  (incf count))
                (setq space nil)
-               (write-char char out)
+               ;; A control character is written as a caret and the character
+               ;; 64 above it, as ^@ for NUL, so that the line stays text.
+               (let ((code (char-code char)))
+                 (if (or (< code 32) (= code 127))
+                     (progn (write-char #\^ out) (write-char (code-char (logxor code 64)) out))
+                     (write-char char out)))
                (incf count)))))
     (get-output-stream-string out)))
 

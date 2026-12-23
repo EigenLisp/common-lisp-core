@@ -38,11 +38,14 @@
 
 (defun %stream-kind (stream) (%structure-ref stream 0))
 (defun streamp (object) (eq (%structure-type object) 'stream))
-(defun input-stream-p (stream) (and (member (%structure-ref stream 2) '(:input :io)) t))
-(defun output-stream-p (stream) (and (member (%structure-ref stream 2) '(:output :io)) t))
-(defun open-stream-p (stream) (%structure-ref stream 10))
-(defun interactive-stream-p (stream) nil)
-(defun stream-element-type (stream) (%structure-ref stream 12))
+(defun %check-stream (object)
+  (unless (streamp object) (error 'type-error :datum object :expected-type 'stream))
+  object)
+(defun input-stream-p (stream) (and (member (%structure-ref (%check-stream stream) 2) '(:input :io)) t))
+(defun output-stream-p (stream) (and (member (%structure-ref (%check-stream stream) 2) '(:output :io)) t))
+(defun open-stream-p (stream) (and (%structure-ref (%check-stream stream) 10) t))
+(defun interactive-stream-p (stream) (%check-stream stream) nil)
+(defun stream-element-type (stream) (%structure-ref (%check-stream stream) 12))
 
 (defun make-string-output-stream (&key (element-type 'character))
   (%make-stream :string-output :direction :output))
@@ -68,10 +71,10 @@
   (let ((stream (cond ((null designator) *standard-output*)
                       ((eq designator t) *terminal-io*)
                       (t designator))))
-    (if (eq (%stream-kind stream) :two-way) (%structure-ref stream 14) stream)))
+    (if (eq (%stream-kind (%check-stream stream)) :two-way) (%structure-ref stream 14) stream)))
 
 (defun %check-open (stream)
-  (unless (%structure-ref stream 10) (error 'stream-error :stream stream))
+  (unless (%structure-ref (%check-stream stream) 10) (error 'stream-error :stream stream))
   stream)
 
 (defun write-string (string &optional stream &key (start 0) end)
@@ -118,7 +121,7 @@
   (let ((stream (cond ((null designator) *standard-input*)
                       ((eq designator t) *terminal-io*)
                       (t designator))))
-    (if (eq (%stream-kind stream) :two-way) (%structure-ref stream 13) stream)))
+    (if (eq (%stream-kind (%check-stream stream)) :two-way) (%structure-ref stream 13) stream)))
 
 ;;; The next octet of a stream of :FD kind, or -1 at the end of the file.
 (defun %stream-read-octet (stream)
@@ -240,7 +243,7 @@ it in place of a newline."
       stream)))
 
 (defun close (stream &key abort)
-  (when (and (eq (%stream-kind stream) :fd) (%structure-ref stream 10))
+  (when (and (eq (%stream-kind (%check-stream stream)) :fd) (%structure-ref stream 10))
     (%close-file-descriptor (%structure-ref stream 1)))
   (let ((was-open (%structure-ref stream 10)))
     (%structure-set stream 10 nil)

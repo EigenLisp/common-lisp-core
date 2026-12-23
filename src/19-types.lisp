@@ -20,7 +20,7 @@
 
 (defun %normalize-type (type)
   (let* ((type (if (%class-p type)
-                   (let ((name (class-name type)))
+                   (let ((name (%class-name type)))
                      (if (and name (eq (find-class name nil) type)) name type))
                    type))
          (type (%expand-type type))

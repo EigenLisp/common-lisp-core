@@ -362,6 +362,15 @@
                                                        (list (lambda (x) (slot-value x 'a)) (lambda (x) (slot-boundp x 'a))
                                                              (lambda (x) (slot-makunbound x 'a)))))
 
+(check 'stream-and-hash-type-errors '(:error :error :error :error :error :error :error)
+       (mapcar (lambda (f) (handler-case (progn (funcall f 1) :no-error) (type-error () :error)))
+               (list #'input-stream-p #'output-stream-p #'open-stream-p #'stream-element-type
+                     (lambda (x) (read-byte x)) #'hash-table-test (lambda (x) (gethash 1 x)))))
+(defclass method-on-class-name () (a))
+(defmethod class-name ((x method-on-class-name)) 'silly)
+(check 'method-on-class-name '(method-on-class-name silly)
+       (list (class-name (find-class 'method-on-class-name)) (class-name (make-instance 'method-on-class-name))))
+
 ;;; Random numbers
 (check 'random-integer t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 7))) (unless (and (integerp r) (<= 0 r 6)) (setq ok nil))))))
 (check 'random-float t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 2.5d0))) (unless (and (floatp r) (<= 0 r) (< r 2.5d0)) (setq ok nil))))))

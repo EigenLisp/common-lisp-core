@@ -27,6 +27,7 @@
     (%structure-set class 5 built-in)
     class))
 (defun %class-p (object) (eq (%structure-type object) 'class))
+(defun %class-name (class) (%structure-ref class 0))
 (defun class-name (class) (%structure-ref class 0))
 (defun class-direct-superclasses (class) (%structure-ref class 1))
 (defun class-precedence-list (class) (%structure-ref class 2))
@@ -36,8 +37,8 @@
 (defun %metaclass-name (class)
   "The name of the class of CLASS: BUILT-IN-CLASS, STRUCTURE-CLASS or
 STANDARD-CLASS."
-  (cond ((eq (class-name class) 'standard-object) 'standard-class)
-        ((eq (class-name class) 'structure-object) 'structure-class)
+  (cond ((eq (%class-name class) 'standard-object) 'standard-class)
+        ((eq (%class-name class) 'structure-object) 'structure-class)
         ((%built-in-class-p class) 'built-in-class)
         ((and (find-class 'structure-object nil)
               (member (find-class 'structure-object) (class-precedence-list class)))
@@ -106,7 +107,7 @@ STANDARD-CLASS."
                           (or (%slot-initfunction slot) (%slot-initfunction existing)))
                     existing slots :test #'eq)
         (append slots (list slot)))))
-(defun %class-direct-slots (class) (get (class-name class) '%direct-slots))
+(defun %class-direct-slots (class) (get (%class-name class) '%direct-slots))
 
 (defun %ensure-class (name superclass-names direct-slots default-initargs)
   (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
@@ -881,7 +882,7 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
 (defun %structure-description (name) (get name '%structure-description))
 (defun %structure-class-p (class)
   "True when CLASS was defined by DEFSTRUCT without :TYPE."
-  (let ((description (%structure-description (class-name class))))
+  (let ((description (%structure-description (%class-name class))))
     (and description (null (getf description :type)))))
 
 (defun %parse-slot-description (description)

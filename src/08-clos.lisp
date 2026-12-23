@@ -173,6 +173,8 @@ STANDARD-CLASS."
          (t 't))))
 
 (defun %slot-index (instance name)
+  (unless (%instance-p instance)
+    (error "~S has no slot named ~S: it is not an instance of a class with slots." instance name))
   (let ((position (position name (%class-slots (%instance-class instance)) :key #'%slot-name)))
     (if position
         (+ position 1)

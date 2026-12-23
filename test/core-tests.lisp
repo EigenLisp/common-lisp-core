@@ -240,6 +240,21 @@
 (check 'print-radix-base-3 "#3r12" (let ((*print-base* 3) (*print-radix* t)) (prin1-to-string 5)))
 (check 'print-radix-ratio "#10r1/2" (let ((*print-radix* t)) (prin1-to-string 1/2)))
 (check 'evenp-type-error 'type-error (handler-case (evenp 1/2) (type-error () 'type-error)))
+;;; Checked arguments of the functions on symbols and slots
+(check 'get-default '(:none 1 t nil :none)
+       (let ((s (make-symbol "P")))
+         (list (get s :a :none) (progn (setf (get s :a) 1) (get s :a)) (remprop s :a) (remprop s :a) (get s :a :none))))
+(check 'remprop-middle '(:x 1 :z 3) (let ((s (make-symbol "Q")))
+                                       (setf (symbol-plist s) (list :x 1 :y 2 :z 3))
+                                       (remprop s :y) (symbol-plist s)))
+(check 'symbol-type-errors '(:error :error :error :error :error)
+       (mapcar (lambda (f) (handler-case (progn (funcall f 1) :no-error) (type-error () :error)))
+               (list (lambda (x) (symbol-plist x)) (lambda (x) (setf (symbol-plist x) nil)) (lambda (x) (get x :a))
+                     (lambda (x) (setf (get x :a) nil)) (lambda (x) (setf (symbol-function x) #'identity)))))
+(check 'slot-of-non-instance '(:error :error :error) (mapcar (lambda (f) (handler-case (progn (funcall f 1) :no-error) (error () :error)))
+                                                       (list (lambda (x) (slot-value x 'a)) (lambda (x) (slot-boundp x 'a))
+                                                             (lambda (x) (slot-makunbound x 'a)))))
+
 ;;; Random numbers
 (check 'random-integer t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 7))) (unless (and (integerp r) (<= 0 r 6)) (setq ok nil))))))
 (check 'random-float t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 2.5d0))) (unless (and (floatp r) (<= 0 r) (< r 2.5d0)) (setq ok nil))))))

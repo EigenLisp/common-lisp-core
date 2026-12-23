@@ -43,6 +43,16 @@
 (defun symbol-value (symbol) (%symbol-value (%check-symbol symbol)))
 (defun set (symbol value) (%set-symbol-value (%check-symbol symbol) value))
 (defun symbol-function (symbol) (%object-ref (%check-symbol symbol) 2))
+(defun %plist-cell (plist indicator)
+  "The tail of PLIST whose car is the value of INDICATOR, or NIL."
+  (cond ((null plist) nil)
+        ((eq (car plist) indicator) (cdr plist))
+        (t (%plist-cell (cddr plist) indicator))))
+(defun symbol-plist (symbol) (%object-ref (%check-symbol symbol) 3))
+(defun get (symbol indicator &optional default)
+  "The value of the property INDICATOR of SYMBOL, or DEFAULT."
+  (let ((cell (%plist-cell (%object-ref (%check-symbol symbol) 3) indicator)))
+    (if cell (car cell) default)))
 (defun fboundp (name)
   (%check-function-name name)
   (if (symbolp name)
@@ -469,19 +479,27 @@ FORM was expanded."
 (%set-setf-expander 'symbol-function
                     (lambda (arguments value) `(%fset-value ,(car arguments) ,value)))
 (%set-setf-expander 'symbol-plist
-                    (lambda (arguments value) `(%object-set ,(car arguments) 3 ,value)))
+                    (lambda (arguments value) `(%set-symbol-plist ,(car arguments) ,value)))
+(defun %set-symbol-plist (symbol plist) (%object-set (%check-symbol symbol) 3 plist) plist)
+(defun remprop (symbol indicator)
+  "Removes the property INDICATOR of SYMBOL; true when it was present."
+  (let ((plist (symbol-plist symbol)))
+    (cond ((null plist) nil)
+          ((eq (car plist) indicator) (%set-symbol-plist symbol (cddr plist)) t)
+          (t (do ((previous (cdr plist) (cddr previous)))
+                 ((null (cdr previous)) nil)
+               (when (eq (cadr previous) indicator)
+                 (setf (cdr previous) (cdddr previous))
+                 (return t)))))))
 (%set-setf-expander 'get
                     (lambda (arguments value) `(%put-value ,(car arguments) ,(cadr arguments) ,value)))
 
-(defun %fset-value (symbol function) (fset symbol function) function)
+(defun %fset-value (symbol function) (fset (%check-symbol symbol) function) function)
 
 ;;; Sets the property INDICATOR of SYMBOL to VALUE, in place when it exists.
 (defun %put-value (symbol indicator value)
+  (%check-symbol symbol)
   (let ((cell (%plist-cell (symbol-plist symbol) indicator)))
     (if cell
         (setf (car cell) value)
         (%put symbol indicator value))))
-(defun %plist-cell (plist indicator)
-  (cond ((null plist) nil)
-        ((eq (car plist) indicator) (cdr plist))
-        (t (%plist-cell (cddr plist) indicator))))

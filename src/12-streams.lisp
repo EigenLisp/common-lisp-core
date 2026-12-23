@@ -250,6 +250,9 @@ it in place of a newline."
     was-open))
 
 (defun file-length (stream)
+  "The length of the file of STREAM, a file stream, or NIL."
+  (unless (and (streamp stream) (eq (%stream-kind stream) :fd))
+    (error 'type-error :datum stream :expected-type 'file-stream))
   (let ((status (%file-status (namestring (%structure-ref stream 11)))))
     (and status (second status))))
 

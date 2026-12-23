@@ -371,6 +371,13 @@
 (check 'method-on-class-name '(method-on-class-name silly)
        (list (class-name (find-class 'method-on-class-name)) (class-name (make-instance 'method-on-class-name))))
 
+(check 'package-accessor-errors '(:error :error) (list (handler-case (package-name nil) (package-error () :error))
+                                                       (handler-case (package-use-list "NO SUCH PACKAGE") (package-error () :error))))
+(check 'defpackage-options t (let ((p (defpackage "DEFPACKAGE-OPTIONS-P" (:use) (:size 10) (:shadowing-import-from "COMMON-LISP" "CAR"))))
+                               (prog1 (and (eq (find-symbol "CAR" p) 'car) (member 'car (package-shadowing-symbols p)) t)
+                                 (delete-package p))))
+(check 'file-length-error :error (handler-case (file-length (make-string-input-stream "x")) (type-error () :error)))
+
 ;;; Random numbers
 (check 'random-integer t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 7))) (unless (and (integerp r) (<= 0 r 6)) (setq ok nil))))))
 (check 'random-float t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 2.5d0))) (unless (and (floatp r) (<= 0 r) (< r 2.5d0)) (setq ok nil))))))

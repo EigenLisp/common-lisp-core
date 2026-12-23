@@ -215,13 +215,13 @@
     (%structure-set package 6 nil)
     package))
 (defun packagep (object) (eq (%structure-type object) 'package))
-(defun package-name (package) (%structure-ref (find-package package) 0))
-(defun package-nicknames (package) (%structure-ref (find-package package) 1))
+(defun package-name (package) (%structure-ref (%package package) 0))
+(defun package-nicknames (package) (%structure-ref (%package package) 1))
 (defun %package-internals (package) (%structure-ref package 2))
 (defun %package-externals (package) (%structure-ref package 3))
-(defun package-use-list (package) (%structure-ref (find-package package) 4))
-(defun package-used-by-list (package) (%structure-ref (find-package package) 5))
-(defun package-shadowing-symbols (package) (%structure-ref (find-package package) 6))
+(defun package-use-list (package) (%structure-ref (%package package) 4))
+(defun package-used-by-list (package) (%structure-ref (%package package) 5))
+(defun package-shadowing-symbols (package) (%structure-ref (%package package) 6))
 
 (defun find-package (designator)
   "The package named by DESIGNATOR, or NIL."
@@ -495,7 +495,8 @@ symbol remains, the symbol, its accessibility and its package."
 
 (defmacro defpackage (name &rest options)
   "Defines the package NAME, or adds to it, with the options :NICKNAMES, :USE,
-:EXPORT, :SHADOW, :IMPORT-FROM and :INTERN."
+:EXPORT, :SHADOW, :SHADOWING-IMPORT-FROM, :IMPORT-FROM, :INTERN, :SIZE and
+:DOCUMENTATION."
   (let ((name (string name)) (nicknames nil) (use nil) (forms nil))
     (dolist (option options)
       (case (car option)
@@ -512,7 +513,13 @@ symbol remains, the symbol, its accessibility and its package."
                                 ',(mapcar #'string (cddr option)))
                         ,name)
                forms))
-        ((:documentation) nil)
+        ((:shadowing-import-from)
+         (push `(shadowing-import (mapcar (lambda (n) (or (find-symbol n ,(string (cadr option)))
+                                                          (error 'package-error :package ,(string (cadr option)))))
+                                          ',(mapcar #'string (cddr option)))
+                                  ,name)
+               forms))
+        ((:documentation :size) nil)
         (t (error "Unsupported DEFPACKAGE option:" (car option)))))
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (unless (find-package ,name) (make-package ,name :nicknames ',nicknames))

@@ -118,7 +118,7 @@
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
                  (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
                  (generic-function function) (standard-generic-function generic-function) (method t)
-                 (standard-method method) (pathname t) (logical-pathname pathname)
+                 (standard-method method) (pathname t) (logical-pathname pathname) (random-state t)
                  (real number) (rational real) (integer rational) (ratio rational) (fixnum integer) (bignum integer)
                  (float real) (double-float float) (complex number)
                  (list sequence) (cons list) (array t) (vector array sequence) (null symbol list)
@@ -157,6 +157,7 @@
          ((%class-p object) 'class)
          ((eq (%structure-type object) 'method) 'standard-method)
          ((eq (%structure-type object) 'pathname) 'pathname)
+         ((eq (%structure-type object) 'random-state) 'random-state)
          ((%structure-p object) 'structure-object)
          (t 't))))
 
@@ -1087,6 +1088,9 @@ their SETF expanders unless a slot is read-only."
          (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset))
        ,@(%structure-accessor-definitions name type slots layout conc-name)
        ,@(mapcar (lambda (constructor) (%structure-constructor name constructor slots make)) constructors)
+       ,@(let ((keyword-constructor (find-if (lambda (constructor) (null (cdr constructor))) constructors)))
+           (when (and keyword-constructor (null type))
+             (list `(setf (get ',name '%keyword-constructor) ',(first keyword-constructor)))))
        ,@(when predicate
            (list (case type
                    ((nil) `(defun ,predicate (object) (typep object ',name)))

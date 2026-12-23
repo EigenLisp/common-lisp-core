@@ -240,6 +240,27 @@
 (check 'print-radix-base-3 "#3r12" (let ((*print-base* 3) (*print-radix* t)) (prin1-to-string 5)))
 (check 'print-radix-ratio "#10r1/2" (let ((*print-radix* t)) (prin1-to-string 1/2)))
 (check 'evenp-type-error 'type-error (handler-case (evenp 1/2) (type-error () 'type-error)))
+;;; Random numbers
+(check 'random-integer t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 7))) (unless (and (integerp r) (<= 0 r 6)) (setq ok nil))))))
+(check 'random-float t (let ((ok t)) (dotimes (i 1000 ok) (let ((r (random 2.5d0))) (unless (and (floatp r) (<= 0 r) (< r 2.5d0)) (setq ok nil))))))
+(check 'random-bignum t (let ((limit (expt 10 30))) (let ((r (random limit))) (and (integerp r) (<= 0 r) (< r limit)))))
+(check 'random-reproducible t (let* ((a (make-random-state)) (b (make-random-state a)))
+                                (equal (loop repeat 10 collect (random 1000000 a)) (loop repeat 10 collect (random 1000000 b)))))
+(check 'random-state-t '(t t) (let ((a (make-random-state t)) (b (make-random-state t)))
+                                (list (random-state-p a) (not (equal (random (expt 2 60) a) (random (expt 2 60) b))))))
+(check 'random-state-print-read t
+       (let* ((a (make-random-state t)) (b (read-from-string (prin1-to-string a))))
+         (and (random-state-p b) (equal (loop repeat 5 collect (random 1000 a)) (loop repeat 5 collect (random 1000 b))))))
+(check 'random-uniform t (let ((counts (make-array 4 :initial-element 0)))
+                           (dotimes (i 40000) (incf (aref counts (random 4))))
+                           (every (lambda (c) (< 9500 c 10500)) counts)))
+(check 'random-errors '(:error :error :error)
+       (list (handler-case (random 0) (type-error () :error)) (handler-case (random -1.0d0) (type-error () :error))
+             (handler-case (make-random-state 3) (type-error () :error))))
+(check 'random-state-type '(t random-state) (list (typep *random-state* 'random-state) (class-name (class-of *random-state*))))
+(defstruct sharp-s-point x y)
+(check 'sharp-s '(1 2) (let ((p (read-from-string "#S(sharp-s-point :x 1 y 2)"))) (list (sharp-s-point-x p) (sharp-s-point-y p))))
+
 ;;; Method combinations
 (defgeneric mc-sum (x) (:method-combination +))
 (defmethod mc-sum + ((x integer)) 10)

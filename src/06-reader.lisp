@@ -8,7 +8,7 @@
 ;;;; dotted lists, quote, backquote (without nesting), strings, integers and
 ;;;; ratios in *READ-BASE*, decimal floats (read as double floats), symbols
 ;;;; with package prefixes and escapes, comments, and the dispatching macros
-;;;; #', #\, #(, #*, #|, #:, #., #A, #B, #C, #O, #R, #X, #=, ##, #+ and #-;
+;;;; #', #\, #(, #*, #|, #:, #., #A, #B, #C, #O, #R, #S, #X, #=, ##, #+ and #-;
 ;;;; 13-files.lisp adds #P.
 ;;;;
 ;;;; Input is read from the standard input, decoded as UTF-8, through the
@@ -507,6 +507,20 @@ keywords, and a form that is skipped is read with *READ-SUPPRESS* true (CLHS
                      (t x))))
       (walk tree))))
 
+(defun %read-structure (argument)
+  "#S: a structure, made by the keyword constructor of the structure type its
+list names, with the slot names as keywords (CLHS 2.4.8.13)."
+  (let ((form (%read-required)))
+    (unless (and (consp form) (symbolp (car form)) (listp (cdr form)) (evenp (length (cdr form))))
+      (%reader-error "#S requires a structure type and slot values" form))
+    (let ((constructor (get (car form) '%keyword-constructor)))
+      (unless constructor (%reader-error "#S names no structure with a keyword constructor" (car form)))
+      (let ((arguments nil))
+        (do ((tail (cdr form) (cddr tail))) ((null tail))
+          (push (intern (string (car tail)) *keyword-package*) arguments)
+          (push (cadr tail) arguments))
+        (apply constructor (nreverse arguments))))))
+
 (defun %standard-dispatch-table ()
   "The table of the standard dispatching macro character #."
   (let ((table (make-hash-table)))
@@ -542,6 +556,7 @@ keywords, and a form that is skipped is read with *READ-SUPPRESS* true (CLHS
       (add #\R (lambda (argument) (%read-in-radix argument)))
       (add #\+ (lambda (argument) (%read-feature-conditional t)) t)
       (add #\- (lambda (argument) (%read-feature-conditional nil)) t)
+      (add #\S #'%read-structure)
       (add #\= #'%read-label-definition)
       (add #\# #'%read-label-reference))
     table))

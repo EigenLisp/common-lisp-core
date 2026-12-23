@@ -110,6 +110,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+          # What the pipe delivers, as a program receives it, for the check.
+          Get-Content -Raw -Encoding UTF8 boot-input.lisp |
+            pwsh -NoProfile -Command '$m = New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); [IO.File]::WriteAllBytes("piped.bin", $m.ToArray())'
           Get-Content -Raw -Encoding UTF8 boot-input.lisp | .\eigenlisp.exe > boot-out.txt 2>&1
           Set-Content boot-status.txt $LASTEXITCODE
           Get-Content -Raw -Encoding UTF8 core-tests.lisp | .\eigenlisp.exe core.image > core-out.txt 2>&1
@@ -141,6 +144,18 @@ jobs:
             Write-Output "--- $name.txt, its first and last lines:"
             Get-Content "$name.txt" -TotalCount 12
             Get-Content "$name.txt" -Tail 6
+          }
+          if (Test-Path piped.bin) {
+            $sent = [IO.File]::ReadAllBytes("$PWD/boot-input.lisp")
+            $got = [IO.File]::ReadAllBytes("$PWD/piped.bin")
+            $first = -1
+            for ($i = 0; $i -lt [Math]::Min($sent.Length, $got.Length); $i++) { if ($sent[$i] -ne $got[$i]) { $first = $i; break } }
+            Write-Output "--- the pipe: $($sent.Length) octets in the file, $($got.Length) received; first difference at $first"
+            Write-Output ("first octets received: " + (($got[0..15] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '))
+            if ($first -ge 0) {
+              Write-Output ("sent from there: " + (($sent[$first..($first + 15)] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '))
+              Write-Output ("received from there: " + (($got[$first..($first + 15)] | ForEach-Object { '{0:X2}' -f $_ }) -join ' '))
+            }
           }
           $failures = @()
           foreach ($name in 'boot', 'core', 'repl') {

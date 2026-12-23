@@ -1,0 +1,266 @@
+;;;; 20-numbers.lisp
+;;;; The logical and byte functions of integers, the functions and constants of
+;;;; floats, and the limits of the implementation (CLHS 12.1.1, 12.2, 3.4 and
+;;;; 5.3).
+;;;;
+;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+;;;;
+;;;; 03-numbers.lisp defines LOGAND, LOGIOR, LOGXOR and LOGNOT on fixnums for
+;;;; the boot. This file, loaded last, redefines them on all integers. An
+;;;; integer is taken in two's complement, as the standard requires (CLHS
+;;;; 12.1.1.3.1), and a bignum is processed 30 bits at a time.
+
+;;; Logical operations
+
+(defconstant +chunk+ 30)
+(defconstant +chunk-mask+ 1073741823)
+
+(defun %check-integer (object)
+  (unless (integerp object) (error 'type-error :datum object :expected-type 'integer))
+  object)
+
+(defun %chunk (integer index)
+  "The 30 bits of INTEGER, in two's complement, from bit 30 INDEX."
+  (mod (ash integer (- (* +chunk+ index))) 1073741824))
+
+;;; OPERATION, a function of two fixnums, applied bit by bit to the integers A
+;;; and B in two's complement.
+(defun %logical2 (operation a b)
+  (if (and (fixnump a) (fixnump b))
+      (funcall operation a b)
+      (let* ((count (+ 1 (ceiling (max (integer-length a) (integer-length b)) +chunk+)))
+             (sign (funcall operation (if (minusp a) -1 0) (if (minusp b) -1 0)))
+             (result 0))
+        (dotimes (i count)
+          (setq result (+ result (ash (%fixnum-logand (funcall operation (%chunk a i) (%chunk b i)) +chunk-mask+)
+                                      (* +chunk+ i)))))
+        (if (minusp sign) (- result (ash 1 (* +chunk+ count))) result))))
+
+(defun %fixnum-and (a b) (%fixnum-logand a b))
+(defun %fixnum-or (a b) (%fixnum-logior a b))
+(defun %fixnum-xor (a b) (%fixnum-logxor a b))
+
+(defun %fold-integers (operation initial integers)
+  (let ((result initial))
+    (dolist (n integers result)
+      (setq result (%logical2 operation result (%check-integer n))))))
+
+(defun logand (&rest integers) (%fold-integers #'%fixnum-and -1 integers))
+(defun logior (&rest integers) (%fold-integers #'%fixnum-or 0 integers))
+(defun logxor (&rest integers) (%fold-integers #'%fixnum-xor 0 integers))
+(defun logeqv (&rest integers) (lognot (apply #'logxor integers)))
+(defun lognot (integer) (- -1 (%check-integer integer)))
+(defun lognand (a b) (lognot (logand a b)))
+(defun lognor (a b) (lognot (logior a b)))
+(defun logandc1 (a b) (logand (lognot a) b))
+(defun logandc2 (a b) (logand a (lognot b)))
+(defun logorc1 (a b) (logior (lognot a) b))
+(defun logorc2 (a b) (logior a (lognot b)))
+(defun logtest (a b) (not (zerop (logand a b))))
+
+(defun logbitp (index integer)
+  "Whether bit INDEX of INTEGER, in two's complement, is 1."
+  (unless (and (integerp index) (>= index 0)) (error 'type-error :datum index :expected-type '(integer 0 *)))
+  (oddp (ash (%check-integer integer) (- index))))
+
+(defun logcount (integer)
+  "The number of 1 bits of a non-negative INTEGER, or of 0 bits of a negative."
+  (let ((n (if (minusp (%check-integer integer)) (lognot integer) integer)) (count 0))
+    (loop (when (zerop n) (return count))
+          (let ((chunk (mod n 1073741824)))
+            (loop (when (zerop chunk) (return))
+                  (setq chunk (%fixnum-logand chunk (- chunk 1)))
+                  (incf count)))
+          (setq n (ash n (- +chunk+))))))
+
+(defun integer-length (integer)
+  "The number of bits needed to represent INTEGER in two's complement, without
+the sign."
+  (let ((n (if (minusp (%check-integer integer)) (- -1 integer) integer)) (bits 0))
+    (loop (when (fixnump n) (return))
+          (setq n (ash n -30))
+          (setq bits (+ bits 30)))
+    (loop (when (zerop n) (return bits))
+          (setq n (%fixnum-shift n -1))
+          (setq bits (+ bits 1)))))
+
+(defconstant boole-clr 0)
+(defconstant boole-set 1)
+(defconstant boole-1 2)
+(defconstant boole-2 3)
+(defconstant boole-c1 4)
+(defconstant boole-c2 5)
+(defconstant boole-and 6)
+(defconstant boole-ior 7)
+(defconstant boole-xor 8)
+(defconstant boole-eqv 9)
+(defconstant boole-nand 10)
+(defconstant boole-nor 11)
+(defconstant boole-andc1 12)
+(defconstant boole-andc2 13)
+(defconstant boole-orc1 14)
+(defconstant boole-orc2 15)
+
+(defun boole (op integer-1 integer-2)
+  "The logical operation OP, one of the constants BOOLE-, of the integers."
+  (%check-integer integer-1)
+  (%check-integer integer-2)
+  (case op
+    ((0) 0) ((1) -1) ((2) integer-1) ((3) integer-2)
+    ((4) (lognot integer-1)) ((5) (lognot integer-2))
+    ((6) (logand integer-1 integer-2)) ((7) (logior integer-1 integer-2))
+    ((8) (logxor integer-1 integer-2)) ((9) (logeqv integer-1 integer-2))
+    ((10) (lognand integer-1 integer-2)) ((11) (lognor integer-1 integer-2))
+    ((12) (logandc1 integer-1 integer-2)) ((13) (logandc2 integer-1 integer-2))
+    ((14) (logorc1 integer-1 integer-2)) ((15) (logorc2 integer-1 integer-2))
+    (t (error 'type-error :datum op :expected-type '(integer 0 15)))))
+
+;;; Bytes: a byte specifier is a cons of the size and the position.
+
+(defun byte (size position)
+  "The byte specifier of SIZE bits from bit POSITION."
+  (unless (and (integerp size) (>= size 0)) (error 'type-error :datum size :expected-type '(integer 0 *)))
+  (unless (and (integerp position) (>= position 0))
+    (error 'type-error :datum position :expected-type '(integer 0 *)))
+  (cons size position))
+(defun byte-size (bytespec) (car bytespec))
+(defun byte-position (bytespec) (cdr bytespec))
+
+(defun %byte-mask (bytespec) (ash (- (ash 1 (byte-size bytespec)) 1) (byte-position bytespec)))
+
+(defun ldb (bytespec integer)
+  "The byte BYTESPEC of INTEGER, as a non-negative integer."
+  (logand (ash (%check-integer integer) (- (byte-position bytespec))) (- (ash 1 (byte-size bytespec)) 1)))
+(defun ldb-test (bytespec integer) (not (zerop (ldb bytespec integer))))
+(defun mask-field (bytespec integer) (logand (%check-integer integer) (%byte-mask bytespec)))
+(defun dpb (newbyte bytespec integer)
+  "INTEGER with its byte BYTESPEC replaced by the low bits of NEWBYTE."
+  (let ((mask (%byte-mask bytespec)))
+    (logior (logand (%check-integer integer) (lognot mask))
+            (logand (ash (%check-integer newbyte) (byte-position bytespec)) mask))))
+(defun deposit-field (newbyte bytespec integer)
+  "INTEGER with its byte BYTESPEC replaced by the same bits of NEWBYTE."
+  (let ((mask (%byte-mask bytespec)))
+    (logior (logand (%check-integer integer) (lognot mask)) (logand (%check-integer newbyte) mask))))
+
+;;; (SETF (LDB bytespec place) value) and (SETF (MASK-FIELD bytespec place)
+;;; value) store into PLACE and return VALUE.
+(%set-setf-expander 'ldb
+                    (lambda (arguments value)
+                      (let ((v (gensym "VALUE")))
+                        (list 'let (list (list v value))
+                              (list 'setf (second arguments) (list 'dpb v (first arguments) (second arguments)))
+                              v))))
+(%set-setf-expander 'mask-field
+                    (lambda (arguments value)
+                      (let ((v (gensym "VALUE")))
+                        (list 'let (list (list v value))
+                              (list 'setf (second arguments)
+                                    (list 'deposit-field v (first arguments) (second arguments)))
+                              v))))
+
+;;; Floats: the only float type of Core is the IEEE 754 double. The types
+;;; SHORT-FLOAT, SINGLE-FLOAT and LONG-FLOAT are the same type (CLHS
+;;; 12.1.4.2 permits fewer than four float types).
+
+(defun %check-float (object)
+  (unless (floatp object) (error 'type-error :datum object :expected-type 'float))
+  object)
+
+(defun float-radix (float) (%check-float float) 2)
+(defun float-digits (float) (%check-float float) 53)
+
+(defun integer-decode-float (float)
+  "The significand of FLOAT as an integer, its exponent and its sign, 1 or -1."
+  (%check-float float)
+  (let* ((high (%double-high-bits float))
+         (low (%double-low-bits float))
+         (biased (%fixnum-logand (%fixnum-shift high -20) 2047))
+         (fraction (+ (ash (%fixnum-logand high 1048575) 32) low))
+         (sign (if (zerop (%fixnum-logand high 2147483648)) 1 -1)))
+    (cond ((and (zerop biased) (zerop fraction)) (values 0 0 sign))
+          ((zerop biased) (values fraction -1074 sign))
+          (t (values (+ fraction 4503599627370496) (- biased 1075) sign)))))
+
+(defun float-precision (float)
+  "The number of significant digits of FLOAT: 53, fewer for a subnormal, 0 for zero."
+  (multiple-value-bind (significand exponent) (integer-decode-float float)
+    (cond ((zerop significand) 0)
+          ((= exponent -1074) (integer-length significand))
+          (t 53))))
+
+(defun decode-float (float)
+  "The significand of FLOAT, a float in [1/2, 1), its exponent and its sign, 1.0
+or -1.0."
+  (multiple-value-bind (significand exponent sign) (integer-decode-float float)
+    (if (zerop significand)
+        (values (%double 0) 0 (%double sign))
+        (let ((length (integer-length significand)))
+          (values (%scale-double (%double significand) (- length))
+                  (+ exponent length)
+                  (%double sign))))))
+
+(defun scale-float (float integer)
+  "FLOAT times two to the power INTEGER."
+  (%check-float float)
+  (%check-integer integer)
+  (%scale-double float integer))
+
+(defun float-sign (float-1 &optional (float-2 (float 1 float-1)))
+  "FLOAT-2's magnitude with the sign of FLOAT-1."
+  (%check-float float-1)
+  (* (%double-sign float-1) (abs (%check-float float-2))))
+
+(defun %float-rounding (function number divisor)
+  (multiple-value-bind (quotient remainder) (funcall function number divisor)
+    (values (if (or (floatp number) (floatp divisor)) (float quotient (if (floatp number) number divisor))
+                (float quotient))
+            remainder)))
+(defun ffloor (number &optional (divisor 1)) (%float-rounding #'floor number divisor))
+(defun fceiling (number &optional (divisor 1)) (%float-rounding #'ceiling number divisor))
+(defun ftruncate (number &optional (divisor 1)) (%float-rounding #'truncate number divisor))
+(defun fround (number &optional (divisor 1)) (%float-rounding #'round number divisor))
+
+(defconstant most-positive-double-float (%double-from-bits 2146435071 4294967295))
+(defconstant least-positive-double-float (%double-from-bits 0 1))
+(defconstant least-positive-normalized-double-float (%double-from-bits 1048576 0))
+(defconstant most-negative-double-float (- most-positive-double-float))
+(defconstant least-negative-double-float (- least-positive-double-float))
+(defconstant least-negative-normalized-double-float (- least-positive-normalized-double-float))
+(defconstant double-float-epsilon (%double-from-bits 1017118720 1)
+  "2^-53 (1 + 2^-52), the least positive double E such that 1 + E is not 1.")
+(defconstant double-float-negative-epsilon (%double-from-bits 1016070144 1)
+  "2^-54 (1 + 2^-52), the least positive double E such that 1 - E is not 1.")
+
+(defconstant most-positive-short-float most-positive-double-float)
+(defconstant most-positive-single-float most-positive-double-float)
+(defconstant most-positive-long-float most-positive-double-float)
+(defconstant most-negative-short-float most-negative-double-float)
+(defconstant most-negative-single-float most-negative-double-float)
+(defconstant most-negative-long-float most-negative-double-float)
+(defconstant least-positive-short-float least-positive-double-float)
+(defconstant least-positive-single-float least-positive-double-float)
+(defconstant least-positive-long-float least-positive-double-float)
+(defconstant least-negative-short-float least-negative-double-float)
+(defconstant least-negative-single-float least-negative-double-float)
+(defconstant least-negative-long-float least-negative-double-float)
+(defconstant least-positive-normalized-short-float least-positive-normalized-double-float)
+(defconstant least-positive-normalized-single-float least-positive-normalized-double-float)
+(defconstant least-positive-normalized-long-float least-positive-normalized-double-float)
+(defconstant least-negative-normalized-short-float least-negative-normalized-double-float)
+(defconstant least-negative-normalized-single-float least-negative-normalized-double-float)
+(defconstant least-negative-normalized-long-float least-negative-normalized-double-float)
+(defconstant short-float-epsilon double-float-epsilon)
+(defconstant single-float-epsilon double-float-epsilon)
+(defconstant long-float-epsilon double-float-epsilon)
+(defconstant short-float-negative-epsilon double-float-negative-epsilon)
+(defconstant single-float-negative-epsilon double-float-negative-epsilon)
+(defconstant long-float-negative-epsilon double-float-negative-epsilon)
+
+;;; The limits of the implementation. A call passes its number of arguments in
+;;; an octet of its instruction, and the VLM's area of multiple values holds 64
+;;; values.
+
+(defconstant call-arguments-limit 255)
+(defconstant lambda-parameters-limit 255)
+(defconstant multiple-values-limit 64)

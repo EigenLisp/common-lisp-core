@@ -950,6 +950,33 @@
        (let ((found (directory (make-pathname :directory '(:absolute "etc" :wild) :name :wild :type "conf"))))
          (or (%host-windows-p) (and found (every #'pathnamep found) t))))
 
+;;; 20-numbers.lisp: logical and byte functions on bignums, floats, limits,
+;;; and PROGRAM-ERROR for argument mismatches
+(check 'logand-bignum (expt 2 100) (logand (expt 2 100) (- (expt 2 101) 1)))
+(check 'logand-negative-bignum (expt 2 70) (logand -5 (expt 2 70)))
+(check 'logxor-bignum 0 (logxor (expt 2 64) (expt 2 64)))
+(check 'lognot-bignum (- -1 (expt 2 70)) (lognot (expt 2 70)))
+(check 'logcount '(1 0 3) (list (logcount (expt 2 70)) (logcount -1) (logcount -8)))
+(check 'logbitp-bignum '(t nil t) (list (logbitp 70 (expt 2 70)) (logbitp 69 (expt 2 70)) (logbitp 200 -1)))
+(check 'boole '(4 -1 12) (list (boole boole-andc2 12 10) (boole boole-set 1 2) (boole boole-1 12 10)))
+(check 'ldb-dpb '(188 4703919738795935662080 240 15)
+       (list (ldb (byte 8 4) #xABCD) (dpb #xFF (byte 8 64) 0) (mask-field (byte 4 4) #xFF)
+             (deposit-field -1 (byte 4 0) 0)))
+(check 'setf-ldb 240 (let ((x 0)) (setf (ldb (byte 4 4) x) 15) x))
+(check 'integer-length '(101 0 100) (list (integer-length (expt 2 100)) (integer-length -1)
+                                          (integer-length (- (expt 2 100)))))
+(check 'integer-decode-float '(6755399441055744 -52 1) (multiple-value-list (integer-decode-float 1.5d0)))
+(check 'decode-float '(0.75d0 3 -1d0) (multiple-value-list (decode-float -6d0)))
+(check 'float-functions '(0 53 2 1024d0 -3d0) (list (float-precision 0d0) (float-digits 1d0) (float-radix 1d0)
+                                                     (scale-float 1d0 10) (float-sign -0d0 3d0)))
+(check 'double-float-epsilon '(nil t) (list (= 1d0 (+ 1d0 double-float-epsilon))
+                                            (= 1d0 (+ 1d0 (/ double-float-epsilon 2)))))
+(check 'ffloor '(3d0 1) (multiple-value-list (ffloor 7 2)))
+(check 'limits '(255 255 64) (list call-arguments-limit lambda-parameters-limit multiple-values-limit))
+(check 'unknown-keyword-program-error 'program-error
+       (handler-case (make-array '(10) :bad t) (program-error () 'program-error)))
+(check 'allow-other-keys-in-call 3 (length (make-array 3 :allow-other-keys t :bad t)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

@@ -139,13 +139,14 @@ jobs:
         run: |
           $failures = @()
           foreach ($name in 'boot', 'core', 'repl') {
-            $status = (Get-Content "$name-status.txt" -Raw).Trim()
+            $status = ([string](Get-Content "$name-status.txt" -Raw)).Trim()
+            Write-Output "$name: status $status, $((Get-Item "$name-*.txt" | ForEach-Object { "$($_.Name) $($_.Length) octets" }) -join ', ')"
             if ($status -ne '0') { $failures += "$name exited with status $status" }
           }
-          $core = Get-Content core-out.txt -Raw
+          $core = [string](Get-Content core-out.txt -Raw)
           if ($core -notmatch 'core tests: \d+ run, 0 failed') { $failures += 'the core tests failed' }
-          $out = Get-Content repl-out.txt -Raw
-          $err = Get-Content repl-err.txt -Raw
+          $out = [string](Get-Content repl-out.txt -Raw)
+          $err = [string](Get-Content repl-err.txt -Raw)
           foreach ($expected in '* 3', '* 1', ':TWO', '"three"', '* (1 3)') {
             if (-not $out.Contains($expected)) { $failures += "the REPL did not print $expected" }
           }

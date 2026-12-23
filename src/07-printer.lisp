@@ -92,6 +92,12 @@
 (defvar *print-level* nil)
 (defvar *print-length* nil)
 (defvar *print-array* t)
+(defvar *print-gensym* t)
+(defvar *print-lines* nil)
+(defvar *print-miser-width* nil)
+(defvar *print-right-margin* nil)
+;;; The pretty printer is not yet part of Core; its dispatch table is NIL.
+(defvar *print-pprint-dispatch* nil)
 (defvar *read-default-float-format* 'single-float)
 
 (defun %write-integer (integer base stream)
@@ -204,7 +210,7 @@
   (let ((name (symbol-name symbol))
         (package (symbol-package symbol)))
     (when *print-escape*
-      (cond ((null package) (write-string "#:" stream))
+      (cond ((null package) (when (or *print-gensym* *print-readably*) (write-string "#:" stream)))
             ((eq package *keyword-package*) (write-char #\: stream))
             ((eq (find-symbol name *package*) symbol))
             (t (%write-symbol-name (package-name package) stream)
@@ -356,12 +362,29 @@
 (defun write (object &key (stream *standard-output*) (escape *print-escape*) (base *print-base*)
                           (radix *print-radix*) (readably *print-readably*) (pretty *print-pretty*)
                           (level *print-level*) (length *print-length*) (case *print-case*)
-                          (circle *print-circle*) (array *print-array*))
+                          (circle *print-circle*) (array *print-array*) (gensym *print-gensym*)
+                          (lines *print-lines*) (miser-width *print-miser-width*)
+                          (right-margin *print-right-margin*) (pprint-dispatch *print-pprint-dispatch*))
   "Prints OBJECT to STREAM under the printer variables given."
   (let ((*print-escape* escape) (*print-base* base) (*print-radix* radix)
         (*print-readably* readably) (*print-pretty* pretty) (*print-level* level)
-        (*print-length* length) (*print-case* case) (*print-circle* circle) (*print-array* array))
+        (*print-length* length) (*print-case* case) (*print-circle* circle) (*print-array* array)
+        (*print-gensym* gensym) (*print-lines* lines) (*print-miser-width* miser-width)
+        (*print-right-margin* right-margin) (*print-pprint-dispatch* pprint-dispatch))
     (%output-object object (%output-stream stream))))
+
+(defmacro with-standard-io-syntax (&body body)
+  "Evaluates BODY with the printer and reader variables bound to their standard
+values (CLHS, WITH-STANDARD-IO-SYNTAX). The readtable is a copy of the standard
+readtable, so that BODY cannot modify the standard readtable itself."
+  `(let ((*package* (find-package "COMMON-LISP-USER"))
+         (*print-array* t) (*print-base* 10) (*print-case* :upcase) (*print-circle* nil)
+         (*print-escape* t) (*print-gensym* t) (*print-length* nil) (*print-level* nil)
+         (*print-lines* nil) (*print-miser-width* nil) (*print-pprint-dispatch* nil)
+         (*print-pretty* nil) (*print-radix* nil) (*print-readably* t) (*print-right-margin* nil)
+         (*read-base* 10) (*read-default-float-format* 'single-float) (*read-eval* t)
+         (*read-suppress* nil) (*readtable* (copy-readtable nil)))
+     ,@body))
 
 (defun prin1 (object &optional stream) (write object :stream stream :escape t))
 (defun princ (object &optional stream) (write object :stream stream :escape nil))

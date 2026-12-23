@@ -440,7 +440,7 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
 (defun %applicable-methods (record arguments)
   (let ((required (%required-count (%structure-ref record 1))))
     (when (< (length arguments) required)
-      (error "Too few arguments to the generic function" (%structure-ref record 0)))
+      (%program-error "Too few arguments to the generic function" (%structure-ref record 0)))
     (let ((required-arguments (subseq arguments 0 required)))
       (sort (remove-if-not (lambda (method)
                              (every #'%specializer-matches-p (%method-specializers method) required-arguments))

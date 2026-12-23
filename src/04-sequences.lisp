@@ -552,15 +552,22 @@ MAKE-SEQUENCE)."
         ((or (>= i end1) (>= j end2)) sequence-1)
       (setf (elt sequence-1 i) (elt sequence-2 j)))))
 
-(defun search (sequence-1 sequence-2 &key key test)
-  (let ((pattern (%sequence-list sequence-1))
-        (length (length sequence-1))
-        (i 0))
-    (do ((tail (%sequence-list sequence-2) (cdr tail)))
-        ((< (length tail) length) nil)
-      (when (every (lambda (a b) (%test test (%key key a) (%key key b))) pattern tail)
-        (return i))
-      (setq i (+ i 1)))))
+(defun search (sequence-1 sequence-2 &key from-end test test-not key (start1 0) end1 (start2 0) end2)
+  "The index in SEQUENCE-2 of the leftmost, or with FROM-END the rightmost,
+subsequence that matches the bounded SEQUENCE-1 element by element, or NIL
+(CLHS, SEARCH)."
+  (let* ((pattern (if (listp sequence-1) (coerce sequence-1 'simple-vector) sequence-1))
+         (text (if (listp sequence-2) (coerce sequence-2 'simple-vector) sequence-2))
+         (end1 (or end1 (length pattern)))
+         (end2 (or end2 (length text)))
+         (count (- end1 start1))
+         (result nil))
+    (do ((i start2 (+ i 1)))
+        ((> (+ i count) end2) result)
+      (when (dotimes (j count t)
+              (let ((a (%key key (aref pattern (+ start1 j)))) (b (%key key (aref text (+ i j)))))
+                (unless (if test-not (not (funcall test-not a b)) (%test test a b)) (return nil))))
+        (if from-end (setq result i) (return i))))))
 
 (defun mismatch (sequence-1 sequence-2 &key key test)
   (let ((i 0))

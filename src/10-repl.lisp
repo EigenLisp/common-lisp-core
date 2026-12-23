@@ -138,20 +138,27 @@ and prints forms from the standard input until its end, and exits with status
   (%reset-standard-input)
   (setq *package* (find-package "COMMON-LISP-USER"))
   (loop
-    (restart-case
-        (progn
-          (unless *repl-quiet* (fresh-line) (write-string "* "))
-          (let ((form (read nil nil (%unbound))))
-            (when (%end-of-input-p form) (unless *repl-quiet* (terpri)) (%halt 0))
-            (setq - form)
-            (let ((values (let ((*debugger-hook* (if *repl-quiet* #'%script-debugger-hook nil)))
-                            (multiple-value-list (eval form)))))
-              (setq +++ ++ ++ + + -)
-              (setq /// // // / / values)
-              (setq *** ** ** * * (car values))
-              (unless *repl-quiet*
-                (dolist (value values) (prin1 value) (terpri))))))
-      (abort () :report "Return to the top level." nil))))
+    ;; A request of SAVE-IMAGE-AND-QUIT is carried out here, where no special
+    ;; binding is in effect.
+    (let ((request (catch '%save-image-request (%repl-step) nil)))
+      (when request (%halt (if (save-image (first request) (second request)) 0 1))))))
+
+(defun %repl-step ()
+  "Reads, evaluates and prints one form of the standard input."
+  (restart-case
+      (progn
+        (unless *repl-quiet* (fresh-line) (write-string "* "))
+        (let ((form (read nil nil (%unbound))))
+          (when (%end-of-input-p form) (unless *repl-quiet* (terpri)) (%halt 0))
+          (setq - form)
+          (let ((values (let ((*debugger-hook* (if *repl-quiet* #'%script-debugger-hook nil)))
+                          (multiple-value-list (eval form)))))
+            (setq +++ ++ ++ + + -)
+            (setq /// // // / / values)
+            (setq *** ** ** * * (car values))
+            (unless *repl-quiet*
+              (dolist (value values) (prin1 value) (terpri))))))
+    (abort () :report "Return to the top level." nil)))
 
 ;;; In a script, an error that no handler resolves ends the program.
 (defun %script-debugger-hook (condition hook)

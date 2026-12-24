@@ -1163,6 +1163,10 @@
        (mapcar (lambda (form) (test-pretty 40 (lambda (s) (prin1 form s))))
                '((let . 3) (defun . x) (let ((a . 1)) . 2) (when))))
 
+(check 'pprint-fill-circle "#1=(A . #1#)"
+       (let ((*print-pretty* t) (*print-circle* t) (*print-length* 500))
+         (with-output-to-string (s) (pprint-fill s (let ((x (list 'a))) (setf (cdr x) x) x)))))
+
 ;;; 26-format.lisp: FORMAT and FORMATTER
 (check 'format-fixed '("1.500" "    3.14" "1.5" "3." " 0.13" "0.50" "+2.0")
        (list (format nil "~,3F" 1.5) (format nil "~8,2F" 3.14159) (format nil "~F" 1.5) (format nil "~,0F" 2.5)

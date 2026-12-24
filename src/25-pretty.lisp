@@ -434,6 +434,7 @@ that it is printed as \". \" and the tail."
   "Prints OBJECT under *PRINT-CIRCLE*, in two passes."
   (let ((*%circle-table* (make-hash-table :test 'eq)) (*%circle-counter* 0) (*%circle-current* nil))
     (let ((*%circle-scanning* t)) (%output-object object (make-broadcast-stream) level))
+    (setq *%circle-current* nil)
     (let ((*%circle-scanning* nil)) (%output-object object stream level))))
 
 ;;; Logical blocks
@@ -446,6 +447,15 @@ printing stream and OBJECT."
     (unless (or (null string) (stringp string)) (error 'type-error :datum string :expected-type 'string)))
   (let ((stream (%output-stream designator)))
     (cond ((not (listp object)) (write object :stream stream))
+          ((and *print-circle* (null *%circle-table*) object)
+           ;; Not within a printing function that checks circularity: the two
+           ;; passes run here.
+           (let ((*%circle-table* (make-hash-table :test 'eq)) (*%circle-counter* 0) (*%circle-current* nil))
+             (let ((*%circle-scanning* t))
+               (%pprint-logical-block (make-broadcast-stream) object prefix per-line-prefix suffix function))
+             (setq *%circle-current* nil)
+             (let ((*%circle-scanning* nil))
+               (%pprint-logical-block stream object prefix per-line-prefix suffix function))))
           ((and object (%circle-block-reference object stream)))
           ((and *print-level* (>= *%print-depth* *print-level*)) (write-char #\# stream))
           ((%pretty-stream-p stream)

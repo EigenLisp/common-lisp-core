@@ -21,7 +21,7 @@ of concept.")
            (dolist (subform (cdr form) (values-list values))
              (setq values (multiple-value-list (compile-toplevel-values subform))))))
         ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
-              (get (car form) 'macro-function))
+              (get (car form) '%macro-function))
          (compile-toplevel-values (macroexpand-1 form)))
         (t (eval-compiled form))))
 
@@ -45,7 +45,7 @@ stores it as the function of NAME when NAME is not NIL."
                         return-from setq symbol-macrolet tagbody the throw unwind-protect))
        t))
 
-(defun macro-function (symbol &optional environment) (get symbol 'macro-function))
+(defun macro-function (symbol &optional environment) (get symbol '%macro-function))
 
 ;;; Proclamations (CLHS 3.8, PROCLAIM). The proclamations are recorded on the
 ;;; property lists of the names: SPECIAL, which the compiler obeys, and
@@ -67,7 +67,7 @@ stores it as the function of NAME when NAME is not NIL."
   (let ((identifier (car declaration-specifier))
         (arguments (cdr declaration-specifier)))
     (case identifier
-      ((special) (dolist (name arguments) (%put-value name 'special t)))
+      ((special) (dolist (name arguments) (%put-value name '%special t)))
       ((type) (dolist (name (cdr arguments)) (%put-value name '%proclaimed-type (car arguments))))
       ((ftype) (dolist (name (cdr arguments)) (%put-value (%function-name-symbol name) '%ftype (car arguments))))
       ((inline notinline)
@@ -106,7 +106,7 @@ or for (SETF NAME) a symbol made for it."
 (defun fmakunbound (name)
   "Removes the function or macro definition of NAME."
   (%set-fdefinition (%check-function-name name) nil)
-  (when (symbolp name) (remprop name (quote macro-function)))
+  (when (symbolp name) (remprop name (quote %macro-function)))
   name)
 (defun makunbound (symbol) (%object-set (%check-symbol symbol) 1 (%unbound)) symbol)
 (defun room (&optional (detail :default))

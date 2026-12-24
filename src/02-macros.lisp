@@ -57,7 +57,7 @@
   "Whether NAME names a function, a macro or a special operator."
   (%check-function-name name)
   (if (symbolp name)
-      (or (functionp (%object-ref name 2)) (and (get name (quote macro-function)) t) (and (%special-form-p name) t))
+      (or (functionp (%object-ref name 2)) (and (get name (quote %macro-function)) t) (and (%special-form-p name) t))
       (functionp (get (cadr name) 'setf-function))))
 (defun symbol-name (symbol) (%object-ref (%check-symbol symbol) 0))
 (defun %set-setf-function (name function) (%put name 'setf-function function) function)
@@ -244,15 +244,15 @@ and evaluates BODY."
 (defmacro defvar (name &optional (value nil value-p) documentation)
   "Proclaims NAME special, at compile time too, and sets it to VALUE unless it
 is bound."
-  `(progn (eval-when (:compile-toplevel) (%put ',name 'special t))
-          (%put ',name 'special t)
+  `(progn (eval-when (:compile-toplevel) (%put ',name '%special t))
+          (%put ',name '%special t)
           ,@(if value-p `((unless (boundp ',name) (setq ,name ,value))) nil)
           ',name))
 
 (defmacro defparameter (name value &optional documentation)
   "Proclaims NAME special, at compile time too, and sets it to VALUE."
-  `(progn (eval-when (:compile-toplevel) (%put ',name 'special t))
-          (%put ',name 'special t) (setq ,name ,value) ',name))
+  `(progn (eval-when (:compile-toplevel) (%put ',name '%special t))
+          (%put ',name '%special t) (setq ,name ,value) ',name))
 
 (defmacro defconstant (name value &optional documentation)
   "Defines NAME as a constant with VALUE, known at compile time too."
@@ -379,7 +379,7 @@ is bound."
 (defun macroexpand-1 (form &optional environment)
   "Expands FORM once if it is a macro form; returns the expansion and whether
 FORM was expanded."
-  (let ((expander (and (consp form) (symbolp (car form)) (get (car form) 'macro-function))))
+  (let ((expander (and (consp form) (symbolp (car form)) (get (car form) '%macro-function))))
     (if expander
         (values (funcall expander form environment) t)
         (values form nil))))
@@ -396,7 +396,7 @@ FORM was expanded."
   (cond ((symbolp place) `(setq ,place ,value))
         ((get (car place) 'setf-expander)
          (funcall (get (car place) 'setf-expander) (cdr place) value))
-        ((get (car place) 'macro-function)
+        ((get (car place) '%macro-function)
          (%setf-expansion (macroexpand-1 place) value))
         (t `(funcall (%setf-function ',(car place)) ,value ,@(cdr place)))))
 
@@ -417,7 +417,7 @@ FORM was expanded."
   (cond ((symbolp place)
          (let ((store (gensym "NEW")))
            (values nil nil (list store) `(setq ,place ,store) place)))
-        ((and (get (car place) 'macro-function) (not (get (car place) 'setf-expander)))
+        ((and (get (car place) '%macro-function) (not (get (car place) 'setf-expander)))
          (get-setf-expansion (macroexpand-1 place environment) environment))
         (t
          (let ((temporaries (mapcar (lambda (argument) (gensym "ARGUMENT")) (cdr place)))

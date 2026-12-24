@@ -111,12 +111,12 @@ NAME of DOC-TYPE."
 
 (defun compiler-macro-function (name &optional environment)
   "The compiler macro function of NAME, or NIL."
-  (if (symbolp name) (get name 'compiler-macro) (get (second name) 'setf-compiler-macro)))
+  (if (symbolp name) (get name '%compiler-macro) (get (second name) '%setf-compiler-macro)))
 
 (defun (setf compiler-macro-function) (function name &optional environment)
   (if (symbolp name)
-      (%put name 'compiler-macro function)
-      (%put (second name) 'setf-compiler-macro function))
+      (%put name '%compiler-macro function)
+      (%put (second name) '%setf-compiler-macro function))
   function)
 
 (defmacro define-compiler-macro (name lambda-list &body body)

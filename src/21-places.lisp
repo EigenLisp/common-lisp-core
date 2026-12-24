@@ -26,7 +26,7 @@ reads the place."
            (values nil nil (list store) (list 'setq place store) place)))
         ((%setf-expansion-function (car place))
          (funcall (%setf-expansion-function (car place)) place environment))
-        ((and (get (car place) 'macro-function) (not (get (car place) 'setf-expander)))
+        ((and (get (car place) '%macro-function) (not (get (car place) 'setf-expander)))
          (get-setf-expansion (macroexpand-1 place environment) environment))
         (t
          (let ((temporaries (mapcar (lambda (argument) (gensym "ARGUMENT")) (cdr place)))
@@ -48,7 +48,7 @@ expansion, and returns them."
         ((%setf-expansion-function (car place)) (%expansion-form place value))
         ((get (car place) 'setf-expander)
          (funcall (get (car place) 'setf-expander) (cdr place) value))
-        ((get (car place) 'macro-function)
+        ((get (car place) '%macro-function)
          (%setf-expansion (macroexpand-1 place) value))
         (t (list* 'funcall (list '%setf-function (list 'quote (car place))) value (cdr place)))))
 

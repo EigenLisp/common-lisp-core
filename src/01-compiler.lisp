@@ -129,7 +129,7 @@
       (record-set function 3 (append (function-free function) (list variable))))
     (note-free variable (function-parent function) owner)))
 
-(defun special-declared-p (symbol) (get symbol 'special))
+(defun special-declared-p (symbol) (get symbol '%special))
 
 ;;; Declarations: returns the symbols declared special in the declarations at
 ;;; the head of BODY, and the body without them (and without a documentation
@@ -162,7 +162,7 @@
 (defun find-macro (name environment)
   (cond ((local-function-p name environment) nil)
         ((local-macro name environment))
-        (t (get name 'macro-function))))
+        (t (get name '%macro-function))))
 (defun symbol-macro-entry (name environment)
   (let ((entry (assq name (environment-variables environment))))
     (and entry (consp (cdr entry)) (eq (cadr entry) :symbol-macro) entry)))
@@ -1233,8 +1233,8 @@
          (when (or (memq :execute (cadr form)) (memq :load-toplevel (cadr form)))
            (dolist (subform (cddr form)) (compile-toplevel subform))))
         ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
-              (get (car form) 'macro-function))
-         (compile-toplevel (funcall (get (car form) 'macro-function) form nil)))
+              (get (car form) '%macro-function))
+         (compile-toplevel (funcall (get (car form) '%macro-function) form nil)))
         (t (eval-compiled form))))
 
 ;;; Control does not continue after a transfer (THROW, GO, RETURN-FROM); the

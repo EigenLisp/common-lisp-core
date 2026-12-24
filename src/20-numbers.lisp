@@ -336,6 +336,8 @@ or -1.0."
         ((and (rationalp a) (rationalp b)) (%rational-compare a b))
         ((complexp a) (error 'type-error :datum a :expected-type 'real))
         ((complexp b) (error 'type-error :datum b :expected-type 'real))
+        ((not (realp a)) (error 'type-error :datum a :expected-type 'real))
+        ((not (realp b)) (error 'type-error :datum b :expected-type 'real))
         ((and (floatp a) (floatp b)) (%compare-doubles a b))
         ((or (not (%double-finite-p (if (floatp a) a b))) (%exact-double-p (if (floatp a) b a)))
          (%compare-doubles (%double a) (%double b)))

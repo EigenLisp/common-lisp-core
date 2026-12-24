@@ -1077,6 +1077,21 @@
        (list (ash (expt 2 100) -99) (ash (- (expt 2 100)) -99) (ash (- 1 (expt 2 100)) -99)
              (ash (expt 2 100) -200) (ash (- (expt 2 100)) -200)))
 
+;;; DO-SYMBOLS skips shadowed inherited symbols; comparisons check reals
+(defpackage "TEST-DS-USED" (:use) (:export "A" "B"))
+(defpackage "TEST-DS-USER" (:use "TEST-DS-USED") (:shadow "A"))
+(check 'do-symbols-shadowing '("TEST-DS-USED:B" "TEST-DS-USER:A")
+       (let ((names nil))
+         (do-symbols (s "TEST-DS-USER")
+           (push (concatenate 'string (package-name (symbol-package s)) ":" (symbol-name s)) names))
+         (sort (remove-if-not (lambda (n) (search "TEST-DS-" n)) names) #'string<)))
+(check 'do-symbols-no-shadowed 0
+       (let ((count 0))
+         (do-symbols (s "TEST-DS-USER") (when (eq s (find-symbol "A" "TEST-DS-USED")) (incf count)))
+         count))
+(check 'compare-non-real-datum #\Space
+       (handler-case (minusp #\Space) (type-error (c) (type-error-datum c))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

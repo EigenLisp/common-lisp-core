@@ -197,7 +197,7 @@
             name)))
 
 (defun %write-symbol-name (name stream)
-  (if (and *print-escape* (%symbol-name-needs-escape-p name))
+  (if (and (or *print-escape* *print-readably*) (%symbol-name-needs-escape-p name))
       (progn (write-char #\| stream)
              (dotimes (i (length name))
                (let ((c (char name i)))
@@ -209,7 +209,7 @@
 (defun %write-symbol (symbol stream)
   (let ((name (symbol-name symbol))
         (package (symbol-package symbol)))
-    (when *print-escape*
+    (when (or *print-escape* *print-readably*)
       (cond ((null package) (when (or *print-gensym* *print-readably*) (write-string "#:" stream)))
             ((eq package *keyword-package*) (write-char #\: stream))
             ((eq (find-symbol name *package*) symbol))
@@ -224,7 +224,7 @@
   (car (rassoc (char-code character) *character-names*)))
 
 (defun %write-character (character stream)
-  (if *print-escape*
+  (if (or *print-escape* *print-readably*)
       (let ((name (and (not (graphic-char-p character)) (char-name character))))
         (write-string "#\\" stream)
         (cond ((char= character #\Space) (write-string "Space" stream))
@@ -240,7 +240,7 @@
         (setq start (not (alphanumericp c)))))))
 
 (defun %write-string-object (string stream)
-  (if *print-escape*
+  (if (or *print-escape* *print-readably*)
       (progn (write-char #\" stream)
              (dotimes (i (length string))
                (let ((c (char string i)))
@@ -275,6 +275,9 @@
   (write-string "#(" stream)
   (dotimes (i (length vector))
     (unless (= i 0) (write-char #\Space stream))
+    (when (and *print-length* (>= i *print-length*))
+      (write-string "..." stream)
+      (return))
     (%output-object (aref vector i) stream (+ level 1)))
   (write-char #\) stream))
 
@@ -285,17 +288,24 @@
     (%write-integer (length dimensions) 10 stream)
     (write-char #\A stream)
     (if (null dimensions)
-        (progn (write-char #\Space stream) (%output-object (row-major-aref array 0) stream level))
+        (%output-object (row-major-aref array 0) stream level)
         (labels ((walk (dimensions level)
                    (if (null dimensions)
                        (progn (%output-object (row-major-aref array index) stream level)
                               (setq index (+ index 1)))
-                       (progn
-                         (write-char #\( stream)
-                         (dotimes (i (car dimensions))
-                           (unless (= i 0) (write-char #\Space stream))
-                           (walk (cdr dimensions) (+ level 1)))
-                         (write-char #\) stream)))))
+                       (if (and *print-level* (>= level *print-level*))
+                           (progn (write-char #\# stream)
+                                  (setq index (+ index (reduce #'* dimensions))))
+                           (progn
+                             (write-char #\( stream)
+                             (dotimes (i (car dimensions))
+                               (unless (= i 0) (write-char #\Space stream))
+                               (when (and *print-length* (>= i *print-length*))
+                                 (write-string "..." stream)
+                                 (setq index (+ index (* (- (car dimensions) i) (reduce #'* (cdr dimensions)))))
+                                 (return))
+                               (walk (cdr dimensions) (+ level 1)))
+                             (write-char #\) stream))))))
           (walk dimensions level)))))
 
 ;;; Other objects print unreadably.
@@ -329,7 +339,9 @@
 
 ;;; Objects with components, which *PRINT-LEVEL* abbreviates (CLHS 22.1.3).
 (defun %componentp (object)
-  (or (consp object) (and (arrayp object) (not (stringp object)) (not (bit-vector-p object)))))
+  (or (consp object)
+      (and (arrayp object) (not (stringp object)) (not (bit-vector-p object)))
+      (and (%structure-p object) (typep object 'structure-object))))
 
 (defun %output-object (object stream &optional (level *%print-depth*))
   (cond ((and *print-circle* (null *%circle-table*) (%circle-candidate-p object))
@@ -337,7 +349,8 @@
         ((and *%circle-table* (%circle-candidate-p object) (%circle-reference object stream)))
         ((and *print-level* (>= level *print-level*) (%componentp object)) (write-char #\# stream))
         ((and *%pretty-hook* (funcall *%pretty-hook* object stream level)))
-        ((and *print-object-hook* (funcall *print-object-hook* object stream)))
+        ((and *print-object-hook*
+              (let ((*%print-depth* (+ level 1))) (funcall *print-object-hook* object stream))))
         ((integerp object)
          (when (and *print-radix* (/= *print-base* 10))
            (write-string (case *print-base* (2 "#b") (8 "#o") (16 "#x") (t "#")) stream)

@@ -61,7 +61,7 @@ and *PRINT-CASE*."
 (defun %write-symbol-name (name stream)
   "Writes the symbol name NAME to STREAM, with vertical bars when
 *PRINT-ESCAPE* is true and it needs them."
-  (if (and *print-escape* (%symbol-name-needs-escape-p name))
+  (if (and (or *print-escape* *print-readably*) (%symbol-name-needs-escape-p name))
       (progn (write-char #\| stream)
              (dotimes (i (length name))
                (let ((c (char name i)))

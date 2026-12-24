@@ -35,6 +35,7 @@
   (blocks nil)
   (layouts nil)
   (open-sections nil)
+  (pending-prefix nil)
   (aborted nil))
 
 ;;; An operation in the queue. TYPE is :START, :END, :NEWLINE, :LITERAL or
@@ -103,7 +104,9 @@ when TRIM is true, without the blanks just before END."
     (when trim
       (loop (when (or (= last 0) (char/= (char buffer (- last 1)) #\Space)) (return))
             (setq last (- last 1))))
-    (when (> last 0) (write-string buffer (%pretty-target state) :end last))
+    (when (> last 0)
+      (%pretty-write-prefix state nil)
+      (write-string buffer (%pretty-target state) :end last))
     (replace buffer buffer :start2 count :end2 (%pretty-fill state))
     (setf (%pretty-fill state) (- (%pretty-fill state) count))
     (setf (%pretty-buffer-position state) end)))
@@ -150,10 +153,19 @@ only up to the end of the last per-line prefix."
         (let ((prefix (%pretty-layout-per-line-prefix layout)))
           (when prefix (replace text prefix :start1 (%pretty-layout-prefix-column layout))))))))
 
+(defun %pretty-write-prefix (state trim)
+  "Writes the text that starts the current line, if it is not yet written;
+with TRIM, without its blanks at the end, for a line with nothing after them."
+  (let ((prefix (%pretty-pending-prefix state)))
+    (when prefix
+      (setf (%pretty-pending-prefix state) nil)
+      (write-string (if trim (string-right-trim " " prefix) prefix) (%pretty-target state)))))
+
 (defun %pretty-abort (state position)
   "Ends the output at POSITION, as *PRINT-LINES* requires: \" ..\" and the
 suffixes of the open blocks."
   (%pretty-output state position t)
+  (%pretty-write-prefix state nil)
   (let ((target (%pretty-target state)))
     (write-string " .." target)
     (dolist (block (%pretty-blocks state))
@@ -172,10 +184,12 @@ before it and with the indentation of the innermost block."
                             ((null layout) 0)
                             ((%pretty-layout-miser layout) (%pretty-layout-start-column layout))
                             (t (%pretty-layout-indentation layout))))
-         (prefix (%pretty-prefix state indentation literal))
-         (target (%pretty-target state)))
-    (write-char #\Newline target)
-    (write-string prefix target)
+         (prefix (%pretty-prefix state indentation literal)))
+    ;; The prefix of a line is written with its first character, so that an
+    ;; empty line ends without blanks.
+    (%pretty-write-prefix state t)
+    (write-char #\Newline (%pretty-target state))
+    (setf (%pretty-pending-prefix state) prefix)
     (setf (%pretty-lines state) (+ (%pretty-lines state) 1))
     (setf (%pretty-offset state) (- position (length prefix)))))
 
@@ -486,16 +500,35 @@ printed what ends it on STREAM. CHECKED is NIL when the block has no list."
          (write-string ". " stream) (write list :stream stream) t)
         (t nil)))
 
-(defmacro pprint-logical-block ((stream-symbol object &key prefix per-line-prefix suffix) &body body)
+(defun %block-string (string)
+  "STRING, given to pprint-logical-block as a prefix or suffix, which must be
+a string (CLHS PPRINT-LOGICAL-BLOCK)."
+  (unless (stringp string) (error 'type-error :datum string :expected-type 'string))
+  string)
+
+(defmacro pprint-logical-block ((stream-symbol object &key (prefix nil prefix-p) (per-line-prefix nil per-line-p)
+                                                    (suffix nil suffix-p))
+                                &body body)
   "Prints the output of BODY in a logical block on the stream that
 STREAM-SYMBOL denotes, bound in BODY to a pretty printing stream."
+  (if (and prefix-p per-line-p)
+      '(error "Both :PREFIX and :PER-LINE-PREFIX are given to pprint-logical-block.")
+      (%pprint-logical-block-expansion stream-symbol object prefix prefix-p per-line-prefix per-line-p
+                                       suffix suffix-p body)))
+
+(defun %pprint-logical-block-expansion (stream-symbol object prefix prefix-p per-line-prefix per-line-p
+                                        suffix suffix-p body)
+  "The expansion of pprint-logical-block."
   (let* ((variable (cond ((null stream-symbol) '*standard-output*)
                          ((eq stream-symbol t) '*terminal-io*)
                          (t stream-symbol)))
          (list (gensym "LIST")) (count (gensym "COUNT")) (exit (gensym "EXIT"))
          (checked (gensym "CHECKED")) (object-value (gensym "OBJECT")) (parsed (%parse-body body nil)))
     `(let ((,object-value ,object))
-       (%pprint-logical-block ,variable ,object-value ,prefix ,per-line-prefix ,suffix
+       (%pprint-logical-block ,variable ,object-value
+                              ,(and prefix-p (list '%block-string prefix))
+                              ,(and per-line-p (list '%block-string per-line-prefix))
+                              ,(and suffix-p (list '%block-string suffix))
                               (lambda (,variable ,list)
                                 (let ((,count 0) (,checked (and ,list t)))
                                   (declare (ignorable ,count ,checked))

@@ -498,7 +498,7 @@
 (check 'array-2d-setf '(9 5) (let ((a (make-array '(2 3) :initial-element 0)))
                                 (setf (aref a 1 0) 9)
                                 (list (aref a 1 0) (array-row-major-index a 1 2))))
-(check 'array-rank-0 '(0 7 "#0A 7") (let ((a (make-array nil :initial-element 7)))
+(check 'array-rank-0 '(0 7 "#0A7") (let ((a (make-array nil :initial-element 7)))
                                        (list (array-rank a) (aref a) (prin1-to-string a))))
 (check 'array-read '((2 2) 4) (let ((a (read-from-string "#2A((1 2) (3 4))"))) (list (array-dimensions a) (aref a 1 1))))
 (check 'array-bounds :error (handler-case (aref (make-array '(2 2)) 2 0) (type-error () :error)))
@@ -1166,6 +1166,32 @@
 (check 'pprint-fill-circle "#1=(A . #1#)"
        (let ((*print-pretty* t) (*print-circle* t) (*print-length* 500))
          (with-output-to-string (s) (pprint-fill s (let ((x (list 'a))) (setf (cdr x) x) x)))))
+
+(check 'pretty-empty-line (format nil "(A~%~% )")
+       (let ((*print-pretty* t) (*print-right-margin* 20) (*print-miser-width* 20))
+         (with-output-to-string (s)
+           (pprint-logical-block (s nil :prefix "(" :suffix ")")
+             (write-string "A" s) (pprint-newline :miser s) (pprint-newline :mandatory s)))))
+(check 'pprint-logical-block-prefix-type 'type-error
+       (handler-case (pprint-logical-block (*standard-output* '(1) :prefix nil)) (type-error () 'type-error)))
+(check 'print-array-length-level '("#2A(...)" "#2A(#)" "#2A((#))" "#(A B ...)")
+       (list (write-to-string #2A(()) :pretty nil :length 0) (write-to-string #2A(()) :level 1 :pretty nil)
+             (write-to-string #2A((#2A((a)))) :level 2 :pretty nil) (write-to-string #(a b c d) :length 2 :pretty nil)))
+(defstruct test-level-structure a)
+(check 'print-level-structure '("#" "#S(TEST-LEVEL-STRUCTURE :A #)")
+       (list (write-to-string (make-test-level-structure :a '(1)) :level 0 :pretty nil)
+             (write-to-string (make-test-level-structure :a '(1)) :level 1 :pretty nil)))
+(check 'print-readably-gensym "#:ABC" (write-to-string (make-symbol "ABC") :gensym nil :readably t :escape nil))
+(check 'pprint-pop-circle "<#1=(1) 2 . #1#>"
+       (let* ((tail (list 1)) (x (list* tail 2 tail)) (*print-pretty* t) (*print-circle* t) (*print-escape* nil))
+         (with-output-to-string (os)
+           (pprint-logical-block (os x :prefix "<" :suffix ">")
+             (pprint-exit-if-list-exhausted)
+             (write (pprint-pop) :stream os)
+             (loop (pprint-exit-if-list-exhausted) (write #\Space :stream os) (write (pprint-pop) :stream os))))))
+(check 'prog '(4 (1 2))
+       (list (prog ((a 1)) top (when (> a 3) (return a)) (setq a (+ a 1)) (go top))
+             (prog* ((a 1) (b (+ a 1))) (return (list a b)))))
 
 ;;; 26-format.lisp: FORMAT and FORMATTER
 (check 'format-fixed '("1.500" "    3.14" "1.5" "3." " 0.13" "0.50" "+2.0")

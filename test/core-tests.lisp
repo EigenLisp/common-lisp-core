@@ -1151,6 +1151,18 @@
                (let ((*print-pretty* t) (*print-pprint-dispatch* table)) (prin1-to-string 'x))
                (progn (set-pprint-dispatch '(eql x) nil 0 table) (nth-value 1 (pprint-dispatch 'x table))))))
 
+(check 'pretty-nested-sections (format nil "(LET (Z (+ X Y))~% DDDDDDDDDDDDDDDDDDDDDDDDDDDDDD)")
+       (test-pretty 40 (lambda (s) (format s "~:<~W ~:<~^~W~@{ ~_~W~}~:> ~_~W~:>"
+                                           (list 'let '(z (+ x y)) (intern (make-string 30 :initial-element #\D)))))))
+(check 'pretty-code-style
+       (format nil "(DEFUN FOO (X Y)~%  \"Doc.\"~%  (LET ((Z (+ X Y)) (W (* X Y)))~%    (WHEN (> Z W) (PRINT Z))~%    (LIST Z W)))")
+       (test-pretty 40 (lambda (s) (prin1 '(defun foo (x y) "Doc."
+                                            (let ((z (+ x y)) (w (* x y))) (when (> z w) (print z)) (list z w)))
+                                          s))))
+(check 'pretty-malformed-forms '("(LET . 3)" "(DEFUN . X)" "(LET ((A . 1)) . 2)" "(WHEN)")
+       (mapcar (lambda (form) (test-pretty 40 (lambda (s) (prin1 form s))))
+               '((let . 3) (defun . x) (let ((a . 1)) . 2) (when))))
+
 ;;; 26-format.lisp: FORMAT and FORMATTER
 (check 'format-fixed '("1.500" "    3.14" "1.5" "3." " 0.13" "0.50" "+2.0")
        (list (format nil "~,3F" 1.5) (format nil "~8,2F" 3.14159) (format nil "~F" 1.5) (format nil "~,0F" 2.5)

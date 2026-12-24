@@ -34,6 +34,7 @@
   (lines 0)
   (blocks nil)
   (layouts nil)
+  (open-sections nil)
   (aborted nil))
 
 ;;; An operation in the queue. TYPE is :START, :END, :NEWLINE, :LITERAL or
@@ -274,14 +275,16 @@ is known."
   (let* ((block (car (%pretty-blocks state)))
          (depth (%pretty-block-depth block))
          (position (%pretty-end state)))
-    (dolist (op (%pretty-queue state))
-      (when (and (null (%pretty-op-end op))
-                 (member (%pretty-op-type op) '(:newline :start))
-                 (>= (%pretty-op-depth op) depth))
-        (setf (%pretty-op-end op) position)))
+    ;; The sections that this newline ends, whether or not their operations
+    ;; are still in the queue.
+    (setf (%pretty-open-sections state)
+          (remove-if (lambda (op)
+                       (when (>= (%pretty-op-depth op) depth) (setf (%pretty-op-end op) position) t))
+                     (%pretty-open-sections state)))
     (setf (%pretty-block-section-start block) position)
-    (%pretty-enqueue state (make-%pretty-op :type :newline :kind kind :position position :depth depth
-                                            :block block))
+    (push (%pretty-enqueue state (make-%pretty-op :type :newline :kind kind :position position :depth depth
+                                                  :block block))
+          (%pretty-open-sections state))
     (%pretty-process state nil)))
 
 (defun %pretty-start-block (state prefix per-line-prefix suffix)
@@ -291,6 +294,7 @@ is known."
                                     :per-line-prefix per-line-prefix :suffix (or suffix ""))))
     (setf (%pretty-op-block op) block)
     (%pretty-enqueue state op)
+    (push op (%pretty-open-sections state))
     (push block (%pretty-blocks state))
     (%pretty-add-text state (or per-line-prefix prefix ""))
     (setf (%pretty-block-section-start block) (%pretty-end state))
@@ -306,8 +310,9 @@ is known."
 (defun %pretty-finish (state)
   "Ends the output of STATE: every section not yet ended ends here."
   (unless (%pretty-aborted state)
-    (dolist (op (%pretty-queue state))
-      (unless (%pretty-op-end op) (setf (%pretty-op-end op) (%pretty-end state))))
+    (dolist (op (%pretty-open-sections state))
+      (setf (%pretty-op-end op) (%pretty-end state)))
+    (setf (%pretty-open-sections state) nil)
     (%pretty-process state t)
     (%pretty-output state (%pretty-end state))))
 

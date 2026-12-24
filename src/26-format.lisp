@@ -593,6 +593,16 @@ modifiers and the parameters."
          (*%format-all* (if (or sublists (%directive-at directive)) *%format-all* items))
          (count 0)
          (outer (list 'iteration)))
+    (when (and (%directive-at directive) (not sublists) *%format-pop*)
+      ;; In a logical block, the remaining arguments are the list of the block,
+      ;; taken by pprint-pop.
+      (catch outer
+        (let ((*%format-up* outer))
+          (loop (when (and limit (>= count limit)) (return))
+                (when (and (null *%format-arguments*) (not (and once (= count 0)))) (return))
+                (%interpret stream body)
+                (setq count (+ count 1)))))
+      (return-from %format-iteration nil))
     (catch outer
       (loop
         (when (and limit (>= count limit)) (return))
@@ -633,9 +643,10 @@ all the remaining arguments with @."
   (let* ((clauses (%directive-clauses directive))
          (separators (%directive-separators directive))
          (body-index (if (cdr clauses) 1 0))
-         (prefix (if (cdr clauses) (%clause-text (first clauses)) ""))
+         (parens (%directive-colon directive))
+         (prefix (cond ((cdr clauses) (%clause-text (first clauses))) (parens "(") (t "")))
          (per-line (and separators (%directive-at (first separators))))
-         (suffix (if (cddr clauses) (%clause-text (third clauses)) ""))
+         (suffix (cond ((cddr clauses) (%clause-text (third clauses))) (parens ")") (t "")))
          (body (nth body-index clauses))
          (body (if (%directive-at (%directive-close directive)) (%fill-tokens body) body))
          (list (if (%directive-at directive)
@@ -728,3 +739,24 @@ fill pointer, or NIL for a new string, which is returned."
 CONTROL with them and returns the arguments it did not use."
   (let ((stream (gensym "STREAM")) (arguments (gensym "ARGUMENTS")))
     `(lambda (,stream &rest ,arguments) (%format-control ,stream ,control ,arguments))))
+
+;;; Indentation styles for code in the initial pprint dispatch table, written
+;;; with the directives of logical blocks.
+
+(defun %pprint-style (control)
+  "A pprint dispatch function that prints a list by CONTROL."
+  (lambda (stream list) (format stream control list)))
+
+(set-pprint-dispatch '(cons (member defun defmacro define-compiler-macro defgeneric))
+                     (%pprint-style "~:<~^~W~^ ~@_~:I~W~^ ~:_~:/pprint-fill/~1I~@{ ~_~W~}~:>")
+                     -5 *%initial-pprint-dispatch*)
+(set-pprint-dispatch '(cons (member let let* symbol-macrolet))
+                     (%pprint-style "~:<~^~W~^ ~@_~:<~@{~:<~^~W~@{ ~_~W~}~:>~^ ~_~}~:>~1I~@{~^ ~_~W~}~:>")
+                     -5 *%initial-pprint-dispatch*)
+(set-pprint-dispatch '(cons (member progn prog1 prog2 locally unwind-protect))
+                     (%pprint-style "~:<~^~W~1I~@{ ~_~W~}~:>")
+                     -5 *%initial-pprint-dispatch*)
+(set-pprint-dispatch '(cons (member block when unless dolist dotimes catch lambda))
+                     (%pprint-style "~:<~^~W~^ ~@_~W~1I~@{ ~_~W~}~:>")
+                     -5 *%initial-pprint-dispatch*)
+(setq *print-pprint-dispatch* (copy-pprint-dispatch nil))

@@ -1151,6 +1151,38 @@
                (let ((*print-pretty* t) (*print-pprint-dispatch* table)) (prin1-to-string 'x))
                (progn (set-pprint-dispatch '(eql x) nil 0 table) (nth-value 1 (pprint-dispatch 'x table))))))
 
+;;; 26-format.lisp: FORMAT and FORMATTER
+(check 'format-fixed '("1.500" "    3.14" "1.5" "3." " 0.13" "0.50" "+2.0")
+       (list (format nil "~,3F" 1.5) (format nil "~8,2F" 3.14159) (format nil "~F" 1.5) (format nil "~,0F" 2.5)
+             (format nil "~5,2F" 0.125) (format nil "~4,2F" 0.5) (format nil "~@F" 2.0)))
+(check 'format-exponential '("1.5d+0" "1.23d+4" " 1.230d-04" "1.5    " "3.14")
+       (list (format nil "~E" 1.5) (format nil "~,2E" 12345.0) (format nil "~10,3,2E" 0.000123)
+             (format nil "~G" 1.5) (format nil "~$" 3.14159)))
+(check 'format-radix
+       '("one million two hundred thirty-four thousand five hundred sixty-seven" "forty-second" "MCMXCIX" "IIII"
+         "1010" "1,234,567" "00000042" "+5" "***42")
+       (list (format nil "~R" 1234567) (format nil "~:R" 42) (format nil "~@R" 1999) (format nil "~:@R" 4)
+             (format nil "~2R" 10) (format nil "~:D" 1234567) (format nil "~8,'0D" 42) (format nil "~@D" 5)
+             (format nil "~v,vD" 5 #\* 42)))
+(check 'format-padding-iteration '("ab        |" "        ab|" "()" "1, 2, 3" "A=1 B=2 " "123" "many" "two")
+       (list (format nil "~10A|" "ab") (format nil "~10@A|" "ab") (format nil "~:A" nil)
+             (format nil "~{~A~^, ~}" '(1 2 3)) (format nil "~:{~A=~A ~}" '((a 1) (b 2))) (format nil "~@{~A~}" 1 2 3)
+             (format nil "~[zero~;one~:;many~]" 5) (format nil "~#[none~;one~;two~]" 1 2)))
+(check 'format-conditional-indirection '("x=3" "" "<1> 2" "<1> 2")
+       (list (format nil "~@[x=~A~]" 3) (format nil "~@[x=~A~]" nil) (format nil "~? ~A" "<~A>" '(1) 2)
+             (format nil "~@? ~A" "<~A>" 1 2)))
+(check 'format-justification '("foo    bar" "       foo" "hello HI")
+       (list (format nil "~10<foo~;bar~>") (format nil "~10:<foo~>") (format nil "~(HeLLo~) ~:@(hi~)")))
+(check 'format-logical-block (list "(1 2)" (format nil "AAA BBB~%CCC DDD"))
+       (list (format nil "~<(~;~A ~A~;)~:>" '(1 2))
+             (let ((*print-pretty* t) (*print-right-margin* 10)) (format nil "~<~@{~A~^ ~:_~}~:>" '(aaa bbb ccc ddd)))))
+(check 'formatter '("1-2" (3))
+       (let ((function (formatter "~A-~A")))
+         (list (with-output-to-string (s) (funcall function s 1 2)) (funcall function (make-broadcast-stream) 1 2 3))))
+(check 'format-fill-pointer "ab12"
+       (let ((s (make-array 2 :element-type 'character :adjustable t :fill-pointer 2 :initial-contents "ab")))
+         (format s "~D~D" 1 2) s))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

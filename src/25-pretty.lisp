@@ -351,7 +351,7 @@ effect after the next line break."
     ((:line :section)
      (cond ((< column colnum) (- colnum column))
            ((= colinc 0) 0)
-           (t (- (+ colnum (* colinc (max 1 (ceiling (- column colnum) colinc)))) column))))
+           (t (- colinc (mod (- column colnum) colinc)))))
     (t (+ colnum (if (> colinc 0) (mod (- (+ column colnum)) colinc) 0)))))
 
 (defun pprint-tab (kind colnum colinc &optional stream)

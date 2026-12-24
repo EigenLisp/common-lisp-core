@@ -86,6 +86,7 @@ stream is followed to its input stream."
       ((:string-output)
        (dotimes (i (length text)) (%structure-set stream 4 (cons (char text i) (%structure-ref stream 4)))))
       ((:broadcast) (dolist (component (%structure-ref stream 14)) (write-string text component)))
+      ((:pretty) (%pretty-write stream text))
       (t (error 'type-error :datum stream :expected-type '(satisfies output-stream-p))))
     (%structure-set stream 3 (if newline
                                  (- (length text) newline 1)

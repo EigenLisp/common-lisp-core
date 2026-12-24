@@ -75,14 +75,29 @@ evaluated and the number that failed."
                            (ansi-note-failure name form condition))))))))
     (values count failed)))
 
+(defun ansi-file-forms (name)
+  "The forms of the file NAME of ansi-test, read in CL-TEST."
+  (let ((stream (make-string-input-stream (%octets-string (%read-whole-file (ansi-path name)))))
+        (eof (list :eof))
+        (forms nil)
+        (*package* (find-package "CL-TEST")))
+    (loop (let ((form (handler-case (read stream nil eof) (error () eof))))
+            (when (eq form eof) (return (nreverse forms)))
+            (push form forms)))))
+
 (defun ansi-load-names (form directory)
   "The names of the files that FORM, a form of a load.lsp of ansi-test, loads,
 relative to the root: by LOAD and COMPILE-AND-LOAD in DIRECTORY, and by
-COMPILE-AND-LOAD* in auxiliary/."
+COMPILE-AND-LOAD* in auxiliary/. A load.lsp that FORM loads, such as
+printer/format/load.lsp, gives the files it loads, whose names ansi-test
+takes relative to the same DIRECTORY."
   (cond ((atom form) nil)
         ((and (member (car form) '(load compile-and-load) :test #'string-equal-symbol)
               (stringp (cadr form)))
-         (list (concatenate 'string directory (cadr form))))
+         (let ((name (concatenate 'string directory (cadr form))))
+           (if (and (>= (length name) 8) (string= (subseq name (- (length name) 8)) "load.lsp"))
+               (mapcan (lambda (subform) (ansi-load-names subform directory)) (ansi-file-forms name))
+               (list name))))
         ((and (string-equal-symbol (car form) 'compile-and-load*) (stringp (cadr form)))
          (list (concatenate 'string "auxiliary/" (cadr form))))
         (t (mapcan (lambda (subform) (ansi-load-names subform directory))

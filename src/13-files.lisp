@@ -177,7 +177,7 @@
   (setq *print-object-hook*
         (lambda (object stream)
           (cond ((pathnamep object)
-                 (if *print-escape*
+                 (if (or *print-escape* *print-readably*)
                      (progn (write-string "#P" stream) (%write-string-object (namestring object) stream))
                      (write-string (namestring object) stream))
                  t)

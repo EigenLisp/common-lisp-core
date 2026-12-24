@@ -416,7 +416,9 @@ cannot be written in W columns."
 ;;; Interpretation
 
 (defun %format-up-p (parameters)
-  "Whether ~^ with PARAMETERS ends its construct."
+  "Whether ~^ with PARAMETERS ends its construct. A parameter V whose value
+is NIL counts as omitted."
+  (setq parameters (remove nil parameters))
   (case (length parameters)
     ((0) (null *%format-arguments*))
     ((1) (eql (first parameters) 0))
@@ -634,8 +636,11 @@ their literal text, as ~:@> requires."
                       (setq start end)))))))))
 
 (defun %clause-text (tokens)
-  "The literal text of TOKENS, the prefix or suffix of a logical block."
-  (apply #'concatenate 'string (remove-if-not #'stringp tokens)))
+  "The literal text of TOKENS, the prefix or suffix of a logical block, which
+may not contain directives (CLHS 22.3.5.2)."
+  (unless (every #'stringp tokens)
+    (error "FORMAT: the prefix or suffix of ~~<...~~:> holds a directive in ~S" *%format-control*))
+  (apply #'concatenate 'string tokens))
 
 (defun %format-logical-block (stream directive)
   "~<prefix~;body~;suffix~:>: a logical block whose list is the argument, or
@@ -732,6 +737,7 @@ fill pointer, or NIL for a new string, which is returned."
          (let ((text (with-output-to-string (s) (%format-control s control arguments))))
            (dotimes (i (length text)) (vector-push-extend (char text i) destination))
            nil))
+        ((eq destination t) (%format-control *standard-output* control arguments) nil)
         (t (%format-control (%output-stream destination) control arguments) nil)))
 
 (defmacro formatter (control)

@@ -1225,6 +1225,13 @@
        (let ((s (make-array 2 :element-type 'character :adjustable t :fill-pointer 2 :initial-contents "ab")))
          (format s "~D~D" 1 2) s))
 
+(check 'format-t-standard-output "x1"
+       (with-output-to-string (*standard-output*) (format t "x~D" 1)))
+(check 'format-up-nil-parameter '("876" "1234")
+       (list (format nil "~{~0,v^~A~}" '(3 8 1 7 3 6 nil 5)) (format nil "~{~1,2,v^~A~}" '(0 1 0 2 0 3 nil 4))))
+(check 'format-block-prefix-directive 'error
+       (handler-case (format nil "~<foo~A~;~A~;bar~:>" '(x) '(y)) (error () 'error)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

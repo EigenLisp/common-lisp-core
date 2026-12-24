@@ -149,9 +149,21 @@
           (when (eql (%decimal-to-double digits (- scale)) x)
             (return (values digits (- scale)))))))))
 
+;;; The exponent marker of a printed float (CLHS 22.1.3.1.3): none in fixed
+;;; notation, and E in scientific notation, when the format of the float is
+;;; that of *READ-DEFAULT-FLOAT-FORMAT*; otherwise the marker of its format.
+;;; Core has one float type, the double, which each of the four float type
+;;; names denotes (CLHS 12.1.4.2), so every float of Core has the default
+;;; format of reading.
+(defun %default-float-format-p (x)
+  "Whether the float X has the format of *READ-DEFAULT-FLOAT-FORMAT*."
+  (declare (ignore x))
+  (and (member *read-default-float-format* '(short-float single-float double-float long-float)) t))
+
 (defun %write-double (x stream)
   (cond ((%double-equal x (%double-from-fixnum 0))
-         (write-string (if (= (logand (%double-high-bits x) 2147483648) 0) "0.0d0" "-0.0d0") stream))
+         (when (/= (logand (%double-high-bits x) 2147483648) 0) (write-char #\- stream))
+         (write-string (if (%default-float-format-p x) "0.0" "0.0d0") stream))
         ((not (%double-equal x x)) (write-string "#<double-float quiet NaN>" stream))
         ((= (logand (ash (%double-high-bits x) -20) 2047) 2047)
          (write-string (if (minusp x) "#.double-float-negative-infinity"
@@ -177,12 +189,12 @@
                          (t (write-string (subseq text 0 point) stream)
                             (write-char #\. stream)
                             (write-string (subseq text point) stream)))
-                   (write-string "d0" stream))
+                   (unless (%default-float-format-p x) (write-string "d0" stream)))
                  (progn
                    (write-char (char text 0) stream)
                    (write-char #\. stream)
                    (write-string (if (= count 1) "0" (subseq text 1)) stream)
-                   (write-char #\d stream)
+                   (write-char (if (%default-float-format-p x) #\e #\d) stream)
                    (%write-integer (- point 1) 10 stream))))))))
 
 ;;; Symbols

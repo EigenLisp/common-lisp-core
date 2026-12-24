@@ -49,7 +49,10 @@ limit; returns the lines of its output and its exit status."
         ;; The tests make and delete files, in a directory of their own.
         (uiop:run-program (list "timeout" (princ-to-string *time-limit*) *kernel* image)
                           :directory (ensure-directories-exist *scratch-directory*)
-                          :input path :output :string :error-output :string :ignore-error-status t)
+                          :input path :output :string :error-output :string :ignore-error-status t
+                          ;; A test may print a code point that is not a
+                          ;; character of UTF-8, such as a surrogate.
+                          :external-format '(:utf-8 :replacement #\?))
       (declare (ignore error-output))
       (values (uiop:split-string output :separator '(#\Newline)) status))))
 

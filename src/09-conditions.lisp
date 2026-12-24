@@ -68,6 +68,9 @@
 (define-condition simple-type-error (simple-condition type-error) ())
 
 (define-condition program-error (error) ())
+(define-condition simple-program-error (simple-condition program-error) ())
+(defun %program-error (message &rest objects)
+  (error 'simple-program-error :format-control "~A~{ ~S~}" :format-arguments (list message objects)))
 (define-condition control-error (error) ())
 (define-condition parse-error (error) ())
 (define-condition storage-condition (serious-condition) ())

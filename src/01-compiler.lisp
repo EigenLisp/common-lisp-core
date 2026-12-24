@@ -277,11 +277,15 @@
 (setq *foldable-primitives* '(%fixnum-add %fixnum-sub %fixnum-mul %fixnum-logand
                               %fixnum-logior %fixnum-logxor))
 
+;;; Signals a PROGRAM-ERROR, of MESSAGE and OBJECTS, once the condition system
+;;; is defined (09-conditions.lisp redefines this); until then a simple error.
+(defun %program-error (message &rest objects) (apply #'error message objects))
+
 (defun convert-primitive (form environment)
   (let ((entry (assq (car form) *inline-primitives*))
         (arguments (convert-list (cdr form) environment)))
     (unless (= (length arguments) (cadr entry))
-      (error "Wrong number of arguments:" form))
+      (%program-error "Wrong number of arguments:" form))
     (if (and (memq (car form) *foldable-primitives*)
              (every (lambda (node) (and (eq (car node) :constant) (fixnump (cadr node))))
                     arguments))
@@ -1125,10 +1129,10 @@
       (%check-key-list list keys))))
 (defun %check-key-list (list keys)
   (cond ((null list) nil)
-        ((null (cdr list)) (error "Odd number of keyword arguments:" list))
+        ((null (cdr list)) (%program-error "Odd number of keyword arguments:" list))
         ((or (memq (car list) keys) (eq (car list) :allow-other-keys))
          (%check-key-list (cddr list) keys))
-        (t (error "Unknown keyword argument:" (car list)))))
+        (t (%program-error "Unknown keyword argument:" (car list)))))
 
 ;;; The value, then the flag when SUPPLIED, are on the stack.
 (defun generate-bind-with-flag (variable supplied function)

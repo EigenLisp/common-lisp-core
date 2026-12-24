@@ -97,7 +97,7 @@
       '(&optional &rest &body &key &allow-other-keys &aux &whole &environment))
 
 (defun %destructuring-error (whole lambda-list)
-  (error "The list does not match the lambda list:" (list whole lambda-list)))
+  (%program-error "The list does not match the lambda list:" (list whole lambda-list)))
 
 ;;; Returns the bindings, for LET*, that destructure the value of the variable
 ;;; WHOLE by LAMBDA-LIST, a destructuring lambda list without &WHOLE and

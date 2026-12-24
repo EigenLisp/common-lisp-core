@@ -338,7 +338,10 @@ NIL when it was made."
       (maphash (lambda (name symbol) (funcall function symbol)) (%package-internals package)))
     (unless external-only
       (dolist (used (package-use-list package))
-        (maphash (lambda (name symbol) (funcall function symbol)) (%package-externals used))))))
+        ;; An inherited symbol is not accessible when a symbol of its name is
+        ;; present in PACKAGE and shadows it.
+        (maphash (lambda (name symbol) (when (eq (find-symbol name package) symbol) (funcall function symbol)))
+                 (%package-externals used))))))
 
 (defmacro do-symbols ((variable &optional (package '*package*) result) &body body)
   `(block nil (%do-symbols-function (lambda (,variable) ,@body) ,package nil) ,result))

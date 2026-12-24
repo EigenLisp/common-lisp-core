@@ -460,6 +460,22 @@ FORM was expanded."
          ,setter
          (car ,list)))))
 
+(defun %prog-expansion (binder bindings body)
+  "The expansion of PROG or PROG*: BINDER of BINDINGS, with the declarations
+at the head of BODY, around a TAGBODY of the rest, in a block named NIL."
+  (let ((declarations nil))
+    (loop (unless (and (consp (car body)) (eq (car (car body)) 'declare)) (return))
+          (push (pop body) declarations))
+    `(block nil (,binder ,bindings ,@(nreverse declarations) (tagbody ,@body)))))
+
+(defmacro prog (bindings &body body)
+  "Binds BINDINGS in parallel, and runs BODY as a TAGBODY in a block named NIL."
+  (%prog-expansion 'let bindings body))
+
+(defmacro prog* (bindings &body body)
+  "Binds BINDINGS in sequence, and runs BODY as a TAGBODY in a block named NIL."
+  (%prog-expansion 'let* bindings body))
+
 ;;; The places of the conses, symbols and lists.
 (%set-setf-expander 'car (lambda (arguments value) `(%set-car ,(car arguments) ,value)))
 (%set-setf-expander 'cdr (lambda (arguments value) `(%set-cdr ,(car arguments) ,value)))

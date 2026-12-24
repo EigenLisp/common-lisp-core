@@ -129,6 +129,9 @@ failures."
     (let ((root (namestring (uiop:ensure-directory-pathname (truename root))))
           (results (uiop:ensure-directory-pathname results)))
       (ensure-directories-exist results)
+      ;; Compiled files that an earlier image wrote do not load in this one.
+      (dolist (fasl (directory (merge-pathnames "**/*.fasl" root)))
+        (delete-file fasl))
       (format t "~&Building the suite image~%")
       (build-suite root results)
       (with-open-file (summary (merge-pathnames "summary.txt" results) :direction :output :if-exists :supersede)

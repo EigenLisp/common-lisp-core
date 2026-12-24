@@ -265,7 +265,8 @@
                  (setq count (+ count 1))
                  (setq list (cdr list))
                  (cond ((null list) (return))
-                       ((atom list) (write-string " . " stream) (%output-object list stream (+ level 1))
+                       ((or (atom list) (and *%circle-table* (%circle-shared-p list)))
+                        (write-string " . " stream) (%output-object list stream (+ level 1))
                         (return))
                        (t (write-char #\Space stream)))))
          (write-char #\) stream))))
@@ -318,8 +319,24 @@
 ;;; is defined, through the hook *PRINT-OBJECT-HOOK*.
 (defvar *print-object-hook* nil)
 
-(defun %output-object (object stream &optional (level 0))
-  (cond ((and *print-level* (> level *print-level*)) (write-char #\# stream))
+;;; The pretty printer (25-pretty.lisp) sets the hook *%PRETTY-HOOK*, of the
+;;; object, the stream and the depth, and the circularity functions that
+;;; *%CIRCLE-TABLE* enables. *%PRINT-DEPTH* is the depth in lists and logical
+;;; blocks of an object printed by WRITE from within a printing function.
+(defvar *%pretty-hook* nil)
+(defvar *%print-depth* 0)
+(defvar *%circle-table* nil)
+
+;;; Objects with components, which *PRINT-LEVEL* abbreviates (CLHS 22.1.3).
+(defun %componentp (object)
+  (or (consp object) (and (arrayp object) (not (stringp object)) (not (bit-vector-p object)))))
+
+(defun %output-object (object stream &optional (level *%print-depth*))
+  (cond ((and *print-circle* (null *%circle-table*) (%circle-candidate-p object))
+         (%output-with-circle object stream level))
+        ((and *%circle-table* (%circle-candidate-p object) (%circle-reference object stream)))
+        ((and *print-level* (>= level *print-level*) (%componentp object)) (write-char #\# stream))
+        ((and *%pretty-hook* (funcall *%pretty-hook* object stream level)))
         ((and *print-object-hook* (funcall *print-object-hook* object stream)))
         ((integerp object)
          (when (and *print-radix* (/= *print-base* 10))

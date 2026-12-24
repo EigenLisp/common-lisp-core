@@ -1092,6 +1092,19 @@
 (check 'compare-non-real-datum #\Space
        (handler-case (minusp #\Space) (type-error (c) (type-error-datum c))))
 
+;;; No standard symbol carries a property under a standard indicator
+;;; (CLHS 11.1.2.1.2)
+(check 'standard-property-indicators nil
+       (let ((found nil))
+         (do-external-symbols (s "COMMON-LISP")
+           (loop for e on (symbol-plist s) by #'cddr
+                 do (let ((indicator (car e)))
+                      (when (and (symbolp indicator)
+                                 (or (eq (symbol-package indicator) (find-package "COMMON-LISP"))
+                                     (keywordp indicator)))
+                        (pushnew indicator found)))))
+         found))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

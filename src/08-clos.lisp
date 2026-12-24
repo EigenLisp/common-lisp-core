@@ -380,7 +380,7 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
   (or (gethash name *generic-functions*)
       (let ((existing (and (fboundp name) (%fdefinition name)))
             (record (%make-structure 'generic-function 5)))
-        (when (and (symbolp name) (or (get name (quote macro-function)) (%special-form-p name)))
+        (when (and (symbolp name) (or (get name (quote %macro-function)) (%special-form-p name)))
           (error "~S names a macro or a special operator, not a generic function." name))
         (when (and existing (not (%standard-name-p name)))
           (error "~S names an ordinary function, not a generic function." name))

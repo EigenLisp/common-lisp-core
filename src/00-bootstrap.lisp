@@ -84,7 +84,7 @@
                                    (cons (car list) (%rest-lambda-list (cdr list)))))))
 (fset '%define-macro (lambda (name expander)
                        (%set-macro name expander)
-                       (%put name 'macro-function expander)
+                       (%put name '%macro-function expander)
                        name))
 (%define-macro (quote quasiquote) (lambda (form environment) (%quasiquote (cadr form))))
 (%define-macro (quote defmacro)

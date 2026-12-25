@@ -22,7 +22,7 @@ env:
   # The revisions of the Metamachine and the VLM used: their open pull
   # requests, until merged.
   METAMACHINE_REF: main
-  VLM_REF: forwarding-and-time-zone
+  VLM_REF: main
 
 jobs:
   sbcl:

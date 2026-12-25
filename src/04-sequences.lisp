@@ -714,7 +714,7 @@ otherwise a new array. Elements at subscripts valid in both keep their values
            (do ((i (- (length sequence) 1) (- i 1)))
                ((< i 0) result)
              (push (%row-major-ref sequence i) result))))
-        (t (error "Not a sequence:" sequence))))
+        (t (error 'type-error :datum sequence :expected-type 'sequence))))
 
 ;;; A sequence of the type TYPE (LIST, VECTOR or STRING, or a sequence whose
 ;;; kind is taken: a simple vector of its element type) holding the elements of
@@ -1133,9 +1133,18 @@ by their elements."
 ;;; count and the vector of buckets, each a list of (key . value) pairs.
 
 (defun %string-hash (string)
-  (let ((hash 0))
-    (dotimes (i (length string) hash)
-      (setq hash (logand (+ (* hash 31) (char-code (char string i))) 1073741823)))))
+  "A hash of the characters of STRING. A simple string, such as the name of a
+symbol, is read by the primitives of fixnums and of raw data directly: this is
+the path of every lookup of a symbol in a hash table."
+  (if (simple-string-p string)
+      (let ((hash 0) (count (%object-ref string 0)) (index 0))
+        (loop (when (%fixnum-equal index count) (return hash))
+              (setq hash (%fixnum-logand (%fixnum-add (%fixnum-mul hash 31) (%raw-ref32 string index))
+                                         1073741823))
+              (setq index (%fixnum-add index 1))))
+      (let ((hash 0))
+        (dotimes (i (length string) hash)
+          (setq hash (logand (+ (* hash 31) (char-code (char string i))) 1073741823))))))
 
 ;;; A hash of OBJECT consistent with the test: equal objects have equal hashes.
 ;;; Objects that move with the collector and have no contents to hash fall in
@@ -1187,10 +1196,18 @@ by their elements."
 (defun hash-table-count (table) (%structure-ref (%check-hash-table table) 1))
 
 (defun %bucket-index (table key)
-  (mod (%hash key (%structure-ref table 0) 4) (length (%structure-ref table 2))))
+  "The index of the bucket of KEY in TABLE. The hash and the number of buckets
+are fixnums, not negative, so their remainder is taken by the primitive."
+  (%fixnum-remainder (%hash key (%structure-ref table 0) 4) (%object-ref (%structure-ref table 2) 0)))
 (defun %hash-pair (table key)
-  (assoc key (svref (%structure-ref table 2) (%bucket-index table key))
-         :test (symbol-function (%structure-ref table 0))))
+  "The pair of KEY in TABLE, or NIL. A table of EQ compares by the primitive."
+  (let ((bucket (svref (%structure-ref table 2) (%bucket-index table key)))
+        (test (%structure-ref table 0)))
+    (if (eq test 'eq)
+        (loop (when (null bucket) (return nil))
+              (when (eq (car (car bucket)) key) (return (car bucket)))
+              (setq bucket (cdr bucket)))
+        (assoc key bucket :test (symbol-function test)))))
 
 (defun gethash (key table &optional default)
   "The value of KEY in TABLE, and whether it was found."

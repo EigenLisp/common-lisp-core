@@ -650,8 +650,9 @@ ANSWERS is given; returns whether it was the first."
 environment.")
 
 (defun macroexpand-1 (form &optional environment)
-  "Expands FORM once if it is a macro form, by *MACROEXPAND-HOOK*, or a symbol
-macro; returns the expansion and whether FORM was expanded."
+  "Expands FORM once if it is a macro form, global or local in ENVIRONMENT, by
+*MACROEXPAND-HOOK*, or a symbol macro; returns the expansion and whether FORM
+was expanded."
   (cond ((and (symbolp form) form)
          (let ((local (and environment (symbol-macro-entry form environment))))
            (cond (local (values (caddr local) t))
@@ -659,7 +660,7 @@ macro; returns the expansion and whether FORM was expanded."
                        (get form '%symbol-macro))
                   (values (car (get form '%symbol-macro)) t))
                  (t (values form nil)))))
-        (t (let ((expander (and (consp form) (symbolp (car form)) (get (car form) '%macro-function))))
+        (t (let ((expander (and (consp form) (symbolp (car form)) (find-macro (car form) environment))))
              (if expander
                  (values (funcall *macroexpand-hook* expander form environment) t)
                  (values form nil))))))

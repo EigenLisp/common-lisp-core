@@ -1403,6 +1403,51 @@
                          '(1768435200 1784073600))
                  (list (subseq (multiple-value-list (%zone-offset (%parse-tz-string "<-0530>5:30") 0)) 0 2)))))
 
+;;; Places in the lexical environment; SETF of VALUES and GETF (round 8).
+(check 'setf-local-macro '(6 a (6 2) (a 4))
+       (let ((z (list 3 4)))
+         (macrolet ((%m (x) `(car ,x)))
+           (let ((y (list 1 2))) (list (setf (%m y) 6) (setf (%m z) 'a) y z)))))
+(check 'setf-no-pairs '((nil) (nil)) (list (multiple-value-list (setf)) (multiple-value-list (eval '(progn)))))
+(check 'setf-values '(1 2 3)
+       (let ((x nil) (y nil) (z nil)) (setf (values x y z) (values 1 2 3)) (list x y z)))
+(check 'setf-getf '((c 3 a 10 b 2) (y (1) x 6))
+       (list (let ((p (copy-list '(a 1 b 2)))) (setf (getf p 'c) 3) (setf (getf p 'a) 10) p)
+             (let ((p nil)) (incf (getf p 'x 5)) (push 1 (getf p 'y)) p)))
+(check 'setf-symbol-macrolet '(99 2)
+       (let ((x (list 1 2)))
+         (symbol-macrolet ((a (car x))) (setf a 10) (incf a) (multiple-value-setq (a) (values 99)) x)))
+
+;;; Slots with :ALLOCATION :CLASS (round 8).
+(defclass test-shared-a () ((a :initarg :a :allocation :class :initform 7) (b :initarg :b)))
+(defclass test-shared-b (test-shared-a) ((c :initform 3)))
+(defclass test-shared-c () ((a :initarg :a2) (b :initarg :b2)))
+(check 'shared-slots '(7 7 9 t 42 (42 1))
+       (let ((x (make-instance 'test-shared-a)) (y (make-instance 'test-shared-b)))
+         (list (slot-value x 'a) (slot-value y 'a)
+               (progn (setf (slot-value y 'a) 9) (slot-value x 'a))
+               (slot-exists-p y 'a)
+               (progn (make-instance 'test-shared-a :a 42) (slot-value y 'a))
+               (let ((z (make-instance 'test-shared-a :b 1)))
+                 (change-class z 'test-shared-c)
+                 (list (slot-value z 'a) (slot-value z 'b))))))
+
+;;; Binary streams of integers wider or narrower than an octet; a type error
+;;; for an argument that is not a sequence (round 8).
+(check 'binary-integer-streams '(((0 1 0 1 0 1 0 1 0 1) 10) 3 (-5 100000 -300000 :eof 3))
+       (let ((one *test-file*) (twenty *test-file*))
+         (with-open-file (s one :direction :output :element-type '(unsigned-byte 1) :if-exists :supersede)
+           (dotimes (i 10) (write-byte (logand i 1) s)))
+         (list (with-open-file (s one :element-type '(unsigned-byte 1))
+                 (let ((seq (make-array 10))) (read-sequence seq s) (list (coerce seq 'list) (file-length s))))
+               (with-open-file (s twenty :direction :output :element-type '(signed-byte 20) :if-exists :supersede)
+                 (write-sequence '(-5 100000 -300000) s)
+                 (file-position s))
+               (with-open-file (s twenty :element-type '(signed-byte 20))
+                 (list (read-byte s) (read-byte s) (read-byte s) (read-byte s nil :eof) (file-length s))))))
+(check 'not-a-sequence 'sequence
+       (handler-case (every #'null 0) (type-error (c) (type-error-expected-type c))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

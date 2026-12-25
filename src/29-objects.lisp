@@ -164,48 +164,60 @@ same qualifiers and specializers."
   (error 'unbound-slot :name slot-name :instance instance))
 
 (defun %slot-position (instance name)
-  "The index of the slot NAME in INSTANCE, or NIL when it has none. An
-instance of an earlier layout of its class is updated first (CLHS 4.3.6)."
+  "The location of the slot NAME in INSTANCE: the index of a local slot, the
+cell of a shared slot, or NIL when it has none. An instance of an earlier
+layout of its class is updated first (CLHS 4.3.6)."
   (and (%instance-p instance)
-       ;; The offset and the version are read from the class directly, as
-       ;; %CLASS-OFFSET and %CLASS-VERSION would, on this path of every access.
+       ;; The offset, the version and the shared slots are read from the class
+       ;; directly, as %CLASS-OFFSET, %CLASS-VERSION and %CLASS-SHARED would, on
+       ;; this path of every access.
        (let* ((class (%object-ref instance 0))
               (offset (%object-ref class 9)))
          (when (and (eql offset 2) (not (eql (%object-ref instance 1) (%object-ref class 7))))
            (%update-obsolete-instance instance))
          (let ((position (position name (%class-slots class) :key #'%slot-name)))
-           (and position (+ position offset))))))
+           (if position
+               (+ position offset)
+               (second (assoc name (%object-ref class 10))))))))
+
+(defun %location-value (instance location)
+  "The value at LOCATION, an index of INSTANCE or the cell of a shared slot."
+  (if (consp location) (car location) (%object-ref instance location)))
+
+(defun %set-location-value (instance location value)
+  "Stores VALUE at LOCATION, an index of INSTANCE or the cell of a shared slot."
+  (if (consp location) (setf (car location) value) (%object-set instance location value)))
 
 (defun slot-value (instance name)
   "The value of the slot NAME of INSTANCE."
-  (let ((index (%slot-position instance name)))
-    (if (null index)
+  (let ((location (%slot-position instance name)))
+    (if (null location)
         (values (slot-missing (class-of instance) instance name 'slot-value))
-        (let ((value (%object-ref instance index)))
+        (let ((value (%location-value instance location)))
           (if (eq value (%unbound))
               (values (slot-unbound (class-of instance) instance name))
               value)))))
 
 (defun %set-slot-value (instance name value)
-  (let ((index (%slot-position instance name)))
-    (if (null index)
+  (let ((location (%slot-position instance name)))
+    (if (null location)
         (slot-missing (class-of instance) instance name 'setf value)
-        (%object-set instance index value))
+        (%set-location-value instance location value))
     value))
 
 (defun slot-boundp (instance name)
   "Whether the slot NAME of INSTANCE is bound."
-  (let ((index (%slot-position instance name)))
-    (if (null index)
+  (let ((location (%slot-position instance name)))
+    (if (null location)
         (and (slot-missing (class-of instance) instance name 'slot-boundp) t)
-        (not (eq (%object-ref instance index) (%unbound))))))
+        (not (eq (%location-value instance location) (%unbound))))))
 
 (defun slot-makunbound (instance name)
   "Makes the slot NAME of INSTANCE unbound; returns INSTANCE."
-  (let ((index (%slot-position instance name)))
-    (if (null index)
+  (let ((location (%slot-position instance name)))
+    (if (null location)
         (slot-missing (class-of instance) instance name 'slot-makunbound)
-        (%object-set instance index (%unbound)))
+        (%set-location-value instance location (%unbound)))
     instance))
 
 ;;; Changes of class and the redefinition of classes (CLHS 4.3.6, 7.2; plan
@@ -297,6 +309,12 @@ identity and the values of the slots both classes have."))
          (size (+ (length old-names) 2))
          (previous (%allocate-object 127 size size))
          (replacement (%replacement instance new-class old-names)))
+    ;; A slot shared in the old class and local in the new keeps its value
+    ;; (CLHS 7.2.1).
+    (dolist (entry (%class-shared old-class))
+      (let ((position (position (first entry) (%slot-names new-class))))
+        (when position
+          (%object-set replacement (+ position 2) (car (second entry))))))
     (dotimes (index size)
       (%object-set previous index (%object-ref instance index)))
     (%check-initargs new-class initargs

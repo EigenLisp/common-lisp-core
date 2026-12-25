@@ -10,6 +10,8 @@
 (defun save-image (path function)
   "Saves the heap to the file PATH, a string, as an image that starts by
 calling FUNCTION with no arguments. Returns true when the image is written."
+  ;; The local time zone is read again by the process that starts the image.
+  (setq *%time-zone-rule* nil)
   (%save-image function (%list-to-octets (append (%string-codes path 0) (list 0)))))
 
 (defun save-image-and-quit (path function)

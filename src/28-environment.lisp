@@ -56,8 +56,9 @@ the key and value of an entry of HASH-TABLE, then NIL when there are no more."
 ;;; on Linux, from the variable TZ or the file /etc/localtime, in the format
 ;;; TZif (tzfile(5), RFC 9636), with the rules of POSIX TZ strings; on Windows,
 ;;; from the information that the primitive TIME-ZONE gives, whose rules are
-;;; those of the current year. A time zone of Common Lisp counts hours west of
-;;; Greenwich, and excludes daylight saving time.
+;;; those of the current year. The rule is read once in each process. A time
+;;; zone of Common Lisp counts hours west of Greenwich, and excludes daylight
+;;; saving time.
 
 (defun %days-to-civil (days)
   "The year, month and day of the date DAYS days after 1970-01-01, by the
@@ -304,11 +305,12 @@ seconds east."
             (list :fixed standard)
             (list :rule standard daylight (date 152) (date 68)))))))
 
-(defvar *%time-zone-cache* nil
-  "The key and the rule of the last local time zone read: (KEY . RULE).")
+(defvar *%time-zone-rule* nil
+  "The rule of the local time zone, once read; NIL before. It is read once in
+each process, as the C libraries read it, and SAVE-IMAGE clears it.")
 
-(defun %local-time-zone-rule ()
-  "The rule of the local time zone of the host."
+(defun %read-local-time-zone-rule ()
+  "The rule of the local time zone of the host, read from the host."
   (if (%host-windows-p)
       (%windows-time-zone-rule)
       (let* ((tz (%getenv "TZ"))
@@ -316,15 +318,14 @@ seconds east."
              (path (cond ((null tz) "/etc/localtime")
                          ((zerop (length name)) nil)
                          ((char= (char name 0) #\/) name)
-                         (t (concatenate 'string "/usr/share/zoneinfo/" name))))
-             (key (list tz (and path (ignore-errors (file-write-date path))))))
-        (if (equal key (car *%time-zone-cache*))
-            (cdr *%time-zone-cache*)
-            (let ((rule (or (and path (let ((octets (%file-octets path))) (and octets (%parse-tzif octets))))
-                            (and name (%parse-tz-string name))
-                            '(:fixed 0))))
-              (setq *%time-zone-cache* (cons key rule))
-              rule)))))
+                         (t (concatenate 'string "/usr/share/zoneinfo/" name)))))
+        (or (and path (let ((octets (%file-octets path))) (and octets (%parse-tzif octets))))
+            (and name (%parse-tz-string name))
+            '(:fixed 0)))))
+
+(defun %local-time-zone-rule ()
+  "The rule of the local time zone of the host."
+  (or *%time-zone-rule* (setq *%time-zone-rule* (%read-local-time-zone-rule))))
 
 (defun %local-zone (universal-time)
   "The offset of the local time from Greenwich at UNIVERSAL-TIME, in seconds

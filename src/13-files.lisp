@@ -318,9 +318,16 @@ type may be wild (CLHS, DIRECTORY)."
 (defun load (filespec &key (verbose *load-verbose*) (print *load-print*) (if-does-not-exist t)
                            external-format)
   "Reads and evaluates the forms of the file FILESPEC, or of the stream; a
-file that COMPILE-FILE wrote is loaded as compiled code."
+file that COMPILE-FILE wrote is loaded as compiled code. *READTABLE* and
+*PACKAGE* are bound to their current values around the loading (CLHS LOAD)."
+  (let ((*readtable* *readtable*) (*package* *package*))
+    (%load filespec verbose print if-does-not-exist)))
+
+(defun %load (filespec verbose print if-does-not-exist)
+  "LOAD of FILESPEC, within the bindings that LOAD makes."
   (if (streamp filespec)
-      (%load-stream filespec print)
+      (progn (when verbose (format t "~&; loading ~A~%" filespec))
+             (%load-stream filespec print))
       (let* ((pathname (merge-pathnames filespec))
              (found (or (probe-file pathname)
                         (and (null (pathname-type pathname))

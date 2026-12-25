@@ -1500,6 +1500,18 @@
                           (handler-case (probe-file (make-pathname :name :wild)) (file-error () :file-error)))
                (delete-file new))))))
 
+(check 'load-binds-readtable '(#\! foo)
+       (let ((*readtable* *readtable*))
+         (with-input-from-string
+             (s "(setq *readtable* (copy-readtable nil)) (set-macro-character #\\! (get-macro-character #\\'))")
+           (load s))
+         (let ((symbol (read-from-string "!FOO")))
+           (list (char (symbol-name symbol) 0) (intern (subseq (symbol-name symbol) 1))))))
+(check 'load-verbose-stream t
+       (let ((output (with-output-to-string (*standard-output*)
+                       (with-input-from-string (s "1") (load s :verbose t)))))
+         (and (position #\; output) t)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

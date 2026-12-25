@@ -8,7 +8,8 @@
 ;;;; stream of an echo stream, or the symbol of a synonym stream; slot 14 holds
 ;;;; the output streams of a broadcast stream or the output stream of an echo
 ;;;; stream. The functions of 12-streams.lisp that dispatch on the kind are
-;;;; redefined here to follow these streams to their components.
+;;;; redefined here to follow these streams to their components. The end of
+;;;; this file gives binary file streams elements of more than one octet.
 
 (defun make-broadcast-stream (&rest streams)
   "A stream whose output goes to each of STREAMS."
@@ -139,3 +140,107 @@ stream is followed to its input stream."
 whether it wrote one."
   (let ((target (%output-stream stream)))
     (if (= (%output-column target) 0) nil (progn (terpri stream) t))))
+
+;;; Binary streams of integers (CLHS OPEN, READ-BYTE, WRITE-BYTE). A file
+;;; stream whose element type is a subtype of INTEGER stores each element in
+;;; the octets that its type needs, least significant first, in two's
+;;; complement when the type has negative integers. READ-BYTE, WRITE-BYTE, the
+;;; sequence functions, FILE-LENGTH and FILE-POSITION count in elements.
+
+(defun %integer-type-width (low high)
+  "The octets of an element of the integers from LOW to HIGH, and whether
+they are signed."
+  (if (< low 0)
+      (values (ceiling (+ 1 (max (integer-length low) (integer-length high))) 8) t)
+      (values (max 1 (ceiling (integer-length high) 8)) nil)))
+
+(defun %byte-format (element-type)
+  "The octets of each element of a stream of ELEMENT-TYPE, and whether they
+are signed; NIL for a stream of characters."
+  (let ((name (if (consp element-type) (car element-type) element-type))
+        (size (and (consp element-type) (cdr element-type) (cadr element-type))))
+    (case name
+      ((bit) (values 1 nil))
+      ((unsigned-byte) (values (if (integerp size) (max 1 (ceiling size 8)) 1) nil))
+      ((signed-byte) (values (if (integerp size) (max 1 (ceiling size 8)) 1) t))
+      ((mod) (%integer-type-width 0 (- size 1)))
+      ((integer)
+       (let ((low (if (consp element-type) (cadr element-type) '*))
+             (high (if (consp element-type) (caddr element-type) '*)))
+         (when (consp low) (setq low (+ (car low) 1)))
+         (when (consp high) (setq high (- (car high) 1)))
+         (if (and (integerp low) (integerp high))
+             (%integer-type-width low high)
+             (values 8 t))))
+      (t nil))))
+
+(defun %stream-byte-format (stream)
+  "The octets of each element of the binary STREAM, and whether they are
+signed; 1 and NIL for a stream that is not of integers."
+  (multiple-value-bind (octets signed) (%byte-format (stream-element-type stream))
+    (if octets (values octets signed) (values 1 nil))))
+
+(defun read-byte (stream &optional (eof-error-p t) eof-value)
+  "The next element of the binary STREAM, or the end of file as EOF-ERROR-P and
+EOF-VALUE say."
+  (multiple-value-bind (octets signed) (%stream-byte-format (%check-open stream))
+    (let ((value 0))
+      (dotimes (index octets)
+        (let ((octet (%stream-read-octet stream)))
+          (when (< octet 0)
+            (return-from read-byte (%end-of-file stream eof-error-p eof-value)))
+          (setq value (+ value (ash octet (* 8 index))))))
+      (if (and signed (>= value (ash 1 (- (* 8 octets) 1))))
+          (- value (ash 1 (* 8 octets)))
+          value))))
+
+(defun write-byte (byte stream)
+  "Writes the integer BYTE to the binary STREAM; returns BYTE."
+  (let ((octets (%stream-byte-format (%check-open stream))))
+    (%write-all (%structure-ref stream 1)
+                (%list-to-octets (loop for index below octets collect (ldb (byte 8 (* 8 index)) byte))))
+    byte))
+
+(defun read-sequence (sequence stream &key (start 0) end)
+  "Reads elements of STREAM into SEQUENCE from START to END; returns the index
+of the first element not read."
+  (let ((stream (%input-stream stream))
+        (end (or end (length sequence)))
+        (index start))
+    (let ((binary (%byte-format (stream-element-type stream))))
+      (loop (when (>= index end) (return index))
+            (let ((element (if binary (read-byte stream nil nil) (read-char stream nil nil))))
+              (unless element (return index))
+              (setf (elt sequence index) element)
+              (setq index (+ index 1)))))))
+
+(defun write-sequence (sequence stream &key (start 0) end)
+  "Writes the elements of SEQUENCE from START to END to STREAM; returns
+SEQUENCE."
+  (let ((stream (%output-stream stream))
+        (elements (subseq sequence start end)))
+    (multiple-value-bind (octets signed) (%byte-format (stream-element-type stream))
+      (cond ((and (eql octets 1) (not signed) (eq (%stream-kind stream) :fd))
+             (%write-all (%structure-ref stream 1) (coerce elements '(vector (unsigned-byte 8)))))
+            (octets (map nil (lambda (element) (write-byte element stream)) elements))
+            (t (write-string (coerce elements 'string) stream))))
+    sequence))
+
+(let ((octet-length (symbol-function 'file-length))
+      (octet-position (symbol-function 'file-position)))
+  (fset 'file-length
+        (lambda (stream)
+          (let ((length (funcall octet-length stream)))
+            (and length (values (floor length (%stream-byte-format stream)))))))
+  (fset 'file-position
+        (lambda (stream &optional position)
+          (if (not (eq (%stream-kind stream) :fd))
+              (if position (funcall octet-position stream position) (funcall octet-position stream))
+              (let ((octets (%stream-byte-format stream)))
+                (cond ((null position)
+                       (let ((at (funcall octet-position stream)))
+                         (and at (values (floor at octets)))))
+                      ((eq position :start) (funcall octet-position stream 0))
+                      ((eq position :end)
+                       (funcall octet-position stream (* octets (file-length stream))))
+                      (t (funcall octet-position stream (* octets position)))))))))

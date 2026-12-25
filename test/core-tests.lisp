@@ -1431,6 +1431,22 @@
                  (change-class z 'test-shared-c)
                  (list (slot-value z 'a) (slot-value z 'b))))))
 
+;;; Binary streams of integers wider or narrower than an octet; a type error
+;;; for an argument that is not a sequence (round 8).
+(check 'binary-integer-streams '((#(0 1 0 1 0 1 0 1 0 1) 10) 3 (-5 100000 -300000 :eof 3))
+       (let ((one "/tmp/eigenlisp-core-test-1.bin") (twenty "/tmp/eigenlisp-core-test-20.bin"))
+         (with-open-file (s one :direction :output :element-type '(unsigned-byte 1) :if-exists :supersede)
+           (dotimes (i 10) (write-byte (logand i 1) s)))
+         (list (with-open-file (s one :element-type '(unsigned-byte 1))
+                 (let ((seq (make-array 10))) (read-sequence seq s) (list seq (file-length s))))
+               (with-open-file (s twenty :direction :output :element-type '(signed-byte 20) :if-exists :supersede)
+                 (write-sequence '(-5 100000 -300000) s)
+                 (file-position s))
+               (with-open-file (s twenty :element-type '(signed-byte 20))
+                 (list (read-byte s) (read-byte s) (read-byte s) (read-byte s nil :eof) (file-length s))))))
+(check 'not-a-sequence 'sequence
+       (handler-case (every #'null 0) (type-error (c) (type-error-expected-type c))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

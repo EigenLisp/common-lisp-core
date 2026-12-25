@@ -260,16 +260,19 @@ of the instance under its former class, did not have."))
            (remove-if (lambda (name) (member name old-names)) (%slot-names (class-of current)))
            initargs)))
 
-(defun %check-initargs (class initargs generic-functions)
+(defun %check-initargs (class initargs calls)
   "Signals an error unless every key of INITARGS is declared valid (CLHS
-7.1.2): an initarg of a slot of CLASS, a keyword parameter of a method of one
-of GENERIC-FUNCTIONS, or :ALLOW-OTHER-KEYS. A method with &ALLOW-OTHER-KEYS,
+7.1.2): an initarg of a slot of CLASS, a keyword parameter of a method
+applicable to one of CALLS, each a generic function and its required
+arguments, or :ALLOW-OTHER-KEYS. An applicable method with &ALLOW-OTHER-KEYS,
 or a true :ALLOW-OTHER-KEYS among INITARGS, declares every key valid."
+  (when (oddp (length initargs))
+    (%program-error "Odd number of initialization arguments:" initargs))
   (unless (getf initargs :allow-other-keys)
     (let ((valid (cons :allow-other-keys
                        (mapcan (lambda (slot) (copy-list (%slot-initargs slot))) (%class-slots class)))))
-      (dolist (function generic-functions)
-        (dolist (method (%generic-function-methods (%generic-function-record function)))
+      (dolist (call calls)
+        (dolist (method (compute-applicable-methods (car call) (cdr call)))
           (multiple-value-bind (keys allow) (function-keywords method)
             (when allow (return-from %check-initargs nil))
             (setq valid (append keys valid)))))
@@ -287,17 +290,19 @@ identity and the values of the slots both classes have."))
     (error 'type-error :datum instance :expected-type 'standard-object))
   (unless (and (%class-p new-class) (eql (%class-offset new-class) 2))
     (error 'type-error :datum new-class :expected-type 'standard-class))
-  (%check-initargs new-class initargs
-                   (list #'update-instance-for-different-class #'shared-initialize))
   ;; Brings the instance to the current layout of its class first.
   (%slot-position instance '%none)
   (let* ((old-class (%instance-class instance))
          (old-names (%slot-names old-class))
          (size (+ (length old-names) 2))
-         (previous (%allocate-object 127 size size)))
+         (previous (%allocate-object 127 size size))
+         (replacement (%replacement instance new-class old-names)))
     (dotimes (index size)
       (%object-set previous index (%object-ref instance index)))
-    (%forward-object instance (%replacement instance new-class old-names))
+    (%check-initargs new-class initargs
+                     (list (list #'update-instance-for-different-class previous replacement)
+                           (list #'shared-initialize replacement t)))
+    (%forward-object instance replacement)
     (apply #'update-instance-for-different-class previous instance initargs)
     instance))
 

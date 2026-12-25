@@ -11,7 +11,7 @@
 ;;;; type are separated by the last dot of the file name (a name that begins
 ;;;; with its only dot has no type), and the version is :NEWEST. The wildcards
 ;;;; * and ** parse as :WILD and :WILD-INFERIORS, and .. as :UP. Logical
-;;;; pathnames are not supported yet.
+;;;; pathnames are defined in 30-pathnames.lisp.
 
 (defun %make-pathname-object (host device directory name type version)
   (let ((pathname (%make-structure 'pathname 6)))

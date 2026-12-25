@@ -58,7 +58,7 @@ limit; returns the lines of its output and its exit status."
 
 (defun prelude (root)
   "Forms that set up the loader in a kernel."
-  (format nil "(in-package :eigenlisp-system)~%(setq *repl-quiet* t)~%(defvar *ansi-root* ~S)~%(defvar *ansi-image* ~S)~%(load ~S)~%"
+  (format nil "(in-package :eigenlisp-system)~%(setq *repl-quiet* t)~%(let ((sandbox (ignore-errors (truename \"sandbox/\")))) (when sandbox (setq *default-pathname-defaults* sandbox)))~%(defvar *ansi-root* ~S)~%(defvar *ansi-image* ~S)~%(load ~S)~%"
           root *suite-image* (namestring (merge-pathnames "loader.lisp" *here*))))
 
 (defun line-word (line)
@@ -77,10 +77,23 @@ failed to load to RESULTS."
     (unless (and (eql status 0) (probe-file *suite-image*))
       (error "The suite image was not made: status ~A~%~{~A~%~}" status (last lines 20)))))
 
+(defun refresh-scratch (root)
+  "Makes the directory sandbox/ of the scratch directory a fresh copy of the
+directory sandbox/ of the suite at ROOT. The kernels run in the scratch
+directory, as the suite runs in its root, and the tests make and read their
+files in sandbox/, which the logical host CLTEST of the suite names."
+  (when (probe-file *scratch-directory*)
+    (uiop:delete-directory-tree *scratch-directory* :validate t))
+  (let ((sandbox (merge-pathnames "sandbox/" *scratch-directory*)))
+    (ensure-directories-exist sandbox)
+    (dolist (file (uiop:directory-files (merge-pathnames "sandbox/" (uiop:ensure-directory-pathname root))))
+      (uiop:copy-file file (merge-pathnames (file-namestring file) sandbox)))))
+
 (defun run-chapter (root chapter)
   "Runs the tests of CHAPTER; returns an alist from test names to :PASS, :FAIL
 or :STOPPED and, for a failure, its reason; the number of tests; and the load
 failures."
+  (refresh-scratch root)
   (let ((results nil) (total nil) (load-failures nil) (skipped-files nil)
         (reasons (make-hash-table :test #'equal)))
     (dotimes (attempt *attempts*)

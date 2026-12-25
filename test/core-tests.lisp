@@ -1435,7 +1435,7 @@
 ;;; Binary streams of integers wider or narrower than an octet; a type error
 ;;; for an argument that is not a sequence (round 8).
 (check 'binary-integer-streams '(((0 1 0 1 0 1 0 1 0 1) 10) 3 (-5 100000 -300000 :eof 3))
-       (let ((one "/tmp/eigenlisp-core-test-1.bin") (twenty "/tmp/eigenlisp-core-test-20.bin"))
+       (let ((one *test-file*) (twenty *test-file*))
          (with-open-file (s one :direction :output :element-type '(unsigned-byte 1) :if-exists :supersede)
            (dotimes (i 10) (write-byte (logand i 1) s)))
          (list (with-open-file (s one :element-type '(unsigned-byte 1))

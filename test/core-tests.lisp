@@ -1362,7 +1362,7 @@
          (change-class instance 'test-cc-b)
          (let ((before (list (eq instance same) (class-name (class-of instance)) (slot-value instance 'x)
                              (slot-value instance 'z) (slot-exists-p instance 'y))))
-           (room)
+           (with-output-to-string (*standard-output*) (room))
            (append before (list (eq instance same) (slot-value same 'x))))))
 (defclass test-cc-c () ((x :initform 1)))
 (defvar *test-cc-previous* nil)
@@ -1372,6 +1372,8 @@
        (let ((instance (make-instance 'test-cc-a :x 7)))
          (change-class instance 'test-cc-c)
          (list *test-cc-previous* (slot-value instance 'x))))
+(check 'change-class-initargs :error
+       (handler-case (change-class (make-instance 'test-cc-a) 'test-cc-b :nonsense t) (error () :error)))
 (defclass test-cc-r () ((p :initform 1) (q :initform 2)))
 (defvar *test-cc-r* (make-instance 'test-cc-r))
 (setf (slot-value *test-cc-r* 'q) 22)

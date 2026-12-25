@@ -260,6 +260,23 @@ of the instance under its former class, did not have."))
            (remove-if (lambda (name) (member name old-names)) (%slot-names (class-of current)))
            initargs)))
 
+(defun %check-initargs (class initargs generic-functions)
+  "Signals an error unless every key of INITARGS is declared valid (CLHS
+7.1.2): an initarg of a slot of CLASS, a keyword parameter of a method of one
+of GENERIC-FUNCTIONS, or :ALLOW-OTHER-KEYS. A method with &ALLOW-OTHER-KEYS,
+or a true :ALLOW-OTHER-KEYS among INITARGS, declares every key valid."
+  (unless (getf initargs :allow-other-keys)
+    (let ((valid (cons :allow-other-keys
+                       (mapcan (lambda (slot) (copy-list (%slot-initargs slot))) (%class-slots class)))))
+      (dolist (function generic-functions)
+        (dolist (method (%generic-function-methods (%generic-function-record function)))
+          (multiple-value-bind (keys allow) (function-keywords method)
+            (when allow (return-from %check-initargs nil))
+            (setq valid (append keys valid)))))
+      (do ((tail initargs (cddr tail))) ((null tail))
+        (unless (member (car tail) valid)
+          (%program-error "Invalid initialization argument" (car tail) 'for (class-name class)))))))
+
 (defgeneric change-class (instance new-class &rest initargs &key &allow-other-keys)
   (:documentation "Changes the class of INSTANCE to NEW-CLASS, a class or its name, keeping its
 identity and the values of the slots both classes have."))
@@ -270,6 +287,8 @@ identity and the values of the slots both classes have."))
     (error 'type-error :datum instance :expected-type 'standard-object))
   (unless (and (%class-p new-class) (eql (%class-offset new-class) 2))
     (error 'type-error :datum new-class :expected-type 'standard-class))
+  (%check-initargs new-class initargs
+                   (list #'update-instance-for-different-class #'shared-initialize))
   ;; Brings the instance to the current layout of its class first.
   (%slot-position instance '%none)
   (let* ((old-class (%instance-class instance))

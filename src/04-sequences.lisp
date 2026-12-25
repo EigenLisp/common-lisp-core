@@ -714,7 +714,7 @@ otherwise a new array. Elements at subscripts valid in both keep their values
            (do ((i (- (length sequence) 1) (- i 1)))
                ((< i 0) result)
              (push (%row-major-ref sequence i) result))))
-        (t (error "Not a sequence:" sequence))))
+        (t (error 'type-error :datum sequence :expected-type 'sequence))))
 
 ;;; A sequence of the type TYPE (LIST, VECTOR or STRING, or a sequence whose
 ;;; kind is taken: a simple vector of its element type) holding the elements of

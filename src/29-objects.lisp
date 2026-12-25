@@ -164,10 +164,17 @@ same qualifiers and specializers."
   (error 'unbound-slot :name slot-name :instance instance))
 
 (defun %slot-position (instance name)
-  "The index of the slot NAME in INSTANCE, or NIL when it has none."
+  "The index of the slot NAME in INSTANCE, or NIL when it has none. An
+instance of an earlier layout of its class is updated first (CLHS 4.3.6)."
   (and (%instance-p instance)
-       (let ((position (position name (%class-slots (%instance-class instance)) :key #'%slot-name)))
-         (and position (+ position 1)))))
+       ;; The offset and the version are read from the class directly, as
+       ;; %CLASS-OFFSET and %CLASS-VERSION would, on this path of every access.
+       (let* ((class (%object-ref instance 0))
+              (offset (%object-ref class 9)))
+         (when (and (eql offset 2) (not (eql (%object-ref instance 1) (%object-ref class 7))))
+           (%update-obsolete-instance instance))
+         (let ((position (position name (%class-slots class) :key #'%slot-name)))
+           (and position (+ position offset))))))
 
 (defun slot-value (instance name)
   "The value of the slot NAME of INSTANCE."
@@ -200,3 +207,88 @@ same qualifiers and specializers."
         (slot-missing (class-of instance) instance name 'slot-makunbound)
         (%object-set instance index (%unbound)))
     instance))
+
+;;; Changes of class and the redefinition of classes (CLHS 4.3.6, 7.2; plan
+;;; decision 2.11). An instance whose set of slots changes is replaced by a new
+;;; instance, and made a forwarding object to it, so that its identity is kept.
+;;; The replacement never escapes: every reference held is to the instance.
+
+(defun %slot-names (class) (mapcar #'%slot-name (%class-slots class)))
+
+(defun %replacement (instance class old-names)
+  "A new instance of CLASS holding the values of the slots of INSTANCE, whose
+slots are OLD-NAMES, that CLASS also has."
+  (let ((new (allocate-instance class))
+        (index 2))
+    (dolist (name old-names new)
+      (let ((position (position name (%slot-names class))))
+        (when position
+          (%object-set new (+ position 2) (%object-ref instance index))))
+      (setq index (+ index 1)))))
+
+(defun %update-obsolete-instance (instance)
+  "Updates INSTANCE, made under an earlier layout of its class, to the current
+layout, and calls UPDATE-INSTANCE-FOR-REDEFINED-CLASS."
+  (let* ((class (%instance-class instance))
+         (old-names (cdr (assoc (%object-ref instance 1) (%class-layouts class))))
+         (new-names (%slot-names class))
+         (added (remove-if (lambda (name) (member name old-names)) new-names))
+         (discarded (remove-if (lambda (name) (member name new-names)) old-names))
+         (property-list nil))
+    (dolist (name discarded)
+      (let ((value (%object-ref instance (+ (position name old-names) 2))))
+        (unless (eq value (%unbound))
+          (setq property-list (append property-list (list name value))))))
+    (%forward-object instance (%replacement instance class old-names))
+    (update-instance-for-redefined-class instance added discarded property-list)
+    instance))
+
+(defgeneric update-instance-for-redefined-class (instance added-slots discarded-slots property-list
+                                                 &rest initargs &key &allow-other-keys)
+  (:documentation "Called when INSTANCE is updated to the redefinition of its class: initializes
+ADDED-SLOTS. PROPERTY-LIST holds the names and values of the DISCARDED-SLOTS that were bound."))
+(defmethod update-instance-for-redefined-class ((instance t) added-slots discarded-slots property-list
+                                                &rest initargs)
+  (apply #'shared-initialize instance added-slots initargs))
+
+(defgeneric update-instance-for-different-class (previous current &rest initargs &key &allow-other-keys)
+  (:documentation "Called by CHANGE-CLASS: initializes the slots of CURRENT that PREVIOUS, a copy
+of the instance under its former class, did not have."))
+(defmethod update-instance-for-different-class ((previous t) current &rest initargs)
+  (let ((old-names (%slot-names (class-of previous))))
+    (apply #'shared-initialize current
+           (remove-if (lambda (name) (member name old-names)) (%slot-names (class-of current)))
+           initargs)))
+
+(defgeneric change-class (instance new-class &rest initargs &key &allow-other-keys)
+  (:documentation "Changes the class of INSTANCE to NEW-CLASS, a class or its name, keeping its
+identity and the values of the slots both classes have."))
+(defmethod change-class ((instance t) (new-class symbol) &rest initargs)
+  (apply #'change-class instance (find-class new-class) initargs))
+(defmethod change-class ((instance t) (new-class t) &rest initargs)
+  (unless (and (%instance-p instance) (eql (%class-offset (%instance-class instance)) 2))
+    (error 'type-error :datum instance :expected-type 'standard-object))
+  (unless (and (%class-p new-class) (eql (%class-offset new-class) 2))
+    (error 'type-error :datum new-class :expected-type 'standard-class))
+  ;; Brings the instance to the current layout of its class first.
+  (%slot-position instance '%none)
+  (let* ((old-class (%instance-class instance))
+         (old-names (%slot-names old-class))
+         (size (+ (length old-names) 2))
+         (previous (%allocate-object 127 size size)))
+    (dotimes (index size)
+      (%object-set previous index (%object-ref instance index)))
+    (%forward-object instance (%replacement instance new-class old-names))
+    (apply #'update-instance-for-different-class previous instance initargs)
+    instance))
+
+(defgeneric make-instances-obsolete (class)
+  (:documentation "Makes the instances of CLASS, a class or its name, obsolete: each is updated,
+by UPDATE-INSTANCE-FOR-REDEFINED-CLASS, on the next access to one of its slots."))
+(defmethod make-instances-obsolete ((class symbol))
+  (make-instances-obsolete (find-class class))
+  class)
+(defmethod make-instances-obsolete ((class t))
+  (unless (and (%class-p class) (eql (%class-offset class) 2))
+    (error 'type-error :datum class :expected-type 'standard-class))
+  (%make-class-obsolete class (%slot-names class)))

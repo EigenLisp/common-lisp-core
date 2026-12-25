@@ -395,12 +395,27 @@ ANSWERS is given; returns whether it was the first."
 environment.")
 
 (defun macroexpand-1 (form &optional environment)
-  "Expands FORM once if it is a macro form, by *MACROEXPAND-HOOK*; returns the
-expansion and whether FORM was expanded."
-  (let ((expander (and (consp form) (symbolp (car form)) (get (car form) '%macro-function))))
-    (if expander
-        (values (funcall *macroexpand-hook* expander form environment) t)
-        (values form nil))))
+  "Expands FORM once if it is a macro form, by *MACROEXPAND-HOOK*, or a symbol
+macro; returns the expansion and whether FORM was expanded."
+  (cond ((and (symbolp form) form)
+         (let ((local (and environment (symbol-macro-entry form environment))))
+           (cond (local (values (caddr local) t))
+                 ((and (not (and environment (assq form (environment-variables environment))))
+                       (get form '%symbol-macro))
+                  (values (car (get form '%symbol-macro)) t))
+                 (t (values form nil)))))
+        (t (let ((expander (and (consp form) (symbolp (car form)) (get (car form) '%macro-function))))
+             (if expander
+                 (values (funcall *macroexpand-hook* expander form environment) t)
+                 (values form nil))))))
+
+(defmacro define-symbol-macro (symbol expansion)
+  "Makes SYMBOL, wherever it is not bound lexically, stand for EXPANSION."
+  (when (or (get symbol '%special) (constantp symbol))
+    (error 'program-error))
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (%put ',symbol '%symbol-macro (list ',expansion))
+     ',symbol))
 
 ;;; Printing readably an object that cannot be read back (CLHS
 ;;; PRINT-NOT-READABLE)

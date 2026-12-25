@@ -1327,6 +1327,14 @@
                                                      (lambda (args next) (declare (ignore next)) (list :added args))))
               (test-added 9)))
 
+(defvar *test-symbol-macro-cell* (list 1 2))
+(define-symbol-macro test-symbol-macro-head (car *test-symbol-macro-cell*))
+(defun test-use-symbol-macro () (incf test-symbol-macro-head))
+(check 'define-symbol-macro '(1 10 (10 2) 3 (car *test-symbol-macro-cell*) 11)
+       (list test-symbol-macro-head (setq test-symbol-macro-head 10) (copy-list *test-symbol-macro-cell*)
+             (let ((test-symbol-macro-head 3)) test-symbol-macro-head) (macroexpand-1 'test-symbol-macro-head)
+             (test-use-symbol-macro)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

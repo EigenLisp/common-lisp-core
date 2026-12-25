@@ -1479,6 +1479,8 @@
              (multiple-value-list (read-from-string "123  " t nil :preserve-whitespace t))))
 (check 'read-suppress-dotted '(nil nil)
        (let ((*read-suppress* t)) (list (read-from-string "(.)") (read-from-string ".."))))
+(check 'princ-not-readably '("x" "x")
+       (with-standard-io-syntax (list (format nil "~a" "x") (princ-to-string "x"))))
 (check 'equal-pathnames t (equal (parse-namestring "a.lisp") #p"a.lisp"))
 
 (%write-string 1 "core tests: ")

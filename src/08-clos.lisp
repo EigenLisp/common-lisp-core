@@ -129,7 +129,7 @@ STANDARD-CLASS."
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
                  (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
                  (generic-function function) (standard-generic-function generic-function) (method t)
-                 (standard-method method) (pathname t) (logical-pathname pathname) (random-state t)
+                 (standard-method method) (pathname t) (logical-pathname pathname) (random-state t) (restart t)
                  (built-in-class class) (standard-class class) (structure-class class)
                  (file-stream stream) (string-stream stream) (two-way-stream stream) (synonym-stream stream)
                  (broadcast-stream stream) (concatenated-stream stream) (echo-stream stream)
@@ -180,6 +180,7 @@ STANDARD-CLASS."
          ((eq (%structure-type object) 'method) 'standard-method)
          ((eq (%structure-type object) 'pathname) 'pathname)
          ((eq (%structure-type object) 'random-state) 'random-state)
+         ((eq (%structure-type object) 'restart) 'restart)
          ((%structure-p object) 'structure-object)
          (t 't))))
 

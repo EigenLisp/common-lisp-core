@@ -1241,6 +1241,28 @@
        (list (let ((*print-readably* t) (*print-level* 1) (*print-length* 2)) (prin1-to-string '(1 (2) 3 4)))
              (let ((*print-readably* t) (*print-level* 0)) (prin1-to-string (make-array nil :initial-element 5)))))
 
+;;; 27-restarts.lisp: restarts, CCASE and CTYPECASE
+(check 'restart-class '(t restart)
+       (restart-case (let ((r (find-restart 'x))) (list (typep r 'restart) (class-name (class-of r)))) (x () nil)))
+(check 'invoke-restart-interactively '(10 20)
+       (restart-case (invoke-restart-interactively 'foo)
+         (foo (&optional (x 1) (y 2)) :interactive (lambda () (list 10 20)) (list x y))))
+(check 'with-condition-restarts '(t t t)
+       (let ((c1 (make-condition 'error)) (c2 (make-condition 'error)))
+         (restart-case (with-condition-restarts c1 (list (find-restart 'foo))
+                         (list (not (null (find-restart 'foo c1))) (null (find-restart 'foo c2))
+                               (not (null (find-restart 'foo)))))
+           (foo () 1))))
+(check 'restart-case-associates-error 7
+       (handler-bind ((error (lambda (c) (invoke-restart (find-restart 'my c) 7)))) (restart-case (error "x") (my (v) v))))
+(check 'ccase-ctypecase '(:two 6)
+       (list (let ((x 5)) (handler-bind ((type-error (lambda (c) (store-value 2 c)))) (ccase x (1 :one) (2 :two))))
+             (let ((x "a")) (handler-bind ((type-error (lambda (c) (store-value 3 c)))) (ctypecase x (integer (* x 2)))))))
+(check 'cerror-continue :continued
+       (handler-bind ((error (lambda (c) (continue c)))) (cerror "go on ~A" "bad ~A" 1) :continued))
+(check 'restart-report "Do xx." (princ-to-string (restart-case (find-restart 'xx) (xx () :report "Do xx." 1))))
+(check 'warn-not-warning :type-error (handler-case (warn 'error) (type-error () :type-error)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

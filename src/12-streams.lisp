@@ -282,25 +282,55 @@ it in place of a newline."
          ,@body
          (get-output-stream-string ,variable))))
 
+;;; Errors of the reader, as conditions (CLHS 2.2, 23.1.1): a READER-ERROR
+;;; for syntax that is not well formed, and an END-OF-FILE for input that ends
+;;; inside an object.
+
+(define-condition %simple-reader-error (simple-condition reader-error) ())
+
+(defun %reader-error (message &optional object)
+  "Signals a READER-ERROR on the source of the reader: the syntax read is not
+well formed."
+  (error '%simple-reader-error :stream *reader-source*
+         :format-control "~A~@[: ~S~]" :format-arguments (list message object)))
+
+(defun %reader-end-of-file (message)
+  "Signals an END-OF-FILE on the source of the reader: the input ended inside
+an object."
+  (declare (ignore message))
+  (error 'end-of-file :stream *reader-source*))
+
 ;;; The reader reads from streams
 
 (defun %stream-reader-next-code () (%stream-read-code *reader-source*))
-(defun %stream-reader-unread-code (code) (%stream-unread-code *reader-source* code))
+(defun %stream-reader-unread-code (code)
+  "Pushes CODE back onto the source of the reader. The end of file, a negative
+code, is not pushed back: the source returns it again, and a code pushed back
+counts as a character not yet read."
+  (when (>= code 0) (%stream-unread-code *reader-source* code)))
 
 (defun %stream-read (&optional stream (eof-error-p t) eof-value recursive-p)
-  "Reads an object from STREAM."
-  (let ((*reader-source* (%check-open (%input-stream stream))))
+  "Reads an object from STREAM. A call that is not recursive consumes the
+whitespace that ends a token, as READ does."
+  (let ((*reader-source* (%check-open (%input-stream stream)))
+        (*%preserve-whitespace* (and recursive-p *%preserve-whitespace*)))
     (%read-from-source eof-error-p eof-value recursive-p)))
 
 (defun read-preserving-whitespace (&optional stream (eof-error-p t) eof-value recursive-p)
-  (%stream-read stream eof-error-p eof-value recursive-p))
+  "Reads an object from STREAM, as READ, but leaves unread the whitespace that
+ends a token (CLHS 23.1.3)."
+  (let ((*reader-source* (%check-open (%input-stream stream)))
+        (*%preserve-whitespace* (or (not recursive-p) *%preserve-whitespace*)))
+    (%read-from-source eof-error-p eof-value recursive-p)))
 
 (defun %stream-read-from-string (string &optional (eof-error-p t) eof-value &key (start 0) end
                                                                                preserve-whitespace)
   "Reads an object from STRING; returns it and the index of the first character
 not read."
   (let ((stream (make-string-input-stream string start end)))
-    (values (%stream-read stream eof-error-p eof-value)
+    (values (if preserve-whitespace
+                (read-preserving-whitespace stream eof-error-p eof-value)
+                (%stream-read stream eof-error-p eof-value))
             (- (%structure-ref stream 6) (length (%structure-ref stream 8))))))
 
 (defun read-delimited-list (character &optional stream recursive-p)

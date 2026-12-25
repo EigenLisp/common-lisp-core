@@ -1448,6 +1448,44 @@
 (check 'not-a-sequence 'sequence
        (handler-case (every #'null 0) (type-error (c) (type-error-expected-type c))))
 
+;;; The reader: positions at the end of a string, errors as conditions, and
+;;; suppressed lists (round 9).
+(check 'read-from-string-position '((abc 3) (16 4) (12 2))
+       (list (multiple-value-list (read-from-string "abc"))
+             (multiple-value-list (read-from-string "#x10"))
+             (multiple-value-list (read-from-string "12"))))
+(check 'reader-conditions '(:eof :reader-error :eof :eof)
+       (list (handler-case (read-from-string "(1 2") (end-of-file () :eof))
+             (handler-case (read-from-string ")") (reader-error () :reader-error))
+             (handler-case (read-from-string "") (end-of-file () :eof))
+             (handler-case (read-from-string "\"abc") (end-of-file () :eof))))
+(check 'read-suppress-lists '((nil 7) (nil 5) (nil 1))
+       (let ((*read-suppress* t))
+         (list (multiple-value-list (read-from-string "(1 . 2)"))
+               (multiple-value-list (read-from-string "(1 2)"))
+               (multiple-value-list (read-from-string ".")))))
+
+(check 'reader-syntax-errors
+       '(:reader-error :reader-error :reader-error :reader-error :reader-error :reader-error
+         :reader-error :reader-error :reader-error :reader-error :reader-error :reader-error)
+       (mapcar (lambda (s)
+                 (handler-case (progn (read-from-string s) :no-error)
+                   (reader-error () :reader-error)
+                   (end-of-file () :eof)))
+               (list "," ",1" ".." "( . 1)" "(1 ..)" "#(1 . 2)" "1/0" "#:a:b" "#<" "# " "#)"
+                     (concatenate 'string (string (code-char 8)) "Z"))))
+(check 'read-preserving-whitespace '(#\Space (123 3))
+       (list (with-input-from-string (s ":ABC X") (read-preserving-whitespace s) (read-char s))
+             (multiple-value-list (read-from-string "123  " t nil :preserve-whitespace t))))
+(check 'read-suppress-dotted '(nil nil)
+       (let ((*read-suppress* t)) (list (read-from-string "(.)") (read-from-string ".."))))
+(check 'princ-not-readably '("x" "x")
+       (with-standard-io-syntax (list (format nil "~a" "x") (princ-to-string "x"))))
+(check 'equalp-arrays-and-pathnames '(t t nil t)
+       (list (equalp #0a1 #0a1) (equalp #2a((1 2) (3 4)) #2a((1 2) (3 4)))
+             (equalp #2a((1 2) (3 4)) #2a((1 2) (3 5))) (equalp #p"" (parse-namestring ""))))
+(check 'equal-pathnames t (equal (parse-namestring "a.lisp") #p"a.lisp"))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

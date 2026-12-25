@@ -436,7 +436,10 @@ readtable, so that BODY cannot modify the standard readtable itself."
      ,@body))
 
 (defun prin1 (object &optional stream) (write object :stream stream :escape t))
-(defun princ (object &optional stream) (write object :stream stream :escape nil))
+(defun princ (object &optional stream)
+  "Prints OBJECT without escapes: *PRINT-ESCAPE* and *PRINT-READABLY* are false
+(CLHS PRINC)."
+  (write object :stream stream :escape nil :readably nil))
 (defun print (object &optional stream)
   (terpri stream) (prin1 object stream) (write-char #\Space stream) object)
 (defun pprint (object &optional stream) (terpri stream) (prin1 object stream) (values))

@@ -17,9 +17,10 @@ of concept.")
 ;;; Like COMPILE-TOPLEVEL, but returns the values of the last form evaluated.
 (defun compile-toplevel-values (form)
   (cond ((and (consp form) (eq (car form) 'progn))
-         (let ((values nil))
-           (dolist (subform (cdr form) (values-list values))
-             (setq values (multiple-value-list (compile-toplevel-values subform))))))
+         ;; A PROGN of no forms returns NIL (CLHS PROGN).
+         (let ((results (list nil)))
+           (dolist (subform (cdr form) (values-list results))
+             (setq results (multiple-value-list (compile-toplevel-values subform))))))
         ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
               (get (car form) '%macro-function))
          (compile-toplevel-values (macroexpand-1 form)))

@@ -1408,6 +1408,7 @@
        (let ((z (list 3 4)))
          (macrolet ((%m (x) `(car ,x)))
            (let ((y (list 1 2))) (list (setf (%m y) 6) (setf (%m z) 'a) y z)))))
+(check 'setf-no-pairs '((nil) (nil)) (list (multiple-value-list (setf)) (multiple-value-list (eval '(progn)))))
 (check 'setf-values '(1 2 3)
        (let ((x nil) (y nil) (z nil)) (setf (values x y z) (values 1 2 3)) (list x y z)))
 (check 'setf-getf '((c 3 a 10 b 2) (y (1) x 6))

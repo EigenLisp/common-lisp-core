@@ -280,7 +280,9 @@ returns it."
     (loop (when (null pairs) (return))
           (push (%setf-expansion (car pairs) (cadr pairs) environment) forms)
           (setq pairs (cddr pairs)))
-    (if (and forms (null (cdr forms))) (car forms) (cons 'progn (nreverse forms)))))
+    (cond ((null forms) nil)
+          ((null (cdr forms)) (car forms))
+          (t (cons 'progn (nreverse forms))))))
 
 (defun %modify-place (place update &optional environment)
   "The form that binds the temporaries of PLACE and stores the value of the

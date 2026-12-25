@@ -1100,6 +1100,10 @@ by their elements, other objects by EQL (CLHS, EQUAL)."
         ((and (consp a) (consp b)) (and (equal (car a) (car b)) (equal (cdr a) (cdr b))))
         ((and (stringp a) (stringp b)) (string= a b))
         ((and (bit-vector-p a) (bit-vector-p b)) (and (= (length a) (length b)) (every #'eql a b)))
+        ;; Pathnames, by their components (CLHS, EQUAL).
+        ((and (eq (%structure-type a) 'pathname) (eq (%structure-type b) 'pathname))
+         (dotimes (index 6 t)
+           (unless (equal (%structure-ref a index) (%structure-ref b index)) (return nil))))
         (t nil)))
 
 (defun equalp (a b)

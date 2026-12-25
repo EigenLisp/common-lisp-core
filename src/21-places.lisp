@@ -11,7 +11,11 @@
 ;;;; the long form of DEFSETF is a function of the place and the environment
 ;;;; that returns the five values of a setf expansion; it is kept under the
 ;;;; property SETF-EXPANSION of its name, and this file redefines
-;;;; GET-SETF-EXPANSION and %SETF-EXPANSION to use it first.
+;;;; GET-SETF-EXPANSION and %SETF-EXPANSION to use it first. It also redefines
+;;;; SETF and the macros that modify one place, so that places are expanded
+;;;; in their lexical environment: local macros and symbol macros are places,
+;;;; and local functions shadow global setf expanders (CLHS 5.1.2). The setf
+;;;; expanders of VALUES and GETF are defined at its end.
 
 (defun %setf-expansion-function (name)
   "The setf expansion function of NAME defined by a program, or NIL."
@@ -145,9 +149,9 @@ same, as ADJOIN of KEYS tests; returns the new list."
               (,(car stores) (adjoin ,value ,getter ,@keys)))
          ,setter))))
 
-(defun %expansions (places)
-  "The setf expansions of PLACES, each a list of its five values."
-  (mapcar (lambda (place) (multiple-value-list (get-setf-expansion place))) places))
+(defun %expansions (places &optional environment)
+  "The setf expansions of PLACES in ENVIRONMENT, each a list of its five values."
+  (mapcar (lambda (place) (multiple-value-list (get-setf-expansion place environment))) places))
 
 (defun %expansion-bindings (expansions)
   (if (null expansions)
@@ -163,23 +167,23 @@ values of the corresponding form of VALUE-FORMS, all evaluated first."
       (list 'multiple-value-bind (third (car expansions)) (car value-forms)
             (%store-all (cdr expansions) (cdr value-forms) body))))
 
-(defmacro psetf (&rest pairs)
+(defmacro psetf (&rest pairs &environment environment)
   "Stores the values of PAIRS in their places in parallel; returns NIL."
   (let ((places nil) (forms nil))
     (loop (when (null pairs) (return))
           (push (car pairs) places)
           (push (cadr pairs) forms)
           (setq pairs (cddr pairs)))
-    (let ((expansions (%expansions (nreverse places))))
+    (let ((expansions (%expansions (nreverse places) environment)))
       (list 'let* (%expansion-bindings expansions)
             (%store-all expansions (nreverse forms)
                         (append (list 'progn) (mapcar #'fourth expansions) (list nil)))))))
 
-(defmacro shiftf (&rest places-and-value)
+(defmacro shiftf (&rest places-and-value &environment environment)
   "Stores in each place the value of the next, and in the last place the value
 of the last form; returns the old values of the first place."
   (let* ((places (butlast places-and-value))
-         (expansions (%expansions places))
+         (expansions (%expansions places environment))
          (old (gensym "OLD")))
     (list 'let* (append (%expansion-bindings expansions)
                         (list (list old (list 'multiple-value-list (fifth (car expansions))))))
@@ -188,13 +192,169 @@ of the last form; returns the old values of the first place."
                       (append (list 'progn) (mapcar #'fourth expansions)
                               (list (list 'values-list old)))))))
 
-(defmacro rotatef (&rest places)
+(defmacro rotatef (&rest places &environment environment)
   "Stores in each place the value of the next, and in the last place the old
 value of the first; returns NIL."
   (if (null places)
       nil
-      (let ((expansions (%expansions places)))
+      (let ((expansions (%expansions places environment)))
         (list 'let* (%expansion-bindings expansions)
               (%store-all expansions
                           (append (mapcar #'fifth (cdr expansions)) (list (fifth (car expansions))))
                           (append (list 'progn) (mapcar #'fourth expansions) (list nil)))))))
+
+;;; Places in the lexical environment (CLHS 5.1.2). A symbol macro, global or
+;;; local, is a place that stands for its expansion. An operator defined
+;;; locally by FLET or LABELS is a function, whatever setf expander its name has
+;;; globally (CLHS 5.1.2.9); one defined locally by MACROLET is a macro.
+
+(defun %local-operator (name environment)
+  "How NAME is defined locally in ENVIRONMENT: :FUNCTION, :MACRO, or NIL."
+  (cond ((null environment) nil)
+        ((local-function-p name environment) :function)
+        ((local-macro name environment) :macro)
+        (t nil)))
+
+(defun %generic-expansion (place environment)
+  "The setf expansion of the function form PLACE: its arguments in
+temporaries, stored by %SETF-EXPANSION."
+  (let ((temporaries (mapcar (lambda (argument) (declare (ignore argument)) (gensym "ARGUMENT"))
+                             (cdr place)))
+        (store (gensym "NEW")))
+    (values temporaries (cdr place) (list store)
+            (%setf-expansion (cons (car place) temporaries) store environment)
+            (cons (car place) temporaries))))
+
+(defun get-setf-expansion (place &optional environment)
+  "Returns, as five values, the temporary variables of PLACE, their value forms,
+the variables of the new values, the form that stores them and the form that
+reads the place, in ENVIRONMENT."
+  (if (symbolp place)
+      (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
+        (if expanded
+            (get-setf-expansion expansion environment)
+            (let ((store (gensym "NEW")))
+              (values nil nil (list store) (list 'setq place store) place))))
+      (let ((local (%local-operator (car place) environment)))
+        (cond ((eq local :function) (%generic-expansion place environment))
+              ((eq local :macro)
+               (get-setf-expansion (macroexpand-1 place environment) environment))
+              ((%setf-expansion-function (car place))
+               (funcall (%setf-expansion-function (car place)) place environment))
+              ((and (get (car place) '%macro-function) (not (get (car place) 'setf-expander)))
+               (get-setf-expansion (macroexpand-1 place environment) environment))
+              (t (%generic-expansion place environment))))))
+
+(defun %expansion-form (place value &optional environment)
+  "The form that stores the values of VALUE in PLACE, through its setf
+expansion, and returns them."
+  (multiple-value-bind (temporaries forms stores setter) (get-setf-expansion place environment)
+    (list 'let* (%binding-pairs temporaries forms)
+          (list 'multiple-value-bind stores value setter))))
+
+(defun %setf-expansion (place value &optional environment)
+  "The form that stores the value of VALUE in PLACE, in ENVIRONMENT, and
+returns it."
+  (if (symbolp place)
+      (multiple-value-bind (expansion expanded) (macroexpand-1 place environment)
+        (if expanded
+            (%setf-expansion expansion value environment)
+            (list 'setq place value)))
+      (let ((local (%local-operator (car place) environment)))
+        (cond ((eq local :function)
+               (list* 'funcall (list '%setf-function (list 'quote (car place))) value (cdr place)))
+              ((eq local :macro)
+               (%setf-expansion (macroexpand-1 place environment) value environment))
+              ((%setf-expansion-function (car place)) (%expansion-form place value environment))
+              ((get (car place) 'setf-expander)
+               (funcall (get (car place) 'setf-expander) (cdr place) value))
+              ((get (car place) '%macro-function)
+               (%setf-expansion (macroexpand-1 place environment) value environment))
+              (t (list* 'funcall (list '%setf-function (list 'quote (car place))) value (cdr place)))))))
+
+(defmacro setf (&rest pairs &environment environment)
+  "Stores each value of PAIRS in its place, in order, and returns the last."
+  (when (oddp (length pairs))
+    (%program-error "SETF of an odd number of arguments:" pairs))
+  (let ((forms nil))
+    (loop (when (null pairs) (return))
+          (push (%setf-expansion (car pairs) (cadr pairs) environment) forms)
+          (setq pairs (cddr pairs)))
+    (if (and forms (null (cdr forms))) (car forms) (cons 'progn (nreverse forms)))))
+
+(defun %modify-place (place update &optional environment)
+  "The form that binds the temporaries of PLACE and stores the value of the
+form that UPDATE returns from the form reading the place."
+  (multiple-value-bind (temporaries forms stores setter getter) (get-setf-expansion place environment)
+    (list 'let* (append (%binding-pairs temporaries forms)
+                        (list (list (car stores) (funcall update getter))))
+          setter)))
+
+(defmacro incf (place &optional (delta 1) &environment environment)
+  "Adds DELTA to the number in PLACE; returns the new number."
+  (%modify-place place (lambda (getter) (list '+ getter delta)) environment))
+(defmacro decf (place &optional (delta 1) &environment environment)
+  "Subtracts DELTA from the number in PLACE; returns the new number."
+  (%modify-place place (lambda (getter) (list '- getter delta)) environment))
+(defmacro push (object place &environment environment)
+  "Stores in PLACE its list with OBJECT consed onto it; returns the new list."
+  (let ((value (gensym "OBJECT")))
+    (list 'let (list (list value object))
+          (%modify-place place (lambda (getter) (list 'cons value getter)) environment))))
+(defmacro pop (place &environment environment)
+  "Stores in PLACE the rest of its list; returns the first element."
+  (multiple-value-bind (temporaries forms stores setter getter) (get-setf-expansion place environment)
+    (let ((list (gensym "LIST")))
+      (list 'let* (append (%binding-pairs temporaries forms)
+                          (list (list list getter) (list (car stores) (list 'cdr list))))
+            setter
+            (list 'car list)))))
+
+(defmacro multiple-value-setq (variables form)
+  "Assigns the values of FORM to VARIABLES, as SETF of VALUES does, so that a
+symbol macro among them is a place; returns the first value."
+  (list 'values (list* 'setf (list* 'values variables) (list form))))
+
+;;; SETF of VALUES (CLHS 5.1.2.3): the first store variable of each place
+;;; receives a value; any others of that place are NIL.
+
+(define-setf-expander values (&rest places &environment environment)
+  (let ((temporaries nil) (forms nil) (stores nil) (setters nil) (getters nil))
+    (dolist (place places)
+      (multiple-value-bind (place-temporaries place-values place-stores setter getter)
+          (get-setf-expansion place environment)
+        (setq temporaries (append temporaries place-temporaries)
+              forms (append forms place-values)
+              stores (append stores (list (car place-stores)))
+              setters (append setters
+                              (list (if (cdr place-stores)
+                                        (list 'let (mapcar (lambda (store) (list store nil))
+                                                           (cdr place-stores))
+                                              setter)
+                                        setter)))
+              getters (append getters (list getter)))))
+    (values temporaries forms stores
+            (list 'values-list (list* 'list setters))
+            (list* 'values getters))))
+
+;;; SETF of GETF (CLHS GETF).
+
+(defun %putf (plist indicator value)
+  "PLIST with the property INDICATOR set to VALUE: changed in place when it
+has the property, and otherwise with the property consed onto its front."
+  (do ((tail plist (cddr tail)))
+      ((null tail) (list* indicator value plist))
+    (when (eq (car tail) indicator)
+      (setf (cadr tail) value)
+      (return plist))))
+
+(define-setf-expander getf (place indicator &optional (default nil default-p) &environment environment)
+  (multiple-value-bind (temporaries forms stores setter getter) (get-setf-expansion place environment)
+    (let ((key (gensym "INDICATOR")) (fallback (gensym "DEFAULT")) (store (gensym "NEW")))
+      (values (append temporaries (list key) (if default-p (list fallback) nil))
+              (append forms (list indicator) (if default-p (list default) nil))
+              (list store)
+              (list 'let (list (list (car stores) (list '%putf getter key store)))
+                    setter
+                    store)
+              (list* 'getf getter key (if default-p (list fallback) nil))))))

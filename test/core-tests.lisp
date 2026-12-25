@@ -1403,6 +1403,20 @@
                          '(1768435200 1784073600))
                  (list (subseq (multiple-value-list (%zone-offset (%parse-tz-string "<-0530>5:30") 0)) 0 2)))))
 
+;;; Places in the lexical environment; SETF of VALUES and GETF (round 8).
+(check 'setf-local-macro '(6 a (6 2) (a 4))
+       (let ((z (list 3 4)))
+         (macrolet ((%m (x) `(car ,x)))
+           (let ((y (list 1 2))) (list (setf (%m y) 6) (setf (%m z) 'a) y z)))))
+(check 'setf-values '(1 2 3)
+       (let ((x nil) (y nil) (z nil)) (setf (values x y z) (values 1 2 3)) (list x y z)))
+(check 'setf-getf '((c 3 a 10 b 2) (y (1) x 6))
+       (list (let ((p (copy-list '(a 1 b 2)))) (setf (getf p 'c) 3) (setf (getf p 'a) 10) p)
+             (let ((p nil)) (incf (getf p 'x 5)) (push 1 (getf p 'y)) p)))
+(check 'setf-symbol-macrolet '(99 2)
+       (let ((x (list 1 2)))
+         (symbol-macrolet ((a (car x))) (setf a 10) (incf a) (multiple-value-setq (a) (values 99)) x)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

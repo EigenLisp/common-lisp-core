@@ -282,6 +282,24 @@ it in place of a newline."
          ,@body
          (get-output-stream-string ,variable))))
 
+;;; Errors of the reader, as conditions (CLHS 2.2, 23.1.1): a READER-ERROR
+;;; for syntax that is not well formed, and an END-OF-FILE for input that ends
+;;; inside an object.
+
+(define-condition %simple-reader-error (simple-condition reader-error) ())
+
+(defun %reader-error (message &optional object)
+  "Signals a READER-ERROR on the source of the reader: the syntax read is not
+well formed."
+  (error '%simple-reader-error :stream *reader-source*
+         :format-control "~A~@[: ~S~]" :format-arguments (list message object)))
+
+(defun %reader-end-of-file (message)
+  "Signals an END-OF-FILE on the source of the reader: the input ended inside
+an object."
+  (declare (ignore message))
+  (error 'end-of-file :stream *reader-source*))
+
 ;;; The reader reads from streams
 
 (defun %stream-reader-next-code () (%stream-read-code *reader-source*))

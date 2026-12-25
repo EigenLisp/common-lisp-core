@@ -75,7 +75,17 @@
   (or (= code -1) (member (%syntax-type code) '(:whitespace :terminating))))
 
 (defun %reader-error (message &optional object)
+  "Signals that the syntax read is not well formed. 12-streams.lisp redefines
+it to signal a READER-ERROR, once conditions are defined."
   (error (concatenate 'string "Reader error: " message) object))
+
+(defun %reader-end-of-file (message)
+  "Signals that the input ended inside an object. 12-streams.lisp redefines it
+to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
+  (%reader-error message))
+
+;;; The marker of the end of input inside an object.
+(defvar *end-marker* (list :end))
 
 ;;; The marker returned for a closing parenthesis, and for a form that reads as
 ;;; nothing (a comment or a feature expression that is false).
@@ -89,7 +99,7 @@
 (defun %skip-block-comment ()
   (let ((depth 1) (previous 0))
     (loop (let ((code (%reader-next-code)))
-            (cond ((= code -1) (%reader-error "end of input in a block comment"))
+            (cond ((= code -1) (%reader-end-of-file "end of input in a block comment"))
                   ((and (= previous 124) (= code 35)) (setq depth (- depth 1)) (setq code 0))
                   ((and (= previous 35) (= code 124)) (setq depth (+ depth 1)) (setq code 0)))
             (when (= depth 0) (return))
@@ -118,26 +128,29 @@
 
 ;;; Reads an object, skipping comments; signals an error at the end of input.
 (defun %read-required ()
-  (let ((object (%read-object *close-marker*)))
+  (let ((object (%read-object *end-marker*)))
     (cond ((eq object *nothing-marker*) (%read-required))
-          ((eq object *close-marker*) (%reader-error "unexpected close or end of input"))
+          ((eq object *end-marker*) (%reader-end-of-file "end of input before an object"))
+          ((eq object *close-marker*) (%reader-error "unexpected close parenthesis"))
           (t object))))
 
 (defun %read-list ()
   (let ((items nil))
     (loop (let ((object (%read-object nil)))
-            (cond ((eq object *close-marker*) (return (nreverse items)))
+            (cond ((eq object *close-marker*) (return (if *read-suppress* nil (nreverse items))))
                   ((eq object *nothing-marker*))
                   ((eq object '%dot)
                    (let ((tail (%read-required)))
                      (loop (let ((close (%read-object nil)))
                              (cond ((eq close *close-marker*) (return))
                                    ((eq close *nothing-marker*))
+                                   ((and (null close) (= (%reader-peek-code) -1))
+                                    (%reader-end-of-file "end of input in a list"))
                                    (t (%reader-error "more than one object after a dot")))))
-                     (return (revappend items tail))))
+                     (return (if *read-suppress* nil (revappend items tail)))))
                   ((null object)
                    (if (= (%reader-peek-code) -1)
-                       (%reader-error "end of input in a list")
+                       (%reader-end-of-file "end of input in a list")
                        (push nil items)))
                   (t (push object items)))))))
 
@@ -146,11 +159,11 @@
 (defun %read-string (end)
   (let ((codes nil))
     (loop (let ((code (%reader-next-code)))
-            (cond ((= code -1) (%reader-error "end of input in a string"))
+            (cond ((= code -1) (%reader-end-of-file "end of input in a string"))
                   ((= code end) (return (map 'string #'code-char (nreverse codes))))
                   ((eq (%syntax-type code) :single-escape)
                    (let ((next (%reader-next-code)))
-                     (when (= next -1) (%reader-error "end of input in a string"))
+                     (when (= next -1) (%reader-end-of-file "end of input in a string"))
                      (push next codes)))
                   (t (push code codes)))))))
 
@@ -169,12 +182,12 @@
                   ((eq type :single-escape)
                    (setq escaped t)
                    (let ((next (%reader-next-code)))
-                     (when (= next -1) (%reader-error "end of input after a single escape"))
+                     (when (= next -1) (%reader-end-of-file "end of input after a single escape"))
                      (push (cons next t) characters)))
                   ((eq type :multiple-escape)
                    (setq escaped t)
                    (loop (let ((code (%reader-next-code)))
-                           (cond ((= code -1) (%reader-error "end of input in a symbol"))
+                           (cond ((= code -1) (%reader-end-of-file "end of input in a symbol"))
                                  ((eq (%syntax-type code) :multiple-escape) (return))
                                  ((eq (%syntax-type code) :single-escape)
                                   (push (cons (%reader-next-code) t) characters))
@@ -410,7 +423,7 @@ the sign."
             (unless weight (return))
             (setq argument (+ (* 10 (or argument 0)) weight))
             (setq code (%reader-next-code))))
-    (when (= code -1) (%reader-error "end of input in a dispatching macro"))
+    (when (= code -1) (%reader-end-of-file "end of input in a dispatching macro"))
     (let* ((character (code-char code))
            (entry (gethash (char-upcase character) table)))
       (cond ((null entry)
@@ -766,10 +779,11 @@ FUNCTION of the argument, to the standard readtable and the current one."
   (let ((eof (list :eof)))
     (loop (let ((object (%read-object eof)))
             (cond ((eq object eof)
-                   (if eof-error-p (%reader-error "end of input") (return eof-value)))
+                   (if eof-error-p (%reader-end-of-file "end of input") (return eof-value)))
                   ((eq object *nothing-marker*))
                   ((eq object *close-marker*) (%reader-error "unexpected close parenthesis"))
-                  ((eq object '%dot) (%reader-error "dot outside a list"))
+                  ((eq object '%dot)
+                   (if *read-suppress* (return nil) (%reader-error "dot outside a list")))
                   (t (return object)))))))
 
 (defun %core-read (&optional stream (eof-error-p t) eof-value recursive-p)

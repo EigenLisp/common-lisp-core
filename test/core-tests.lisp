@@ -1448,6 +1448,23 @@
 (check 'not-a-sequence 'sequence
        (handler-case (every #'null 0) (type-error (c) (type-error-expected-type c))))
 
+;;; The reader: positions at the end of a string, errors as conditions, and
+;;; suppressed lists (round 9).
+(check 'read-from-string-position '((abc 3) (16 4) (12 2))
+       (list (multiple-value-list (read-from-string "abc"))
+             (multiple-value-list (read-from-string "#x10"))
+             (multiple-value-list (read-from-string "12"))))
+(check 'reader-conditions '(:eof :reader-error :eof :eof)
+       (list (handler-case (read-from-string "(1 2") (end-of-file () :eof))
+             (handler-case (read-from-string ")") (reader-error () :reader-error))
+             (handler-case (read-from-string "") (end-of-file () :eof))
+             (handler-case (read-from-string "\"abc") (end-of-file () :eof))))
+(check 'read-suppress-lists '((nil 7) (nil 5) (nil 1))
+       (let ((*read-suppress* t))
+         (list (multiple-value-list (read-from-string "(1 . 2)"))
+               (multiple-value-list (read-from-string "(1 2)"))
+               (multiple-value-list (read-from-string ".")))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

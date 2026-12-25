@@ -195,8 +195,16 @@ image started in another directory than the one it was saved in uses its own."
 (defun %native-namestring (pathname)
   (namestring (merge-pathnames pathname)))
 
+(defun %check-not-wild (pathname)
+  "Signals a FILE-ERROR when PATHNAME is wild: the functions that name one file
+accept no wild pathname (CLHS 19.2.2.3)."
+  (when (and (not (streamp pathname)) (wild-pathname-p pathname))
+    (error 'file-error :pathname pathname))
+  pathname)
+
 (defun probe-file (pathname)
   "The truename of the file PATHNAME, or NIL when there is none."
+  (%check-not-wild pathname)
   (let* ((name (%native-namestring pathname))
          (status (%file-status name)))
     (cond ((null status) nil)
@@ -206,15 +214,26 @@ image started in another directory than the one it was saved in uses its own."
 (defun truename (pathname)
   (or (probe-file pathname) (error 'file-error :pathname pathname)))
 (defun file-write-date (pathname)
+  "The universal time at which the file PATHNAME was last written, or NIL. The
+VLM gives the time in nanoseconds from 1970-01-01."
+  (%check-not-wild pathname)
   (let ((status (%file-status (%native-namestring pathname))))
-    (and status (+ (third status) 2208988800))))
-(defun file-author (pathname) nil)
+    (and status (+ (floor (third status) 1000000000) 2208988800))))
+(defun file-author (pathname)
+  "The author of the file PATHNAME: NIL, as the VLM gives none."
+  (%check-not-wild pathname)
+  nil)
 (defun delete-file (pathname) (%delete-file (%native-namestring pathname)) t)
 (defun rename-file (file new-name)
-  (let ((new (merge-pathnames new-name file)))
+  "Renames FILE to NEW-NAME, merged with FILE; returns the new name, the
+truename of FILE before it was renamed, and the truename of the file after."
+  (let ((new (merge-pathnames new-name file))
+        (old (truename file)))
+    (%check-not-wild new)
     (%rename-file (%native-namestring file) (%native-namestring new))
-    (values new (truename file) (truename new))))
+    (values new old (truename new))))
 (defun ensure-directories-exist (pathname &key verbose)
+  (when (wild-pathname-p pathname :directory) (error 'file-error :pathname pathname))
   (let* ((merged (merge-pathnames pathname))
          (directory (pathname-directory merged))
          (created nil)

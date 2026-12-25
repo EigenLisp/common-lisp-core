@@ -1486,6 +1486,20 @@
              (equalp #2a((1 2) (3 4)) #2a((1 2) (3 5))) (equalp #p"" (parse-namestring ""))))
 (check 'equal-pathnames t (equal (parse-namestring "a.lisp") #p"a.lisp"))
 
+;;; Files: RENAME-FILE, FILE-WRITE-DATE in universal time, and wild pathnames
+;;; (round 10).
+(check 'rename-file-and-write-date '(t t t :file-error)
+       (let ((old *test-file*) (new (concatenate 'string *test-file* ".renamed")))
+         (with-open-file (s old :direction :output :if-exists :supersede) (write-string "x" s))
+         (let ((old-truename (truename old)))
+           (multiple-value-bind (name was now) (rename-file old new)
+             (declare (ignore name))
+             (prog1 (list (equal was old-truename)
+                          (equal now (truename new))
+                          (<= 3900000000 (file-write-date new) (get-universal-time))
+                          (handler-case (probe-file (make-pathname :name :wild)) (file-error () :file-error)))
+               (delete-file new))))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

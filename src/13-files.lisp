@@ -115,6 +115,11 @@
 (defvar *default-pathname-defaults*
   (parse-namestring (concatenate 'string (%current-directory) "/")))
 
+(defun %reset-default-pathname-defaults ()
+  "Makes *DEFAULT-PATHNAME-DEFAULTS* the current directory of the process: an
+image started in another directory than the one it was saved in uses its own."
+  (setq *default-pathname-defaults* (parse-namestring (concatenate 'string (%current-directory) "/"))))
+
 (defun make-pathname (&key (host nil host-p) (device nil device-p) (directory nil directory-p)
                            (name nil name-p) (type nil type-p) (version nil version-p) defaults case)
   (let ((defaults (if defaults (pathname defaults) nil)))

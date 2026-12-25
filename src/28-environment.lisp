@@ -52,8 +52,13 @@ the key and value of an entry of HASH-TABLE, then NIL when there are no more."
     entries))
 
 ;;; Time. A universal time counts seconds from 1900-01-01 00:00 GMT (CLHS
-;;; 25.1.4.2). The VLM gives no time zone of the host, so the local time zone
-;;; of Core is GMT, time zone 0, without daylight saving time.
+;;; 25.1.4.2). The local time zone is that of the host (plan decision 2.12):
+;;; on Linux, from the variable TZ or the file /etc/localtime, in the format
+;;; TZif (tzfile(5), RFC 9636), with the rules of POSIX TZ strings; on Windows,
+;;; from the information that the primitive TIME-ZONE gives, whose rules are
+;;; those of the current year. The rule is read once in each process. A time
+;;; zone of Common Lisp counts hours west of Greenwich, and excludes daylight
+;;; saving time.
 
 (defun %days-to-civil (days)
   "The year, month and day of the date DAYS days after 1970-01-01, by the
@@ -87,24 +92,269 @@ proleptic Gregorian calendar."
     (error 'type-error :datum time-zone :expected-type '(rational -24 24)))
   time-zone)
 
+;;; Rules of time zones. A rule is (:FIXED OFFSET), (:RULE STANDARD DAYLIGHT
+;;; START END) or (:TZIF TRANSITIONS TYPES FOOTER INITIAL). OFFSET, STANDARD and
+;;; DAYLIGHT are offsets in seconds west of Greenwich. START and END are the
+;;; dates (MONTH WEEK WEEKDAY SECONDS), (:JULIAN DAY SECONDS) or (:DAY DAY
+;;; SECONDS) on which daylight saving time begins, in local standard time, and
+;;; ends, in local daylight time. TRANSITIONS is a vector of Unix times, and
+;;; TYPES a vector of (OFFSET DAYLIGHTP TYPE) for each transition, where
+;;; OFFSET is in seconds east of Greenwich; FOOTER is the rule after the last
+;;; transition, or NIL; and INITIAL is the type before the first transition.
+
+(defconstant +unix-epoch+ (* +days-1900-to-1970+ 86400)
+  "The universal time of 1970-01-01 00:00 GMT.")
+
+(defun %day-of-week-sunday (days)
+  "The day of the week, 0 for Sunday, of the date DAYS days after 1970-01-01."
+  (mod (+ days 4) 7))
+
+(defun %rule-date-seconds (date year)
+  "The seconds from 1970-01-01 to the local time of DATE in YEAR."
+  (let ((days (case (car date)
+                ((:julian) (+ (%civil-to-days year 1 1) (- (second date) 1)
+                            (if (and (> (second date) 59) (%leap-year-p year)) 1 0)))
+                ((:day) (+ (%civil-to-days year 1 1) (second date)))
+                (t (destructuring-bind (month week weekday seconds) date
+                     (declare (ignore seconds))
+                     (let* ((first (%civil-to-days year month 1))
+                            (day (+ first (mod (- weekday (%day-of-week-sunday first)) 7)
+                                    (* 7 (- week 1))))
+                            (next (if (= month 12)
+                                      (%civil-to-days (+ year 1) 1 1)
+                                      (%civil-to-days year (+ month 1) 1))))
+                       (loop while (>= day next) do (decf day 7))
+                       day))))))
+    (+ (* days 86400) (car (last date)))))
+
+(defun %leap-year-p (year)
+  (and (zerop (mod year 4)) (or (plusp (mod year 100)) (zerop (mod year 400)))))
+
+(defun %posix-rule-offset (rule unix-time)
+  "The offset in seconds east of Greenwich, and whether daylight saving time is
+in effect, at UNIX-TIME under the :RULE RULE."
+  (destructuring-bind (standard daylight start end) (cdr rule)
+    (let* ((year (nth-value 0 (%days-to-civil (floor (- unix-time standard) 86400))))
+           (begin (+ (%rule-date-seconds start year) standard))
+           (finish (+ (%rule-date-seconds end year) daylight))
+           (daylightp (if (< begin finish)
+                          (and (<= begin unix-time) (< unix-time finish))
+                          (not (and (<= finish unix-time) (< unix-time begin))))))
+      (values (- (if daylightp daylight standard)) daylightp))))
+
+(defun %zone-offset (rule unix-time)
+  "The offset in seconds east of Greenwich at UNIX-TIME under RULE, whether
+daylight saving time is in effect, and the offset of standard time, in
+seconds east."
+  (ecase (car rule)
+    (:fixed (values (- (second rule)) nil (- (second rule))))
+    (:rule (multiple-value-bind (offset daylightp) (%posix-rule-offset rule unix-time)
+             (values offset daylightp (- (second rule)))))
+    (:tzif
+     (destructuring-bind (transitions types footer initial) (cdr rule)
+       (let ((count (length transitions)))
+         (if (and footer (plusp count) (>= unix-time (aref transitions (- count 1))))
+             (%zone-offset footer unix-time)
+             (let ((index (%transition-index transitions unix-time)))
+               (destructuring-bind (offset daylightp type) (if (minusp index) initial (aref types index))
+                 (declare (ignore type))
+                 (values offset daylightp
+                         (if daylightp
+                             (or (loop for i downfrom index to 0
+                                       for entry = (aref types i)
+                                       unless (second entry) return (first entry))
+                                 (- offset 3600))
+                             offset))))))))))
+
+(defun %transition-index (transitions unix-time)
+  "The index of the last of TRANSITIONS at or before UNIX-TIME, or -1."
+  (let ((low 0) (high (length transitions)))
+    (loop while (< low high)
+          do (let ((middle (floor (+ low high) 2)))
+               (if (<= (aref transitions middle) unix-time)
+                   (setq low (+ middle 1))
+                   (setq high middle))))
+    (- low 1)))
+
+;;; POSIX TZ strings (the rules of TZ, and the footers of TZif files).
+
+(defun %parse-tz-string (string)
+  "The rule of the POSIX TZ string STRING, or NIL when it is not one."
+  (let ((position 0) (end (length string)))
+    (labels ((peek () (and (< position end) (char string position)))
+             (name ()
+               (cond ((eql (peek) #\<)
+                      (let ((close (position #\> string :start position)))
+                        (and close (setq position (+ close 1)))))
+                     (t (let ((start position))
+                          (loop while (and (peek) (alpha-char-p (peek))) do (incf position))
+                          (>= (- position start) 3)))))
+             (number ()
+               (let ((start position))
+                 (loop while (and (peek) (digit-char-p (peek))) do (incf position))
+                 (and (> position start) (parse-integer string :start start :end position))))
+             (clock (signed)
+               (let ((sign 1))
+                 (when (and signed (member (peek) '(#\+ #\-)))
+                   (when (eql (peek) #\-) (setq sign -1))
+                   (incf position))
+                 (let ((hours (number)) (minutes 0) (seconds 0))
+                   (and hours
+                        (progn
+                          (when (eql (peek) #\:)
+                            (incf position) (setq minutes (or (number) 0))
+                            (when (eql (peek) #\:) (incf position) (setq seconds (or (number) 0))))
+                          (* sign (+ (* hours 3600) (* minutes 60) seconds)))))))
+             (date ()
+               (let ((date (cond ((eql (peek) #\J) (incf position) (list :julian (number)))
+                                 ((eql (peek) #\M)
+                                  (incf position)
+                                  (let ((month (number)))
+                                    (incf position)
+                                    (let ((week (number)))
+                                      (incf position)
+                                      (list month week (number)))))
+                                 (t (list :day (number))))))
+                 (append date (list (if (eql (peek) #\/) (progn (incf position) (clock t)) 7200))))))
+      (unless (name) (return-from %parse-tz-string nil))
+      (let ((standard (clock t)))
+        (unless standard (return-from %parse-tz-string nil))
+        (if (null (peek))
+            (list :fixed standard)
+            (progn
+              (unless (name) (return-from %parse-tz-string nil))
+              (let ((daylight (if (member (peek) '(nil #\,)) (- standard 3600) (clock t))))
+                (if (eql (peek) #\,)
+                    (progn (incf position)
+                           (let ((start (date)))
+                             (incf position)
+                             (list :rule standard daylight start (date))))
+                    (list :rule standard daylight '(3 2 0 7200) '(11 1 0 7200))))))))))
+
+;;; TZif files.
+
+(defun %octets-integer (octets start count signed)
+  "The big-endian integer of COUNT octets of OCTETS from START."
+  (let ((value 0))
+    (dotimes (i count)
+      (setq value (+ (* value 256) (aref octets (+ start i)))))
+    (if (and signed (>= value (ash 1 (- (* 8 count) 1))))
+        (- value (ash 1 (* 8 count)))
+        value)))
+
+(defun %parse-tzif (octets)
+  "The rule of the TZif file whose contents are OCTETS, or NIL."
+  (unless (and (> (length octets) 44) (equal (map 'string #'code-char (subseq octets 0 4)) "TZif"))
+    (return-from %parse-tzif nil))
+  (flet ((counts (start)
+           (loop for i below 6 collect (%octets-integer octets (+ start 20 (* 4 i)) 4 nil))))
+    (let* ((version (aref octets 4))
+           (start 0)
+           (size 4))
+      (when (>= version (char-code #\2))
+        (destructuring-bind (utc standard leaps times types characters) (counts 0)
+          (setq start (+ 44 (* times 5) (* types 6) characters (* leaps 8) standard utc)
+                size 8)))
+      (destructuring-bind (utc standard leaps times type-count characters) (counts start)
+        (let* ((data (+ start 44))
+               (transitions (make-array times))
+               (types (make-array (max times 1)))
+               (records (make-array type-count))
+               (after-indices (+ data (* times size)))
+               (after-records (+ after-indices times (* type-count 6)))
+               (end (+ after-records characters (* leaps (+ size 4)) standard utc)))
+          (dotimes (i type-count)
+            (let ((at (+ after-indices times (* i 6))))
+              (setf (aref records i) (list (%octets-integer octets at 4 t) (plusp (aref octets (+ at 4))) i))))
+          (dotimes (i times)
+            (setf (aref transitions i) (%octets-integer octets (+ data (* i size)) size t))
+            (setf (aref types i) (aref records (aref octets (+ after-indices i)))))
+          (when (zerop times) (setf (aref types 0) (aref records 0)))
+          (let ((footer (and (= size 8) (< (+ end 1) (length octets))
+                             (let ((close (position 10 octets :start (+ end 1))))
+                               (and close (> close (+ end 1))
+                                    (%parse-tz-string (map 'string #'code-char
+                                                           (subseq octets (+ end 1) close))))))))
+            (list :tzif transitions types footer (aref records 0))))))))
+
+(defun %file-octets (path)
+  "The contents of the file PATH, as a vector of octets, or NIL."
+  (ignore-errors
+   (with-open-file (stream path :element-type '(unsigned-byte 8))
+     (let ((octets (make-array (file-length stream) :element-type '(unsigned-byte 8))))
+       (read-sequence octets stream)
+       octets))))
+
+;;; The rule of the host.
+
+(defun %windows-time-zone-rule ()
+  "The rule of the time zone of Windows, from TIME_ZONE_INFORMATION."
+  (let* ((octets (make-array 172 :element-type '(unsigned-byte 8)))
+         (count (%os-time-zone octets)))
+    (unless (eql count 172) (return-from %windows-time-zone-rule '(:fixed 0)))
+    (flet ((integer (at size)
+             (let ((value 0))
+               (dotimes (i size) (setq value (+ value (ash (aref octets (+ at i)) (* 8 i)))))
+               (if (>= value (ash 1 (- (* 8 size) 1))) (- value (ash 1 (* 8 size))) value)))
+           (date (at)
+             (list (aref octets (+ at 2)) (aref octets (+ at 6)) (aref octets (+ at 4))
+                   (+ (* 3600 (aref octets (+ at 8))) (* 60 (aref octets (+ at 10)))))))
+      (let ((standard (* 60 (+ (integer 0 4) (integer 84 4))))
+            (daylight (* 60 (+ (integer 0 4) (integer 168 4)))))
+        (if (zerop (aref octets 154))
+            (list :fixed standard)
+            (list :rule standard daylight (date 152) (date 68)))))))
+
+(defvar *%time-zone-rule* nil
+  "The rule of the local time zone, once read; NIL before. It is read once in
+each process, as the C libraries read it, and SAVE-IMAGE clears it.")
+
+(defun %read-local-time-zone-rule ()
+  "The rule of the local time zone of the host, read from the host."
+  (if (%host-windows-p)
+      (%windows-time-zone-rule)
+      (let* ((tz (%getenv "TZ"))
+             (name (if (and tz (plusp (length tz)) (char= (char tz 0) #\:)) (subseq tz 1) tz))
+             (path (cond ((null tz) "/etc/localtime")
+                         ((zerop (length name)) nil)
+                         ((char= (char name 0) #\/) name)
+                         (t (concatenate 'string "/usr/share/zoneinfo/" name)))))
+        (or (and path (let ((octets (%file-octets path))) (and octets (%parse-tzif octets))))
+            (and name (%parse-tz-string name))
+            '(:fixed 0)))))
+
+(defun %local-time-zone-rule ()
+  "The rule of the local time zone of the host."
+  (or *%time-zone-rule* (setq *%time-zone-rule* (%read-local-time-zone-rule))))
+
+(defun %local-zone (universal-time)
+  "The offset of the local time from Greenwich at UNIVERSAL-TIME, in seconds
+east, whether daylight saving time is in effect, and the time zone of Common
+Lisp of local standard time."
+  (multiple-value-bind (offset daylightp standard)
+      (%zone-offset (%local-time-zone-rule) (- universal-time +unix-epoch+))
+    (values offset daylightp (/ (- standard) 3600))))
+
 (defun decode-universal-time (universal-time &optional time-zone)
   "The second, minute, hour, date, month, year, day of the week (0 for Monday),
 whether daylight saving time is in effect, and the time zone of
 UNIVERSAL-TIME, in TIME-ZONE or the local time zone."
   (unless (and (integerp universal-time) (>= universal-time 0))
     (error 'type-error :datum universal-time :expected-type '(integer 0 *)))
-  (let* ((zone (if time-zone (%check-time-zone time-zone) 0))
-         (seconds (- universal-time (* zone 3600))))
-    (multiple-value-bind (days second-of-day) (floor seconds 86400)
+  (multiple-value-bind (offset daylightp zone)
+      (if time-zone
+          (values (- (* (%check-time-zone time-zone) 3600)) nil time-zone)
+          (%local-zone universal-time))
+    (multiple-value-bind (days second-of-day) (floor (+ universal-time offset) 86400)
       (multiple-value-bind (year month date) (%days-to-civil (- days +days-1900-to-1970+))
         (values (mod second-of-day 60) (mod (floor second-of-day 60) 60) (floor second-of-day 3600)
-                date month year (mod days 7) nil zone)))))
+                date month year (mod days 7) daylightp zone)))))
 
 (defun encode-universal-time (second minute hour date month year &optional time-zone)
   "The universal time of the moment given, in TIME-ZONE or the local time
 zone. A YEAR below 100 is the year within fifty years of the current year
 that ends with those digits."
-  (let* ((zone (if time-zone (%check-time-zone time-zone) 0))
+  (let* ((zone (and time-zone (%check-time-zone time-zone)))
          (year (if (< year 100)
                    (let* ((current (nth-value 5 (decode-universal-time (get-universal-time))))
                           (candidate (+ year (* 100 (floor current 100)))))
@@ -112,8 +362,13 @@ that ends with those digits."
                            ((> (- current candidate) 50) (+ candidate 100))
                            (t candidate)))
                    year)))
-    (+ (* (+ (%civil-to-days year month date) +days-1900-to-1970+) 86400)
-       (* hour 3600) (* minute 60) second (* zone 3600))))
+    (let ((local (+ (* (+ (%civil-to-days year month date) +days-1900-to-1970+) 86400)
+                    (* hour 3600) (* minute 60) second)))
+      (if time-zone
+          (+ local (* zone 3600))
+          ;; The offset at the local time read as universal, then at the
+          ;; universal time that offset gives.
+          (- local (%local-zone (- local (%local-zone local))))))))
 
 (defun get-decoded-time ()
   "The decoded form of the current universal time, as DECODE-UNIVERSAL-TIME."

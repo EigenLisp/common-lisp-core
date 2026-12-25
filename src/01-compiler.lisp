@@ -567,10 +567,14 @@
                     (mapcar (lambda (definition)
                               (list (car definition) :macro
                                     (eval-compiled
-                                     `(lambda (%form %environment)
-                                        (apply (lambda ,(%rest-lambda-list (cadr definition))
-                                                 ,@(cddr definition))
-                                               (cdr %form))))))
+                                     ;; Once DEFMACRO exists, a local macro takes a full macro
+                                     ;; lambda list, &whole and &environment included (CLHS 3.4.4).
+                                     (if (fboundp (quote %macro-expander))
+                                         (%macro-expander (car definition) (cadr definition) (cddr definition))
+                                         `(lambda (%form %environment)
+                                            (apply (lambda ,(%rest-lambda-list (cadr definition))
+                                                     ,@(cddr definition))
+                                                   (cdr %form)))))))
                             definitions))))
 
 (defun convert-symbol-macrolet (definitions body environment)

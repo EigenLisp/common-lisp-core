@@ -1511,6 +1511,17 @@
        (let ((output (with-output-to-string (*standard-output*)
                        (with-input-from-string (s "1") (load s :verbose t)))))
          (and (position #\; output) t)))
+(check 'nested-backquote '(a (b (c 5)))
+       (let ((x 5)) (eval (list 'let '((c 'c)) `(list 'a `(b ,(list c ,x)))))))
+(check 'macrolet-environment t
+       (macrolet ((m (&environment e) (typep 0 'bit e))) (m)))
+(check 'deftype-optional-star '(t t nil)
+       (progn (deftype %test-range (&optional x) `(integer 0 ,x))
+              (list (typep 9 '(%test-range)) (typep 3 '(%test-range 4)) (typep 5 '(%test-range 4)))))
+(check 'setf-class-name t
+       (let ((class (eval '(defclass %test-renamed () ()))))
+         (setf (class-name class) nil)
+         (eq (type-of (make-instance class)) class)))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

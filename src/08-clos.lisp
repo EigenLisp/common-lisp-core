@@ -40,6 +40,19 @@
 (defun %class-p (object) (eq (%structure-type object) 'class))
 (defun %class-name (class) (%structure-ref class 0))
 (defun class-name (class) (%structure-ref class 0))
+(defun (setf class-name) (new-name class)
+  "Makes NEW-NAME the name of CLASS (CLHS, CLASS-NAME). The class data kept
+under the old name moves to NEW-NAME."
+  (let ((old-name (%structure-ref class 0)))
+    (unless (eq old-name new-name)
+      (dolist (indicator '(%direct-slots %direct-default-initargs %structure-description))
+        (let ((value (get old-name indicator class)))
+          ;; CLASS itself marks an absent property.
+          (unless (eq value class)
+            (setf (get new-name indicator) value)
+            (remprop old-name indicator)))))
+    (%structure-set class 0 new-name)
+    new-name))
 (defun class-direct-superclasses (class) (%structure-ref class 1))
 (defun class-precedence-list (class) (%structure-ref class 2))
 (defun %class-slots (class) (%structure-ref class 3))
@@ -305,10 +318,29 @@ advances its version, so that its instances are updated on their next access."
 ;;; Types
 
 (defun deftype-expander (name) (get name '%type-expander))
+(defun %deftype-lambda-list (lambda-list)
+  "LAMBDA-LIST with * as the default of each optional and keyword parameter
+that has none (CLHS, DEFTYPE)."
+  (let ((state nil))
+    (if (cdr (last lambda-list))
+        lambda-list
+        (mapcar (lambda (parameter)
+                  (cond ((member parameter lambda-list-keywords)
+                         (setq state parameter)
+                         parameter)
+                        ((and (member state '(&optional &key)) (symbolp parameter))
+                         (list parameter '(quote *)))
+                        ((and (member state '(&optional &key)) (consp parameter) (null (cdr parameter)))
+                         (list (car parameter) '(quote *)))
+                        (t parameter)))
+                lambda-list))))
+
+
 (defmacro deftype (name lambda-list &body body)
   "Defines the type NAME as an abbreviation for the type that BODY returns."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
-     (setf (get ',name '%type-expander) ,(%macro-expander name lambda-list body))
+     (setf (get ',name '%type-expander)
+           ,(%macro-expander name (%deftype-lambda-list lambda-list) body))
      ',name))
 
 (defun typep (object type &optional environment)
@@ -414,7 +446,9 @@ as upgraded, and its dimensions, or for the vector types its size."
            (list 'simple-array (array-element-type object) (array-dimensions object))
            (list 'and name (list 'not 'simple-array))))
       ((structure-object) (%structure-type object))
-      (t name))))
+      ;; A class without a proper name is its own type specifier.
+      (t (let ((class (class-of object)))
+           (if (and name (eq (find-class name nil) class)) name class))))))
 
 (defun upgraded-complex-part-type (typespec &optional environment)
   "The type of the parts of the most specialized complex that can hold parts of

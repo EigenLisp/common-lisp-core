@@ -5,7 +5,7 @@
 ;;;;
 ;;;; The reader reads through the current readtable, *READTABLE*, whose case
 ;;;; it applies. The standard readtable gives the standard syntax: lists and
-;;;; dotted lists, quote, backquote (without nesting), strings, integers and
+;;;; dotted lists, quote, backquote, strings, integers and
 ;;;; ratios in *READ-BASE*, decimal floats (read as double floats), symbols
 ;;;; with package prefixes and escapes, comments, and the dispatching macros
 ;;;; #', #\, #(, #*, #|, #:, #., #A, #B, #C, #O, #R, #S, #X, #=, ##, #+ and #-;

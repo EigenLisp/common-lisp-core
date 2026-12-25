@@ -285,7 +285,11 @@ it in place of a newline."
 ;;; The reader reads from streams
 
 (defun %stream-reader-next-code () (%stream-read-code *reader-source*))
-(defun %stream-reader-unread-code (code) (%stream-unread-code *reader-source* code))
+(defun %stream-reader-unread-code (code)
+  "Pushes CODE back onto the source of the reader. The end of file, a negative
+code, is not pushed back: the source returns it again, and a code pushed back
+counts as a character not yet read."
+  (when (>= code 0) (%stream-unread-code *reader-source* code)))
 
 (defun %stream-read (&optional stream (eof-error-p t) eof-value recursive-p)
   "Reads an object from STREAM."

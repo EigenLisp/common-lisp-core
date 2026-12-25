@@ -133,6 +133,18 @@ forms ARGUMENTS."
                         (list (list (car stores) (list* function getter arguments))))
           setter)))
 
+(defmacro pushnew (item place &rest keys &key key test test-not &environment environment)
+  "Stores in PLACE its list with ITEM added unless an element of it is the
+same, as ADJOIN of KEYS tests; returns the new list."
+  (declare (ignore key test test-not))
+  (let ((value (gensym "ITEM")))
+    (multiple-value-bind (temporaries values stores setter getter) (get-setf-expansion place environment)
+      ;; ITEM is evaluated before the subforms of PLACE (CLHS 5.1.1.1).
+      `(let* ((,value ,item)
+              ,@(%binding-pairs temporaries values)
+              (,(car stores) (adjoin ,value ,getter ,@keys)))
+         ,setter))))
+
 (defun %expansions (places)
   "The setf expansions of PLACES, each a list of its five values."
   (mapcar (lambda (place) (multiple-value-list (get-setf-expansion place))) places))

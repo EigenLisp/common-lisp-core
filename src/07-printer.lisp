@@ -322,6 +322,7 @@
 
 ;;; Other objects print unreadably.
 (defun %write-unreadable (object stream)
+  (when *print-readably* (error 'print-not-readable :object object))
   (write-string "#<" stream)
   (cond ((functionp object) (write-string "FUNCTION" stream))
         ((hash-table-p object)

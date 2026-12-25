@@ -140,6 +140,16 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
             (cond ((eq object *close-marker*) (return (if *read-suppress* nil (nreverse items))))
                   ((eq object *nothing-marker*))
                   ((eq object '%dot)
+                   ;; A dot before any object of the list is an error (CLHS 2.3.3).
+                   ;; While *READ-SUPPRESS* is true, the rest of the list is read
+                   ;; and the list is NIL.
+                   (when *read-suppress*
+                     (loop (let ((rest (%read-object *end-marker*)))
+                             (cond ((eq rest *close-marker*) (return-from %read-list nil))
+                                   ((eq rest *end-marker*)
+                                    (%reader-end-of-file "end of input in a list"))))))
+                   (when (null items)
+                     (%reader-error "a dot before any object of a list"))
                    (let ((tail (%read-required)))
                      (loop (let ((close (%read-object nil)))
                              (cond ((eq close *close-marker*) (return))
@@ -167,6 +177,13 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
                      (push next codes)))
                   (t (push code codes)))))))
 
+(defvar *%backquote-depth* 0
+  "The number of backquotes around the form being read, less the commas.")
+
+(defvar *%preserve-whitespace* nil
+  "True while READ-PRESERVING-WHITESPACE reads: whitespace that ends a token
+is left unread.")
+
 ;;; Tokens
 
 ;;; Reads a token; returns its characters as a list of (code . escaped) and
@@ -176,8 +193,10 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
     (loop (let* ((code (%reader-next-code))
                  (type (if (= code -1) :end (%syntax-type code))))
             (cond ((member type '(:end :whitespace :terminating))
-                   ;; Whitespace that ends a token is consumed with it.
-                   (unless (eq type :whitespace) (%reader-unread-code code))
+                   ;; Whitespace that ends a token is consumed with it, unless
+                   ;; READ-PRESERVING-WHITESPACE reads (CLHS 23.1.3).
+                   (unless (and (eq type :whitespace) (not *%preserve-whitespace*))
+                     (%reader-unread-code code))
                    (return (values (nreverse characters) escaped)))
                   ((eq type :single-escape)
                    (setq escaped t)
@@ -192,6 +211,10 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
                                  ((eq (%syntax-type code) :single-escape)
                                   (push (cons (%reader-next-code) t) characters))
                                  (t (push (cons code t) characters))))))
+                  ;; A character of the invalid constituent trait, unescaped in
+                  ;; a token, is an error (CLHS 2.1.4.3).
+                  ((and (member code '(8 9 10 12 13 32 127)) (not *read-suppress*))
+                   (%reader-error "invalid constituent character" (code-char code)))
                   (t (push (cons code nil) characters)))))))
 
 ;;; The case in which the unescaped letters of the token CHARACTERS are read:
@@ -228,6 +251,9 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
       (cond ((and *read-suppress* (not escaped) (string= string ".")) '%dot)
             (*read-suppress* nil)
             ((and (not escaped) (string= string ".")) '%dot)
+            ;; A token of dots alone, unescaped, is an error (CLHS 2.3.3).
+            ((and (not escaped) (every (lambda (c) (char= c #\.)) string))
+             (%reader-error "a token of dots" string))
             ((and (not escaped) (%parse-number string *read-base*)))
             (t (%token-symbol characters))))))
 
@@ -281,6 +307,8 @@ RADIX, or NIL when one is not a digit."
         (let ((numerator (%digit-list string start slash radix))
               (denominator (%digit-list string (+ slash 1) length radix)))
           (when (and numerator denominator)
+            (when (zerop (%digits-value denominator radix))
+              (%reader-error "a ratio with a denominator of zero" string))
             (return-from %parse-number
               (/ (* sign (%digits-value numerator radix)) (%digits-value denominator radix)))))))
     (%parse-float string start length sign)))
@@ -424,6 +452,10 @@ the sign."
             (setq argument (+ (* 10 (or argument 0)) weight))
             (setq code (%reader-next-code))))
     (when (= code -1) (%reader-end-of-file "end of input in a dispatching macro"))
+    ;; #<, # and whitespace, and #) are errors, even while *READ-SUPPRESS* is
+    ;; true (CLHS 2.4.8.20 to 2.4.8.22).
+    (when (or (= code 60) (= code 41) (%whitespace-code-p code))
+      (%reader-error "an object that cannot be read" (code-char code)))
     (let* ((character (code-char code))
            (entry (gethash (char-upcase character) table)))
       (cond ((null entry)
@@ -554,6 +586,8 @@ list names, with the slot names as keywords (CLHS 2.4.8.13)."
       (add #\\ (lambda (argument) (%read-character-literal)))
       (add #\( (lambda (argument)
                  (let ((elements (%read-list)))
+                   (unless (listp (cdr (last elements)))
+                     (%reader-error "a dot in a vector"))
                    (if argument
                        (let ((vector (make-array argument :initial-element (car (last elements)))))
                          (when (> (length elements) argument)
@@ -568,6 +602,9 @@ list names, with the slot names as keywords (CLHS 2.4.8.13)."
       (add #\| (lambda (argument) (%skip-block-comment) *nothing-marker*) t)
       (add #\: (lambda (argument)
                  (multiple-value-bind (characters escaped) (%read-token)
+                   ;; A package marker in the token is an error (CLHS 2.4.8.5).
+                   (when (find-if (lambda (c) (and (= (car c) 58) (not (cdr c)))) characters)
+                     (%reader-error "a package marker in an uninterned symbol"))
                    (make-symbol (%token-string characters)))))
       (add #\. (lambda (argument)
                  (if *read-eval*
@@ -651,11 +688,17 @@ list names, with the slot names as keywords (CLHS 2.4.8.13)."
       (macro 40 (lambda (code) (%read-list)))
       (macro 41 (lambda (code) *close-marker*))
       (macro 39 (lambda (code) (list 'quote (%read-required))))
-      (macro 96 (lambda (code) (list 'quasiquote (%read-required))))
+      (macro 96 (lambda (code)
+                  (let ((*%backquote-depth* (+ *%backquote-depth* 1)))
+                    (list 'quasiquote (%read-required)))))
       (macro 44 (lambda (code)
-                  (if (= (%reader-peek-code) 64)
-                      (progn (%reader-next-code) (list 'unquote-splicing (%read-required)))
-                      (list 'unquote (%read-required)))))
+                  ;; A comma outside a backquote is an error (CLHS 2.4.7).
+                  (when (and (<= *%backquote-depth* 0) (not *read-suppress*))
+                    (%reader-error "a comma outside a backquote"))
+                  (let ((*%backquote-depth* (- *%backquote-depth* 1)))
+                    (if (= (%reader-peek-code) 64)
+                        (progn (%reader-next-code) (list 'unquote-splicing (%read-required)))
+                        (list 'unquote (%read-required))))))
       (macro 34 #'%read-string)
       (macro 59 (lambda (code) (%skip-to-line-end) *nothing-marker*)))
     (let ((table (%standard-dispatch-table)))

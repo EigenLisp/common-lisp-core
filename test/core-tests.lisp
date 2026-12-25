@@ -1465,6 +1465,22 @@
                (multiple-value-list (read-from-string "(1 2)"))
                (multiple-value-list (read-from-string ".")))))
 
+(check 'reader-syntax-errors
+       '(:reader-error :reader-error :reader-error :reader-error :reader-error :reader-error
+         :reader-error :reader-error :reader-error :reader-error :reader-error :reader-error)
+       (mapcar (lambda (s)
+                 (handler-case (progn (read-from-string s) :no-error)
+                   (reader-error () :reader-error)
+                   (end-of-file () :eof)))
+               (list "," ",1" ".." "( . 1)" "(1 ..)" "#(1 . 2)" "1/0" "#:a:b" "#<" "# " "#)"
+                     (concatenate 'string (string (code-char 8)) "Z"))))
+(check 'read-preserving-whitespace '(#\Space (123 3))
+       (list (with-input-from-string (s ":ABC X") (read-preserving-whitespace s) (read-char s))
+             (multiple-value-list (read-from-string "123  " t nil :preserve-whitespace t))))
+(check 'read-suppress-dotted '(nil nil)
+       (let ((*read-suppress* t)) (list (read-from-string "(.)") (read-from-string ".."))))
+(check 'equal-pathnames t (equal (parse-namestring "a.lisp") #p"a.lisp"))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

@@ -1115,6 +1115,11 @@ by their elements."
         ((and (consp a) (consp b)) (and (equalp (car a) (car b)) (equalp (cdr a) (cdr b))))
         ((and (vectorp a) (vectorp b))
          (and (= (length a) (length b)) (every #'equalp a b)))
+        ;; Arrays of the same dimensions, element by element (CLHS, EQUALP).
+        ((and (arrayp a) (arrayp b))
+         (and (equal (array-dimensions a) (array-dimensions b))
+              (dotimes (index (array-total-size a) t)
+                (unless (equalp (row-major-aref a index) (row-major-aref b index)) (return nil)))))
         ((and (hash-table-p a) (hash-table-p b))
          (and (= (hash-table-count a) (hash-table-count b))
               (eq (hash-table-test a) (hash-table-test b))
@@ -1124,6 +1129,10 @@ by their elements."
                              (unless (and found (equalp value other)) (return-from compare nil))))
                          a)
                 t)))
+        ;; Pathnames, by their components.
+        ((and (eq (%structure-type a) 'pathname) (eq (%structure-type b) 'pathname))
+         (dotimes (index 6 t)
+           (unless (equalp (%structure-ref a index) (%structure-ref b index)) (return nil))))
         ;; Structures of the same type, slot by slot (CLHS, EQUALP), once CLOS is
         ;; defined.
         ((and (%structure-p a) (%structure-p b) (fboundp '%structure-class-p)

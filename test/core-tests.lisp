@@ -1481,6 +1481,9 @@
        (let ((*read-suppress* t)) (list (read-from-string "(.)") (read-from-string ".."))))
 (check 'princ-not-readably '("x" "x")
        (with-standard-io-syntax (list (format nil "~a" "x") (princ-to-string "x"))))
+(check 'equalp-arrays-and-pathnames '(t t nil t)
+       (list (equalp #0a1 #0a1) (equalp #2a((1 2) (3 4)) #2a((1 2) (3 4)))
+             (equalp #2a((1 2) (3 4)) #2a((1 2) (3 5))) (equalp #p"" (parse-namestring ""))))
 (check 'equal-pathnames t (equal (parse-namestring "a.lisp") #p"a.lisp"))
 
 (%write-string 1 "core tests: ")

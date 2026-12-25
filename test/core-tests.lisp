@@ -1237,6 +1237,10 @@
              (let ((*read-default-float-format* 'rational)) (prin1-to-string 1.5))
              (let ((*read-default-float-format* 'rational)) (prin1-to-string 1d20))))
 
+(check 'print-readably-ignores-abbreviation '("(1 (2) 3 4)" "#0A5")
+       (list (let ((*print-readably* t) (*print-level* 1) (*print-length* 2)) (prin1-to-string '(1 (2) 3 4)))
+             (let ((*print-readably* t) (*print-level* 0)) (prin1-to-string (make-array nil :initial-element 5)))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

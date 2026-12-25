@@ -271,7 +271,7 @@
         (t
          (write-char #\( stream)
          (let ((count 0))
-           (loop (when (and *print-length* (>= count *print-length*))
+           (loop (when (and (%print-length) (>= count (%print-length)))
                    (write-string "..." stream) (return))
                  (%output-object (car list) stream (+ level 1))
                  (setq count (+ count 1))
@@ -287,7 +287,7 @@
   (write-string "#(" stream)
   (dotimes (i (length vector))
     (unless (= i 0) (write-char #\Space stream))
-    (when (and *print-length* (>= i *print-length*))
+    (when (and (%print-length) (>= i (%print-length)))
       (write-string "..." stream)
       (return))
     (%output-object (aref vector i) stream (+ level 1)))
@@ -305,14 +305,14 @@
                    (if (null dimensions)
                        (progn (%output-object (row-major-aref array index) stream level)
                               (setq index (+ index 1)))
-                       (if (and *print-level* (>= level *print-level*))
+                       (if (and (%print-level) (>= level (%print-level)))
                            (progn (write-char #\# stream)
                                   (setq index (+ index (reduce #'* dimensions))))
                            (progn
                              (write-char #\( stream)
                              (dotimes (i (car dimensions))
                                (unless (= i 0) (write-char #\Space stream))
-                               (when (and *print-length* (>= i *print-length*))
+                               (when (and (%print-length) (>= i (%print-length)))
                                  (write-string "..." stream)
                                  (setq index (+ index (* (- (car dimensions) i) (reduce #'* (cdr dimensions)))))
                                  (return))
@@ -349,6 +349,12 @@
 (defvar *%print-depth* 0)
 (defvar *%circle-table* nil)
 
+;;; The limits of abbreviation in force: none when *PRINT-READABLY* is true
+;;; (CLHS 22.1.3; *PRINT-READABLY*).
+(defun %print-level () (and (not *print-readably*) *print-level*))
+(defun %print-length () (and (not *print-readably*) *print-length*))
+(defun %print-lines () (and (not *print-readably*) *print-lines*))
+
 ;;; Objects with components, which *PRINT-LEVEL* abbreviates (CLHS 22.1.3).
 (defun %componentp (object)
   (or (consp object)
@@ -359,7 +365,7 @@
   (cond ((and *print-circle* (null *%circle-table*) (%circle-candidate-p object))
          (%output-with-circle object stream level))
         ((and *%circle-table* (%circle-candidate-p object) (%circle-reference object stream)))
-        ((and *print-level* (>= level *print-level*) (%componentp object)) (write-char #\# stream))
+        ((and (%print-level) (>= level (%print-level)) (%componentp object)) (write-char #\# stream))
         ((and *%pretty-hook* (funcall *%pretty-hook* object stream level)))
         ((and *print-object-hook*
               (let ((*%print-depth* (+ level 1))) (funcall *print-object-hook* object stream))))

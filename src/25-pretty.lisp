@@ -68,7 +68,7 @@
   (let ((state (make-%pretty :target target
                              :margin (or *print-right-margin* *print-right-margin-default*)
                              :miser-width *print-miser-width*
-                             :lines-limit *print-lines*
+                             :lines-limit (%print-lines)
                              :offset (- (%output-column target)))))
     (%make-stream :pretty :direction :output :input state :output target)))
 
@@ -471,7 +471,7 @@ printing stream and OBJECT."
              (let ((*%circle-scanning* nil))
                (%pprint-logical-block stream object prefix per-line-prefix suffix function))))
           ((and object (%circle-block-reference object stream)))
-          ((and *print-level* (>= *%print-depth* *print-level*)) (write-char #\# stream))
+          ((and (%print-level) (>= *%print-depth* (%print-level))) (write-char #\# stream))
           ((%pretty-stream-p stream)
            (let ((state (%pretty-state stream)) (*%print-depth* (+ *%print-depth* 1)))
              (unless (%pretty-aborted state)
@@ -492,10 +492,10 @@ printing stream and OBJECT."
 (defun %pprint-pop-exit-p (list count stream checked)
   "Whether pprint-pop of LIST, after COUNT pops, ends the logical block, having
 printed what ends it on STREAM. CHECKED is NIL when the block has no list."
-  (cond ((not checked) (and *print-length* (>= count *print-length*)
+  (cond ((not checked) (and (%print-length) (>= count (%print-length))
                             (progn (write-string "..." stream) t)))
         ((not (listp list)) (write-string ". " stream) (write list :stream stream) t)
-        ((and *print-length* (>= count *print-length*)) (write-string "..." stream) t)
+        ((and (%print-length) (>= count (%print-length))) (write-string "..." stream) t)
         ((and (> count 0) list *%circle-table* (%circle-shared-p list))
          (write-string ". " stream) (write list :stream stream) t)
         (t nil)))

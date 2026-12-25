@@ -315,6 +315,13 @@ advances its version, so that its instances are updated on their next access."
   "True when OBJECT is of TYPE, a type specifier or a class."
   (when (%class-p type)
     (return-from typep (and (member type (class-precedence-list (class-of object))) t)))
+  ;; A symbol that names a class, and is not defined by DEFTYPE, denotes the
+  ;; class (CLHS 4.3.7): membership in the precedence list of the class of
+  ;; OBJECT decides, before the cases of the standard type specifiers.
+  (when (and (symbolp type) (not (deftype-expander type)))
+    (let ((class (find-class type nil)))
+      (when class
+        (return-from typep (and (member class (class-precedence-list (class-of object))) t)))))
   (let ((name (if (consp type) (car type) type))
         (arguments (if (consp type) (cdr type) nil)))
     (case name
@@ -1036,8 +1043,13 @@ its class, or in the list or vector of a typed structure."
         (+ 1 (position slot (getf description :slots) :key #'first)))))
 
 (defun %check-structure (object name)
-  "Signals a TYPE-ERROR unless OBJECT is a structure of type NAME."
-  (unless (and (%instance-p object) (typep object name))
+  "Signals a TYPE-ERROR unless OBJECT is a structure of type NAME: of the class
+NAME, or of a class that includes it. The class and its precedence list are
+compared directly, without TYPEP, on this path of every accessor."
+  (unless (and (%instance-p object)
+               (let ((class (%instance-class object)))
+                 (or (eq (%class-name class) name)
+                     (member name (class-precedence-list class) :key #'%class-name))))
     (error 'type-error :datum object :expected-type name)))
 
 (defun %structure-slot-value (object name index)

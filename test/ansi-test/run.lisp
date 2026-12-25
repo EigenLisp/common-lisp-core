@@ -56,10 +56,12 @@ limit; returns the lines of its output and its exit status."
       (declare (ignore error-output))
       (values (uiop:split-string output :separator '(#\Newline)) status))))
 
-(defun prelude (root)
-  "Forms that set up the loader in a kernel."
-  (format nil "(in-package :eigenlisp-system)~%(setq *repl-quiet* t)~%(let ((sandbox (ignore-errors (truename \"sandbox/\")))) (when sandbox (setq *default-pathname-defaults* sandbox)))~%(defvar *ansi-root* ~S)~%(defvar *ansi-image* ~S)~%(load ~S)~%"
-          root *suite-image* (namestring (merge-pathnames "loader.lisp" *here*))))
+(defun prelude (root &optional testing)
+  "Forms that set up the loader in a kernel. A kernel TESTING, unlike the one
+that builds the image of the suite, works in the directory sandbox/, as the
+suite's own doit2.lsp sets it once the suite is loaded."
+  (format nil "(in-package :eigenlisp-system)~%(setq *repl-quiet* t)~%~:[~;(setq *default-pathname-defaults* (truename \"sandbox/\"))~%~](defvar *ansi-root* ~S)~%(defvar *ansi-image* ~S)~%(load ~S)~%"
+          testing root *suite-image* (namestring (merge-pathnames "loader.lisp" *here*))))
 
 (defun line-word (line)
   "The first word of LINE, and the rest."
@@ -100,7 +102,7 @@ failures."
       (let ((skip (mapcar #'car results)) (current nil) (done nil) (loading nil) (before (length results)))
         (multiple-value-bind (lines status)
             (run-kernel *suite-image*
-                        (concatenate 'string (prelude root)
+                        (concatenate 'string (prelude root t)
                                      (format nil "(defvar *ansi-chapter* ~S)~%(defvar *ansi-skip* '~S)~%(defvar *ansi-skip-files* '~S)~%"
                                              chapter skip skipped-files)
                                      (file-text "chapter.lisp")))

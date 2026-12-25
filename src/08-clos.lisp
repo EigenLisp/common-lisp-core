@@ -7,24 +7,32 @@
 ;;;; under standard method combination, with :BEFORE, :AFTER and :AROUND
 ;;;; methods, CALL-NEXT-METHOD and EQL specializers. There is no metaobject
 ;;;; protocol: classes, generic functions and methods are structures of Core,
-;;;; not instances whose behavior can be specialized. A redefined class does not
-;;;; update the instances of its earlier definition.
+;;;; not instances whose behavior can be specialized.
 ;;;;
 ;;;; An instance is an object with the widetag #x7F whose first slot holds its
-;;;; class, followed by its slots. A class is a structure of type CLASS: its
-;;;; name, its direct superclasses, its class precedence list, its effective
-;;;; slots, its default initargs, and whether it is built in.
+;;;; class. An instance of a structure class holds its slots after it; an
+;;;; instance of a standard class holds the version of its class's layout of
+;;;; slots in its second slot, and its slots after that (plan decision 2.11). A
+;;;; class is a structure of type CLASS: its name, its direct superclasses, its
+;;;; class precedence list, its effective slots, its default initargs, whether
+;;;; it is built in, the version of its layout of slots, the earlier layouts as
+;;;; an alist of versions and slot names, and the index of the first slot of
+;;;; its instances. A redefined standard class is the same class object, and
+;;;; its instances are updated on the next access to one of their slots.
 
 (defvar *classes* (make-hash-table :test 'eq) "The classes, by name.")
 
 (defun %make-class (name superclasses slots default-initargs built-in)
-  (let ((class (%make-structure 'class 6)))
+  (let ((class (%make-structure 'class 9)))
     (%structure-set class 0 name)
     (%structure-set class 1 superclasses)
     (%structure-set class 2 nil)
     (%structure-set class 3 slots)
     (%structure-set class 4 default-initargs)
     (%structure-set class 5 built-in)
+    (%structure-set class 6 0)
+    (%structure-set class 7 nil)
+    (%structure-set class 8 1)
     class))
 (defun %class-p (object) (eq (%structure-type object) 'class))
 (defun %class-name (class) (%structure-ref class 0))
@@ -34,6 +42,12 @@
 (defun %class-slots (class) (%structure-ref class 3))
 (defun %class-default-initargs (class) (%structure-ref class 4))
 (defun %built-in-class-p (class) (%structure-ref class 5))
+(defun %class-version (class) (%structure-ref class 6))
+(defun %class-layouts (class) (%structure-ref class 7))
+(defun %class-offset (class)
+  "The index of the first slot in an instance of CLASS: 2 for a standard class,
+whose instances hold the version of its layout before their slots; 1 otherwise."
+  (%structure-ref class 8))
 (defun %metaclass-name (class)
   "The name of the class of CLASS: BUILT-IN-CLASS, STRUCTURE-CLASS or
 STANDARD-CLASS."
@@ -110,15 +124,53 @@ STANDARD-CLASS."
 (defun %class-direct-slots (class) (get (%class-name class) '%direct-slots))
 
 (defun %ensure-class (name superclass-names direct-slots default-initargs)
+  "Defines or redefines the standard class NAME. A standard class already
+named NAME is redefined in place, and so are its subclasses."
   (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
-         (class (%make-class name superclasses nil default-initargs nil)))
+         (existing (find-class name nil))
+         (class (if (and existing (eql (%class-offset existing) 2))
+                    existing
+                    (%make-class name superclasses nil nil nil))))
+    (%structure-set class 1 superclasses)
+    (%structure-set class 8 2)
     (setf (get name '%direct-slots) direct-slots)
+    (setf (get name '%direct-default-initargs) default-initargs)
+    (%finalize-class class)
+    (setf (find-class name) class)
+    (when (eq class existing)
+      (let ((subclasses nil))
+        (maphash (lambda (key subclass)
+                   (declare (ignore key))
+                   (when (and (not (eq subclass class)) (eql (%class-offset subclass) 2)
+                              (member class (class-precedence-list subclass)))
+                     (push subclass subclasses)))
+                 *classes*)
+        (dolist (subclass (sort subclasses #'< :key (lambda (c) (length (class-precedence-list c)))))
+          (%finalize-class subclass))))
+    class))
+
+(defun %finalize-class (class)
+  "Computes the precedence list, the slots and the default initargs of the
+standard class CLASS from its definition. When its layout of slots changes, the
+earlier layout is recorded under its version, and the version is advanced."
+  (let ((name (%class-name class))
+        (finalized (class-precedence-list class))
+        (old-names (mapcar #'%slot-name (%class-slots class))))
     (%structure-set class 2 (%compute-class-precedence-list class))
-    (%structure-set class 3 (%compute-slots class direct-slots))
-    (%structure-set class 4 (append default-initargs
+    (%structure-set class 3 (%compute-slots class (get name '%direct-slots)))
+    (%structure-set class 4 (append (get name '%direct-default-initargs)
                                     (mapcan (lambda (c) (copy-list (%class-default-initargs c)))
                                             (cdr (class-precedence-list class)))))
-    (setf (find-class name) class)))
+    (unless (or (null finalized) (equal old-names (mapcar #'%slot-name (%class-slots class))))
+      (%make-class-obsolete class old-names))
+    class))
+
+(defun %make-class-obsolete (class old-names)
+  "Records OLD-NAMES as the layout of the current version of CLASS, and
+advances its version, so that its instances are updated on their next access."
+  (%structure-set class 7 (acons (%class-version class) old-names (%class-layouts class)))
+  (%structure-set class 6 (+ (%class-version class) 1))
+  class)
 
 (defun %define-built-in-class (name superclass-names)
   (let ((class (%make-class name (mapcar #'find-class superclass-names) nil nil t)))
@@ -190,7 +242,7 @@ STANDARD-CLASS."
     (error "~S has no slot named ~S: it is not an instance of a class with slots." instance name))
   (let ((position (position name (%class-slots (%instance-class instance)) :key #'%slot-name)))
     (if position
-        (+ position 1)
+        (+ position (%class-offset (%instance-class instance)))
         (error "No slot named" (list name 'in (class-name (%instance-class instance)))))))
 
 (defun slot-value (instance name)
@@ -207,10 +259,14 @@ STANDARD-CLASS."
   (and (%instance-p instance) (find name (%class-slots (%instance-class instance)) :key #'%slot-name) t))
 
 (defun allocate-instance (class &rest initargs)
-  (let* ((count (length (%class-slots class)))
-         (instance (%allocate-object 127 (+ count 1) (+ count 1))))
+  "A new instance of CLASS whose slots are unbound."
+  (let* ((offset (%class-offset class))
+         (size (+ (length (%class-slots class)) offset))
+         (instance (%allocate-object 127 size size)))
     (%object-set instance 0 class)
-    (dotimes (i count instance) (%object-set instance (+ i 1) (%unbound)))))
+    (when (eql offset 2) (%object-set instance 1 (%class-version class)))
+    (do ((index offset (+ index 1))) ((eql index size) instance)
+      (%object-set instance index (%unbound)))))
 
 ;;; Types
 

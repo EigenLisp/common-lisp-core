@@ -23,12 +23,14 @@
                    (let ((name (%class-name type)))
                      (if (and name (eq (find-class name nil) type)) name type))
                    type))
-         (type (%expand-type type))
+         ;; Core compiles every function it makes: COMPILED-FUNCTION is FUNCTION.
+         (type (if (eq type 'compiled-function) 'function (%expand-type type)))
          (name (if (consp type) (car type) type))
          (arguments (if (consp type) (cdr type) nil)))
     (flet ((size () (if (or (null arguments) (eq (car arguments) '*)) nil (car arguments))))
       (cond ((eq name 'fixnum) (list 'integer most-negative-fixnum most-positive-fixnum))
-            ((eq name 'bignum) (list 'and 'integer (list 'not (list 'integer most-negative-fixnum most-positive-fixnum))))
+            ((eq name 'bignum)
+             (list 'or (list 'integer '* (- most-negative-fixnum 1)) (list 'integer (+ most-positive-fixnum 1) '*)))
             ((eq name 'bit) '(integer 0 1))
             ((eq name 'mod) (list 'integer 0 (- (car arguments) 1)))
             ((eq name 'unsigned-byte) (list 'integer 0 (if (size) (- (ash 1 (size)) 1) '*)))
@@ -46,7 +48,13 @@
                             simple-base-string bit-vector simple-bit-vector))
              (%normalize-array-type name arguments))
             ((member name '(and or not))
-             (cons name (mapcar #'%normalize-type arguments)))
+             (%simplify-combination name (mapcar #'%normalize-type arguments)))
+            ((eq name 'cons) (%normalize-cons-type arguments))
+            ;; A complex type is that of its upgraded part type (CLHS, COMPLEX).
+            ((eq name 'complex)
+             (if (or (null arguments) (eq (car arguments) '*))
+                 'complex
+                 (list 'complex (upgraded-complex-part-type (car arguments)))))
             ((and (eq name 'integer) arguments)
              ;; Exclusive bounds of integers become inclusive.
              (let ((low (first arguments)) (high (if (cdr arguments) (second arguments) '*)))
@@ -54,6 +62,27 @@
                      (if (consp low) (+ (car low) 1) low)
                      (if (consp high) (- (car high) 1) high))))
             (t type)))))
+
+;;; Combinations and conses
+
+(defun %simplify-combination (name arguments)
+  "The type (NAME . ARGUMENTS), ARGUMENTS normalized, without the empty
+combinations: (AND) is T, (OR) is NIL, and (NOT T) and (NOT NIL) are NIL and T."
+  (cond ((and (eq name 'and) (null arguments)) t)
+        ((and (eq name 'or) (null arguments)) nil)
+        ((and (member name '(and or)) (null (cdr arguments))) (car arguments))
+        ((and (eq name 'not) (eq (car arguments) t)) nil)
+        ((and (eq name 'not) (null (car arguments))) t)
+        (t (cons name arguments))))
+
+(defun %normalize-cons-type (arguments)
+  "(CONS car-type cdr-type), both normalized, with * as T; NIL, the empty type,
+when either part is empty; the class CONS when both are T."
+  (flet ((part (rest) (if (or (null rest) (eq (car rest) '*)) t (%normalize-type (car rest)))))
+    (let ((car-type (part arguments)) (cdr-type (part (cdr arguments))))
+      (cond ((or (null car-type) (null cdr-type)) nil)
+            ((and (eq car-type t) (eq cdr-type t)) 'cons)
+            (t (list 'cons car-type cdr-type))))))
 
 (defun %normalize-array-type (name arguments)
   "(ARRAY element-type dimensions) or (SIMPLE-ARRAY ...) for the array type NAME."
@@ -119,10 +148,12 @@
 (defun %range-subtypep (a b)
   (cond ((%range-empty-p a) (values t t))
         ((not (%kind-subtype-p (first a) (first b)))
-         ;; Integers are rationals only within ratios' exclusion; a range of
-         ;; rationals may hold only integers, which is not decided here.
-         (if (and (member (first a) '(rational real)) (eq (first b) 'integer))
-             (values nil nil)
+         ;; A range of rationals or reals of more than one point holds
+         ;; numbers that are not integers.
+         (if (and (member (first a) '(rational real)) (eq (first b) 'integer)
+                  (not (eq (second a) '*)) (not (consp (second a)))
+                  (equal (second a) (third a)) (integerp (second a)))
+             (values (and (%low-within-p (second a) (second b)) (%high-within-p (third a) (third b))) t)
              (values nil t)))
         (t (values (and (%low-within-p (second a) (second b)) (%high-within-p (third a) (third b))) t))))
 
@@ -165,16 +196,36 @@ that class; otherwise TYPE."
         ((some (lambda (r) (and (not (first r)) (second r))) results) (values nil t))
         (t (values nil nil))))
 
+(defun %type-equal (a b)
+  "Whether the normalized types A and B are written alike, the objects of their
+MEMBER types compared by EQL (CLHS 4.2.3)."
+  (cond ((and (consp a) (eq (car a) 'member))
+         (and (consp b) (eq (car b) 'member) (= (length a) (length b)) (every #'eql (cdr a) (cdr b))))
+        ((and (consp a) (consp b)) (and (%type-equal (car a) (car b)) (%type-equal (cdr a) (cdr b))))
+        (t (eql a b))))
+
+(defun %complex-type-p (type) (or (eq type 'complex) (and (consp type) (eq (car type) 'complex))))
+(defun %complex-part-type (type)
+  "The upgraded part type of the normalized complex TYPE; REAL for COMPLEX."
+  (if (consp type) (cadr type) 'real))
+
 (defun %subtypep (a b)
-  (cond ((or (eq b t) (null a) (equal a b)) (values t t))
+  (cond ((or (eq b t) (null a) (%type-equal a b)) (values t t))
         ((and (consp a) (eq (car a) 'or))
          (%and-results (mapcar (lambda (x) (multiple-value-list (%subtypep x b))) (cdr a))))
         ((and (consp b) (eq (car b) 'and))
          (%and-results (mapcar (lambda (y) (multiple-value-list (%subtypep a y))) (cdr b))))
         ((and (consp a) (eq (car a) 'member))
          (values (every (lambda (x) (typep x b)) (cdr a)) t))
+        ((and (consp b) (eq (car b) 'or) (every (lambda (y) (and (consp y) (eq (car y) 'not))) (cdr b))
+              (%some-pair-disjoint-p (mapcar #'cadr (cdr b))))
+         ;; A union of complements of disjoint types is T.
+         (values t t))
         ((and (consp b) (eq (car b) 'or))
-         (if (some (lambda (y) (%subtypep a y)) (cdr b)) (values t t) (values nil nil)))
+         (cond ((some (lambda (y) (%subtypep a y)) (cdr b)) (values t t))
+               ;; A class disjoint from every type of the union is not within it.
+               ((and (%class-name-p a) (every (lambda (y) (%disjoint-p a y)) (cdr b))) (values nil t))
+               (t (values nil nil))))
         ((and (consp a) (eq (car a) 'and))
          (if (some (lambda (x) (%subtypep x b)) (cdr a)) (values t t) (values nil nil)))
         ((and (consp b) (eq (car b) 'not))
@@ -184,10 +235,13 @@ that class; otherwise TYPE."
                  (t (values nil nil)))))
         ((and (consp a) (eq (car a) 'not))
          (values nil nil))
+        ((and (eq a 'null) (consp b) (eq (car b) 'member)) (values (and (member nil (cdr b)) t) t))
         ((eq a t) (values nil (or (%class-name-p b) (and (consp b) (eq (car b) 'member)))))
         ((null b) (values nil (or (%class-name-p a) (%numeric-range a) (%normalized-array-type-p a))))
         ((and (%numeric-range a) (%numeric-range b)) (%range-subtypep (%numeric-range a) (%numeric-range b)))
         ((and (%normalized-array-type-p a) (%normalized-array-type-p b)) (%array-subtypep a b))
+        ((and (%complex-type-p a) (%complex-type-p b))
+         (%subtypep (%complex-part-type a) (%complex-part-type b)))
         ((and (consp a) (eq (car a) 'cons) (consp b) (eq (car b) 'cons))
          (%and-results (list (multiple-value-list (%subtypep (%normalize-type (if (cdr a) (cadr a) t))
                                                              (%normalize-type (if (cdr b) (cadr b) t))))
@@ -203,13 +257,35 @@ that class; otherwise TYPE."
                     ;; equal here, could be.
                     (values nil (not (eq ca 'standard-char))))
                    ((and (or (%numeric-range ca) (%normalized-array-type-p ca)) (%class-name-p cb))
-                    (let ((kind (if (%numeric-range ca) (first (%numeric-range ca)) 'array)))
+                    (let ((kind (cond ((%numeric-range ca) (first (%numeric-range ca)))
+                                      ((and (listp (third ca)) (= (length (third ca)) 1)) 'vector)
+                                      (t 'array))))
                       (if (find-class kind nil)
                           (values (and (member (find-class cb) (class-precedence-list (find-class kind))) t) t)
                           (values nil nil))))
                    ((and (eq ca 'standard-char) (%class-name-p cb))
                     (values (and (member (find-class cb) (class-precedence-list (find-class 'character))) t) t))
                    (t (values nil nil)))))))
+
+(defun %some-pair-disjoint-p (types)
+  "Whether two of TYPES are known to be disjoint."
+  (and types
+       (or (some (lambda (other) (%disjoint-p (car types) other)) (cdr types))
+           (%some-pair-disjoint-p (cdr types)))))
+
+(defun %cons-type-p (type) (or (eq type 'cons) (and (consp type) (eq (car type) 'cons))))
+
+(defun %disjoint-from-cons-p (type)
+  "Whether the normalized TYPE has no cons: a numeric range, an array type, or a
+class that is neither CONS nor a superclass of it: CONS is disjoint from
+the other types of CLHS 4.2.2 and from classes defined by DEFCLASS, DEFSTRUCT
+and DEFINE-CONDITION."
+  (or (and (%numeric-range type) t)
+      (%normalized-array-type-p type)
+      (eq type 'standard-char)
+      (and (consp type) (eq (car type) 'member) (notany #'consp (cdr type)))
+      (and (%class-name-p type)
+           (not (member (find-class type) (class-precedence-list (find-class 'cons)))))))
 
 (defun %disjoint-p (a b)
   "Whether the types A and B, normalized, are known to have no common element."
@@ -222,15 +298,22 @@ that class; otherwise TYPE."
                (and (not (eq (third ra) '*)) (not (eq (second rb) '*))
                     (< (%bound-value (third ra)) (%bound-value (second rb))))))
           ((and (consp a) (eq (car a) 'member)) (notany (lambda (x) (typep x b)) (cdr a)))
-          (t (let ((ca (%as-class-type a)) (cb (%as-class-type b)))
-               (and (%class-name-p ca) (%class-name-p cb)
-                    (%built-in-class-p (find-class ca)) (%built-in-class-p (find-class cb))
-                    (not (member (find-class cb) (class-precedence-list (find-class ca))))
-                    (not (member (find-class ca) (class-precedence-list (find-class cb))))
-                    ;; Built-in classes without a common subclass among the
-                    ;; classes of Core are disjoint, except NULL, a subclass
-                    ;; of both SYMBOL and LIST.
-                    (not (and (member ca '(symbol list)) (member cb '(symbol list))))))))))
+          ((or (%cons-type-p a) (%cons-type-p b)) (%disjoint-from-cons-p (if (%cons-type-p a) b a)))
+          ;; A range is disjoint from what the class of its kind is.
+          (ra (%disjoint-classes-p (first ra) (%as-class-type b)))
+          (rb (%disjoint-classes-p (%as-class-type a) (first rb)))
+          (t (%disjoint-classes-p (%as-class-type a) (%as-class-type b))))))
+
+(defun %disjoint-classes-p (ca cb)
+  "Whether CA and CB name built-in classes known to have no common element."
+  (and (%class-name-p ca) (%class-name-p cb)
+       (%built-in-class-p (find-class ca)) (%built-in-class-p (find-class cb))
+       (not (member (find-class cb) (class-precedence-list (find-class ca))))
+       (not (member (find-class ca) (class-precedence-list (find-class cb))))
+       ;; Built-in classes without a common subclass among the
+       ;; classes of Core are disjoint, except NULL, a subclass
+       ;; of both SYMBOL and LIST.
+       (not (and (member ca '(symbol list)) (member cb '(symbol list))))))
 
 (defun subtypep (type-1 type-2 &optional environment)
   "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined."

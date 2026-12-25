@@ -856,9 +856,13 @@ admit LIST (CLHS 17.1)."
 (defun coerce (object result-type)
   "OBJECT converted to RESULT-TYPE: a sequence type, CHARACTER, a float type,
 COMPLEX, FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
-  (let* ((type (%expand-type result-type))
+  (let* ((type-argument result-type)
+         (result-type (if (and (fboundp '%class-p) (%class-p result-type)) (class-name result-type) result-type))
+         (type (%expand-type result-type))
          (name (if (consp type) (car type) type)))
     (cond ((eq name t) object)
+          ;; An object already of the type is itself the result.
+          ((and (not (eq name 'function)) (typep object type-argument)) object)
           ((member name '(float double-float single-float short-float long-float))
            (if (realp object) (float object) (error 'type-error :datum object :expected-type result-type)))
           ((eq name 'complex)

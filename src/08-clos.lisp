@@ -397,6 +397,11 @@ that has none (CLHS, DEFTYPE)."
             (or (null arguments) (eq (car arguments) '*)
                 (let ((part (upgraded-complex-part-type (car arguments))))
                   (and (typep (realpart object) part) (typep (imagpart object) part))))))
+      ;; A list type specifier of FUNCTION or VALUES is not for TYPEP (CLHS, TYPEP).
+      ((function values)
+       (if (or arguments (eq name 'values))
+           (error "~S is not a type specifier for TYPEP." type)
+           (functionp object)))
       ((compiled-function) (functionp object))
       (t (let ((expander (deftype-expander name)))
            (cond (expander (typep object (funcall expander (if (consp type) type (list type)) nil)))
@@ -439,12 +444,20 @@ as upgraded, and its dimensions, or for the vector types its size."
 (defun type-of (object)
   (let ((name (class-name (class-of object))))
     (case name
+      ;; An integer is of the most specific of the standard integer types
+      ;; that hold it, as in other implementations.
+      ((fixnum bignum integer)
+       (cond ((member object '(0 1)) 'bit)
+             ((and (> object 0) (<= object most-positive-fixnum)) (list 'integer 0 most-positive-fixnum))
+             ((> object most-positive-fixnum) (list 'integer (+ most-positive-fixnum 1)))
+             (t name)))
       ((null) 'null)
       ((keyword) 'keyword)
+      ((symbol) (if (eq object t) 'boolean name))
+      ((character) (if (standard-char-p object) 'standard-char name))
       ((string vector bit-vector array simple-vector)
-       (if (%simple-array-p object)
-           (list 'simple-array (array-element-type object) (array-dimensions object))
-           (list 'and name (list 'not 'simple-array))))
+       (list (if (%simple-array-p object) 'simple-array 'array)
+             (array-element-type object) (array-dimensions object)))
       ((structure-object) (%structure-type object))
       ;; A class without a proper name is its own type specifier.
       (t (let ((class (class-of object)))

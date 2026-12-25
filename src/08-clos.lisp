@@ -211,7 +211,7 @@ advances its version, so that its instances are updated on their next access."
 (%define-built-in-class 't nil)
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
                  (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
-                 (generic-function function) (standard-generic-function generic-function) (method t)
+                 (generic-function function) (standard-generic-function generic-function) (method t) (method-combination t)
                  (standard-method method) (pathname t) (logical-pathname pathname) (random-state t) (restart t)
                  (built-in-class class) (standard-class class) (structure-class class)
                  (file-stream stream) (string-stream stream) (two-way-stream stream) (synonym-stream stream)

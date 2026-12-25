@@ -1386,6 +1386,13 @@
 (check 'make-instances-obsolete '(test-cc-r 22 (nil nil nil))
        (list (make-instances-obsolete 'test-cc-r) (slot-value *test-cc-r* 'q) (car *test-cc-log*)))
 
+;;; The local time zone of the host, whatever it is: a decoded time encodes back.
+(check 'local-time-zone '(9 t t)
+       (let ((decoded (multiple-value-list (decode-universal-time 3991896000))))
+         (list (length decoded)
+               (and (rationalp (ninth decoded)) (<= -24 (ninth decoded) 24))
+               (= 3991896000 (apply #'encode-universal-time (subseq decoded 0 6))))))
+
 ;;; Time zones (plan decision 2.12): POSIX rules, northern and southern.
 (check 'posix-time-zone '((-18000 nil) (-14400 t) (-14400 t) (-18000 nil) (39600 t) (36000 nil) (-19800 nil))
        (let ((toronto (%parse-tz-string "EST5EDT,M3.2.0,M11.1.0"))

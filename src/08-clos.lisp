@@ -17,13 +17,15 @@
 ;;;; class precedence list, its effective slots, its default initargs, whether
 ;;;; it is built in, the version of its layout of slots, the earlier layouts as
 ;;;; an alist of versions and slot names, and the index of the first slot of
-;;;; its instances. A redefined standard class is the same class object, and
-;;;; its instances are updated on the next access to one of their slots.
+;;;; its instances, and its shared slots. Its effective slots are its local
+;;;; slots, those of its instances. A redefined standard class is the same class
+;;;; object, and its instances are updated on the next access to one of their
+;;;; slots.
 
 (defvar *classes* (make-hash-table :test 'eq) "The classes, by name.")
 
 (defun %make-class (name superclasses slots default-initargs built-in)
-  (let ((class (%make-structure 'class 9)))
+  (let ((class (%make-structure 'class 10)))
     (%structure-set class 0 name)
     (%structure-set class 1 superclasses)
     (%structure-set class 2 nil)
@@ -33,6 +35,7 @@
     (%structure-set class 6 0)
     (%structure-set class 7 nil)
     (%structure-set class 8 1)
+    (%structure-set class 9 nil)
     class))
 (defun %class-p (object) (eq (%structure-type object) 'class))
 (defun %class-name (class) (%structure-ref class 0))
@@ -48,6 +51,11 @@
   "The index of the first slot in an instance of CLASS: 2 for a standard class,
 whose instances hold the version of its layout before their slots; 1 otherwise."
   (%structure-ref class 8))
+(defun %class-shared (class)
+  "The shared slots of CLASS (CLHS 7.5.1): a list of (NAME CELL DEFINITION), where
+CELL, a cons, holds the value of the slot in its car, and is the same cons in
+the class that defines the slot and in the subclasses that inherit it."
+  (%structure-ref class 9))
 (defun %metaclass-name (class)
   "The name of the class of CLASS: BUILT-IN-CLASS, STRUCTURE-CLASS or
 STANDARD-CLASS."
@@ -99,10 +107,11 @@ STANDARD-CLASS."
       (walk class))
     (nreverse result)))
 
-;;; Slot definitions: lists (NAME INITARGS INITFUNCTION).
+;;; Slot definitions: lists (NAME INITARGS INITFUNCTION ALLOCATION).
 (defun %slot-name (slot) (first slot))
 (defun %slot-initargs (slot) (second slot))
 (defun %slot-initfunction (slot) (third slot))
+(defun %slot-allocation (slot) (or (fourth slot) :instance))
 
 ;;; The effective slots of a class from its direct slots and those of its
 ;;; superclasses: each name once, initargs combined, the most specific
@@ -118,7 +127,8 @@ STANDARD-CLASS."
     (if existing
         (substitute (list (%slot-name slot)
                           (union (%slot-initargs slot) (%slot-initargs existing))
-                          (or (%slot-initfunction slot) (%slot-initfunction existing)))
+                          (or (%slot-initfunction slot) (%slot-initfunction existing))
+                          (%slot-allocation slot))
                     existing slots :test #'eq)
         (append slots (list slot)))))
 (defun %class-direct-slots (class) (get (%class-name class) '%direct-slots))
@@ -157,13 +167,34 @@ earlier layout is recorded under its version, and the version is advanced."
         (finalized (class-precedence-list class))
         (old-names (mapcar #'%slot-name (%class-slots class))))
     (%structure-set class 2 (%compute-class-precedence-list class))
-    (%structure-set class 3 (%compute-slots class (get name '%direct-slots)))
+    (let ((slots (%compute-slots class (get name '%direct-slots))))
+      (%structure-set class 3 (remove :class slots :key #'%slot-allocation))
+      (%structure-set class 9 (%shared-slots class (remove :instance slots :key #'%slot-allocation))))
     (%structure-set class 4 (append (get name '%direct-default-initargs)
                                     (mapcan (lambda (c) (copy-list (%class-default-initargs c)))
                                             (cdr (class-precedence-list class)))))
     (unless (or (null finalized) (equal old-names (mapcar #'%slot-name (%class-slots class))))
       (%make-class-obsolete class old-names))
     class))
+
+(defun %shared-slots (class definitions)
+  "The shared slots of CLASS, as %CLASS-SHARED lists them, from their effective
+DEFINITIONS. A slot that CLASS defines as shared has a cell of its own, made
+when it is first defined and kept when CLASS is redefined; one that it inherits
+has the cell of the nearest superclass that has it."
+  (mapcar (lambda (slot)
+            (let* ((name (%slot-name slot))
+                   (direct (find name (get (%class-name class) '%direct-slots) :key #'%slot-name))
+                   (entry (if (and direct (eq (%slot-allocation direct) :class))
+                              (assoc name (%class-shared class))
+                              (some (lambda (c) (assoc name (%class-shared c)))
+                                    (cdr (class-precedence-list class))))))
+              (list name
+                    (if entry
+                        (second entry)
+                        (list (if (%slot-initfunction slot) (funcall (%slot-initfunction slot)) (%unbound))))
+                    slot)))
+          definitions))
 
 (defun %make-class-obsolete (class old-names)
   "Records OLD-NAMES as the layout of the current version of CLASS, and
@@ -256,7 +287,10 @@ advances its version, so that its instances are updated on their next access."
 (defun slot-boundp (instance name) (not (eq (%object-ref instance (%slot-index instance name)) (%unbound))))
 (defun slot-makunbound (instance name) (%object-set instance (%slot-index instance name) (%unbound)) instance)
 (defun slot-exists-p (instance name)
-  (and (%instance-p instance) (find name (%class-slots (%instance-class instance)) :key #'%slot-name) t))
+  (and (%instance-p instance)
+       (or (find name (%class-slots (%instance-class instance)) :key #'%slot-name)
+           (assoc name (%class-shared (%instance-class instance))))
+       t))
 
 (defun allocate-instance (class &rest initargs)
   "A new instance of CLASS whose slots are unbound."
@@ -801,7 +835,7 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
   (let* ((specification (if (consp specification) specification (list specification)))
          (name (car specification))
          (options (cdr specification))
-         (initargs nil) (initform nil) (initform-p nil) (methods nil))
+         (initargs nil) (initform nil) (initform-p nil) (methods nil) (allocation :instance))
     (do ((tail options (cddr tail)))
         ((null tail))
       (let ((option (car tail)) (value (cadr tail)))
@@ -817,9 +851,10 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
            (push `(defmethod (setf ,value) (new-value (object ,class-name))
                     (setf (slot-value object ',name) new-value))
                  methods))
-          ((:type :documentation :allocation) nil)
+          ((:allocation) (setq allocation value))
+          ((:type :documentation) nil)
           (t (error "Unsupported slot option:" option)))))
-    (values `(list ',name ',(nreverse initargs) ,(if initform-p `(lambda () ,initform) nil))
+    (values `(list ',name ',(nreverse initargs) ,(if initform-p `(lambda () ,initform) nil) ',allocation)
             (nreverse methods))))
 
 (defmacro defclass (name superclasses slots &rest options)
@@ -850,7 +885,9 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
 ;;; Initialization
 
 (defun %initialize-slots (instance initargs slot-names)
-  (dolist (slot (%class-slots (%instance-class instance)) instance)
+  (dolist (slot (append (%class-slots (%instance-class instance))
+                        (mapcar #'third (%class-shared (%instance-class instance))))
+                instance)
     (let* ((name (%slot-name slot))
            (initarg (find-if (lambda (initarg) (not (eq (getf initargs initarg '%none) '%none)))
                              (%slot-initargs slot))))

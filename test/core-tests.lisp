@@ -1417,6 +1417,20 @@
        (let ((x (list 1 2)))
          (symbol-macrolet ((a (car x))) (setf a 10) (incf a) (multiple-value-setq (a) (values 99)) x)))
 
+;;; Slots with :ALLOCATION :CLASS (round 8).
+(defclass test-shared-a () ((a :initarg :a :allocation :class :initform 7) (b :initarg :b)))
+(defclass test-shared-b (test-shared-a) ((c :initform 3)))
+(defclass test-shared-c () ((a :initarg :a2) (b :initarg :b2)))
+(check 'shared-slots '(7 7 9 t 42 (42 1))
+       (let ((x (make-instance 'test-shared-a)) (y (make-instance 'test-shared-b)))
+         (list (slot-value x 'a) (slot-value y 'a)
+               (progn (setf (slot-value y 'a) 9) (slot-value x 'a))
+               (slot-exists-p y 'a)
+               (progn (make-instance 'test-shared-a :a 42) (slot-value y 'a))
+               (let ((z (make-instance 'test-shared-a :b 1)))
+                 (change-class z 'test-shared-c)
+                 (list (slot-value z 'a) (slot-value z 'b))))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

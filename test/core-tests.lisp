@@ -541,16 +541,16 @@
 
 ;;; Complex numbers
 (defun near (a b) (<= (abs (- a b)) (* 1.0d-14 (max 1 (abs a) (abs b)))))
-(check 'complex-read-print '("#C(1 2)" "#C(1.0d0 2.0d0)" "#C(1/2 -3)")
+(check 'complex-read-print '("#C(1 2)" "#C(1.0 2.0)" "#C(1/2 -3)")
        (mapcar (lambda (text) (prin1-to-string (read-from-string text)))
                '("#C(1 2)" "#c(1.0 2)" "#C(2/4 -3)")))
 (check 'complex-canonical '(5 t t) (list (complex 5 0) (complexp (complex 5.0 0)) (complexp #C(1 2))))
 (check 'complex-parts '(1 2 3 0 0.0d0) (list (realpart #C(1 2)) (imagpart #C(1 2)) (realpart 3) (imagpart 3) (imagpart 1.5d0)))
-(check 'complex-arithmetic '("#C(4 6)" "#C(-5 10)" "#C(11/25 2/25)" "#C(-1.0d0 0.0d0)" "0")
+(check 'complex-arithmetic '("#C(4 6)" "#C(-5 10)" "#C(11/25 2/25)" "#C(-1.0 0.0)" "0")
        (mapcar #'prin1-to-string
                (list (+ #C(1 2) #C(3 4)) (* #C(1 2) #C(3 4)) (/ #C(1 2) #C(3 4))
                      (+ #C(1.0 2.0) (complex -2 -2.0)) (- #C(1 2) #C(1 2)))))
-(check 'complex-float-contagion "#C(2.5d0 2.0d0)" (let ((*read-default-float-format* 'double-float))
+(check 'complex-float-contagion "#C(2.5 2.0)" (let ((*read-default-float-format* 'double-float))
                                                    (prin1-to-string (+ 1.5d0 #C(1 2)))))
 (check 'complex-equality '(t t nil t) (list (= #C(1 2) #C(1 2)) (= #C(1.0 0.0) 1) (= #C(1 2) 1) (eql #C(1 2) #C(1 2))))
 (check 'complex-compare-error :error (handler-case (< #C(1 2) 3) (type-error () :error)))
@@ -558,7 +558,7 @@
 (check 'complex-types '(t t nil t complex)
        (list (typep #C(1 2) 'complex) (typep #C(1.0 2.0) '(complex double-float))
              (typep #C(1 2) '(complex float)) (typep #C(1 2) 'number) (type-of #C(1 2))))
-(check 'complex-coerce '(1 "#C(1.0d0 0.0d0)") (list (coerce 1 'complex) (prin1-to-string (coerce 1 '(complex float)))))
+(check 'complex-coerce '(1 "#C(1.0 0.0)") (list (coerce 1 'complex) (prin1-to-string (coerce 1 '(complex float)))))
 (check 'complex-conjugate-phase '(#C(1 -2) t t)
        (list (conjugate #C(1 2)) (near (phase #C(0 1)) (/ pi 2)) (near (phase -1) pi)))
 (check 'complex-expt '(#C(-3 4) 1 #C(0 -1))
@@ -568,7 +568,7 @@
                               (gethash (complex 1 2) table)))
 
 ;;; Irrational and transcendental functions
-(check 'sqrt-negative "#C(0.0d0 2.0d0)" (prin1-to-string (sqrt -4)))
+(check 'sqrt-negative "#C(0.0 2.0)" (prin1-to-string (sqrt -4)))
 (check 'sqrt-complex '(t t) (list (near (realpart (sqrt #C(3 4))) 2) (near (imagpart (sqrt #C(3 4))) 1)))
 (check 'exp-log '(t t t t t)
        (list (= (exp 0) 1) (near (exp 1) 2.718281828459045d0) (near (log 2.718281828459045d0) 1)
@@ -712,7 +712,7 @@
 (check 'print-integers '("42" "-7" "1267650600228229401496703205376" "FF" "#x1F")
        (list (prin1-to-string 42) (prin1-to-string -7) (prin1-to-string (expt 2 100))
              (write-to-string 255 :base 16) (write-to-string 31 :base 16 :radix t)))
-(check 'print-doubles '("0.1d0" "1.5d0" "100.0d0" "1.0d23" "1.0d-5" "-2.5d0" "0.0d0" "123.456d0" "1.7976931348623157d308")
+(check 'print-doubles '("0.1" "1.5" "100.0" "1.0e23" "1.0e-5" "-2.5" "0.0" "123.456" "1.7976931348623157e308")
        (mapcar #'prin1-to-string (list 0.1 1.5 100.0 1d23 1d-5 -2.5 0.0 123.456 1.7976931348623157d308)))
 (check 'print-symbols '("FOO" ":KEY" "|aB|" "#:G" "CAR" "foo")
        (list (prin1-to-string 'foo) (prin1-to-string :key) (prin1-to-string (intern "aB"))
@@ -1066,7 +1066,7 @@
 (check 'time 3 (let ((*trace-output* (make-string-output-stream))) (time (+ 1 2))))
 
 ;;; Subnormal doubles read and print; shifts and lengths of bignums
-(check 'subnormal-doubles '(t t t "2.225073858507201d-308")
+(check 'subnormal-doubles '(t t t "2.225073858507201e-308")
        (list (eql (read-from-string "4.9d-324") least-positive-double-float)
              (eql (read-from-string "2.4703282292062328d-324") least-positive-double-float)
              (eql (read-from-string "2.4703282292062327d-324") 0d0)
@@ -1197,7 +1197,7 @@
 (check 'format-fixed '("1.500" "    3.14" "1.5" "3." " 0.13" "0.50" "+2.0")
        (list (format nil "~,3F" 1.5) (format nil "~8,2F" 3.14159) (format nil "~F" 1.5) (format nil "~,0F" 2.5)
              (format nil "~5,2F" 0.125) (format nil "~4,2F" 0.5) (format nil "~@F" 2.0)))
-(check 'format-exponential '("1.5d+0" "1.23d+4" " 1.230d-04" "1.5    " "3.14")
+(check 'format-exponential '("1.5e+0" "1.23e+4" " 1.230e-04" "1.5    " "3.14")
        (list (format nil "~E" 1.5) (format nil "~,2E" 12345.0) (format nil "~10,3,2E" 0.000123)
              (format nil "~G" 1.5) (format nil "~$" 3.14159)))
 (check 'format-radix
@@ -1231,6 +1231,15 @@
        (list (format nil "~{~0,v^~A~}" '(3 8 1 7 3 6 nil 5)) (format nil "~{~1,2,v^~A~}" '(0 1 0 2 0 3 nil 4))))
 (check 'format-block-prefix-directive 'error
        (handler-case (format nil "~<foo~A~;~A~;bar~:>" '(x) '(y)) (error () 'error)))
+
+(check 'float-marker-format '("1.5" "-0.0" "1.0e20" "1.5d0" "1.0d20")
+       (list (prin1-to-string 1.5) (prin1-to-string -0.0) (prin1-to-string 1d20)
+             (let ((*read-default-float-format* 'rational)) (prin1-to-string 1.5))
+             (let ((*read-default-float-format* 'rational)) (prin1-to-string 1d20))))
+
+(check 'print-readably-ignores-abbreviation '("(1 (2) 3 4)" "#0A5")
+       (list (let ((*print-readably* t) (*print-level* 1) (*print-length* 2)) (prin1-to-string '(1 (2) 3 4)))
+             (let ((*print-readably* t) (*print-level* 0)) (prin1-to-string (make-array nil :initial-element 5)))))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

@@ -336,9 +336,11 @@ cannot be written in W columns."
                  (write-string (make-string w :initial-element overflowchar) stream)
                  (%write-padded stream text w 1 0 padchar t))))))
 
-(defun %float-exponent-character ()
-  "The exponent marker that the printer writes for a float of Core."
-  #\d)
+(defun %float-exponent-character (x)
+  "The exponent marker that ~E writes for the float X by default: E for a float
+of the format of *READ-DEFAULT-FLOAT-FORMAT*, otherwise the marker of its
+format (CLHS 22.3.3.2)."
+  (if (%default-float-format-p x) #\e #\d))
 
 (defun %format-exponential (stream x w d e k overflowchar padchar exptchar at)
   "~E of X."
@@ -362,7 +364,7 @@ cannot be written in W columns."
                                           (if (> (length padded) k) (subseq padded k) "0"))
                              (concatenate 'string "0." (make-string (- k) :initial-element #\0) padded)))
                (exponent-digits (princ-to-string (abs exponent)))
-               (exponent-text (concatenate 'string (string (or exptchar (%float-exponent-character)))
+               (exponent-text (concatenate 'string (string (or exptchar (%float-exponent-character x)))
                                            (if (minusp exponent) "-" "+")
                                            (if (and e (< (length exponent-digits) e))
                                                (concatenate 'string (make-string (- e (length exponent-digits))

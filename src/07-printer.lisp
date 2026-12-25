@@ -149,9 +149,21 @@
           (when (eql (%decimal-to-double digits (- scale)) x)
             (return (values digits (- scale)))))))))
 
+;;; The exponent marker of a printed float (CLHS 22.1.3.1.3): none in fixed
+;;; notation, and E in scientific notation, when the format of the float is
+;;; that of *READ-DEFAULT-FLOAT-FORMAT*; otherwise the marker of its format.
+;;; Core has one float type, the double, which each of the four float type
+;;; names denotes (CLHS 12.1.4.2), so every float of Core has the default
+;;; format of reading.
+(defun %default-float-format-p (x)
+  "Whether the float X has the format of *READ-DEFAULT-FLOAT-FORMAT*."
+  (declare (ignore x))
+  (and (member *read-default-float-format* '(short-float single-float double-float long-float)) t))
+
 (defun %write-double (x stream)
   (cond ((%double-equal x (%double-from-fixnum 0))
-         (write-string (if (= (logand (%double-high-bits x) 2147483648) 0) "0.0d0" "-0.0d0") stream))
+         (when (/= (logand (%double-high-bits x) 2147483648) 0) (write-char #\- stream))
+         (write-string (if (%default-float-format-p x) "0.0" "0.0d0") stream))
         ((not (%double-equal x x)) (write-string "#<double-float quiet NaN>" stream))
         ((= (logand (ash (%double-high-bits x) -20) 2047) 2047)
          (write-string (if (minusp x) "#.double-float-negative-infinity"
@@ -177,12 +189,12 @@
                          (t (write-string (subseq text 0 point) stream)
                             (write-char #\. stream)
                             (write-string (subseq text point) stream)))
-                   (write-string "d0" stream))
+                   (unless (%default-float-format-p x) (write-string "d0" stream)))
                  (progn
                    (write-char (char text 0) stream)
                    (write-char #\. stream)
                    (write-string (if (= count 1) "0" (subseq text 1)) stream)
-                   (write-char #\d stream)
+                   (write-char (if (%default-float-format-p x) #\e #\d) stream)
                    (%write-integer (- point 1) 10 stream))))))))
 
 ;;; Symbols
@@ -259,7 +271,7 @@
         (t
          (write-char #\( stream)
          (let ((count 0))
-           (loop (when (and *print-length* (>= count *print-length*))
+           (loop (when (and (%print-length) (>= count (%print-length)))
                    (write-string "..." stream) (return))
                  (%output-object (car list) stream (+ level 1))
                  (setq count (+ count 1))
@@ -275,7 +287,7 @@
   (write-string "#(" stream)
   (dotimes (i (length vector))
     (unless (= i 0) (write-char #\Space stream))
-    (when (and *print-length* (>= i *print-length*))
+    (when (and (%print-length) (>= i (%print-length)))
       (write-string "..." stream)
       (return))
     (%output-object (aref vector i) stream (+ level 1)))
@@ -293,14 +305,14 @@
                    (if (null dimensions)
                        (progn (%output-object (row-major-aref array index) stream level)
                               (setq index (+ index 1)))
-                       (if (and *print-level* (>= level *print-level*))
+                       (if (and (%print-level) (>= level (%print-level)))
                            (progn (write-char #\# stream)
                                   (setq index (+ index (reduce #'* dimensions))))
                            (progn
                              (write-char #\( stream)
                              (dotimes (i (car dimensions))
                                (unless (= i 0) (write-char #\Space stream))
-                               (when (and *print-length* (>= i *print-length*))
+                               (when (and (%print-length) (>= i (%print-length)))
                                  (write-string "..." stream)
                                  (setq index (+ index (* (- (car dimensions) i) (reduce #'* (cdr dimensions)))))
                                  (return))
@@ -337,6 +349,12 @@
 (defvar *%print-depth* 0)
 (defvar *%circle-table* nil)
 
+;;; The limits of abbreviation in force: none when *PRINT-READABLY* is true
+;;; (CLHS 22.1.3; *PRINT-READABLY*).
+(defun %print-level () (and (not *print-readably*) *print-level*))
+(defun %print-length () (and (not *print-readably*) *print-length*))
+(defun %print-lines () (and (not *print-readably*) *print-lines*))
+
 ;;; Objects with components, which *PRINT-LEVEL* abbreviates (CLHS 22.1.3).
 (defun %componentp (object)
   (or (consp object)
@@ -347,7 +365,7 @@
   (cond ((and *print-circle* (null *%circle-table*) (%circle-candidate-p object))
          (%output-with-circle object stream level))
         ((and *%circle-table* (%circle-candidate-p object) (%circle-reference object stream)))
-        ((and *print-level* (>= level *print-level*) (%componentp object)) (write-char #\# stream))
+        ((and (%print-level) (>= level (%print-level)) (%componentp object)) (write-char #\# stream))
         ((and *%pretty-hook* (funcall *%pretty-hook* object stream level)))
         ((and *print-object-hook*
               (let ((*%print-depth* (+ level 1))) (funcall *print-object-hook* object stream))))

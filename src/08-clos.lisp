@@ -852,6 +852,7 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
 (defmacro print-unreadable-object ((object stream &key type identity) &body body)
   `(%print-unreadable ,object ,stream ,type ,(if body `(lambda () ,@body) nil)))
 (defun %print-unreadable (object stream type function)
+  (when *print-readably* (error 'print-not-readable :object object))
   (let ((stream (%output-stream stream)))
     (write-string "#<" stream)
     (when type (let ((*print-escape* t)) (prin1 (class-name (class-of object)) stream)))

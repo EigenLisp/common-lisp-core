@@ -1044,7 +1044,7 @@ subsequence that matches the bounded SEQUENCE-1 element by element, or NIL
   (cond ((stringp designator) designator)
         ((symbolp designator) (symbol-name designator))
         ((characterp designator) (make-string 1 :initial-element designator))
-        (t (error "Not a string designator:" designator))))
+        (t (error 'type-error :datum designator :expected-type '(or string symbol character)))))
 (defun character (designator)
   (cond ((characterp designator) designator)
         ((= (length (string designator)) 1) (char (string designator) 0))

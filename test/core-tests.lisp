@@ -1546,6 +1546,24 @@
 (check 'type-of-specific '(boolean standard-char t)
        (let ((v (make-array 10 :element-type 'bit :fill-pointer 8)))
          (list (type-of t) (type-of #\a) (eq v (coerce v (type-of v))))))
+(check 'string-designator-type-error :type-error
+       (handler-case (string 0) (type-error () :type-error)))
+(check 'flet-implicit-block '(15 16)
+       (list (flet ((%f () (return-from %f 15) 35)) (%f))
+             (labels ((%g (n) (if (> n 0) (return-from %g 16) (%g 1)))) (%g 0))))
+(check 'declarations-in-with-macros '(nil nil "")
+       (list (with-open-stream (os (make-string-output-stream)) (declare (ignore os)))
+             (handler-case (error "foo") (error () (declare (optimize speed))))
+             (with-output-to-string (s) (declare (ignore s)))))
+(check 'format-radix-of-non-integer "(101 A)"
+       (format nil "~b" (list 5 'a)))
+(check 'format-iteration-function "12"
+       (format nil "~{~}" (formatter "~a") (list 1 2)))
+(check 'loop-unnamed-variable '(1 2 3)
+       (let ((i 0)) (loop for nil from 1 to 3 collect (incf i))))
+(check 'defstruct-conc-name-nil 4
+       (progn (eval '(defstruct (%test-unprefixed (:conc-name nil)) %test-unprefixed-slot))
+              (funcall '%test-unprefixed-slot (funcall 'make-%test-unprefixed :%test-unprefixed-slot 4))))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

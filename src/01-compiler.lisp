@@ -534,10 +534,23 @@
 (defun sixth-of (list) (nth 5 list))
 (defun seventh-of (list) (nth 6 list))
 
+(defun local-function-lambda (definition)
+  "The lambda expression of the local function DEFINITION of FLET or LABELS,
+its forms within an implicit block of the function's name (CLHS, FLET)."
+  (let* ((name (car definition))
+         (body (cddr definition))
+         (forms (body-forms body t)))
+    (list* 'lambda (cadr definition)
+           (append (%body-head body forms)
+                   (list (list* 'block (if (consp name) (cadr name) name) forms))))))
+(defun %body-head (body forms)
+  "The declarations and documentation of BODY that come before its FORMS."
+  (if (eq body forms) nil (cons (car body) (%body-head (cdr body) forms))))
+
 (defun convert-flet (definitions body environment)
   (let* ((pairs (mapcar (lambda (definition)
                           (cons (make-variable (car definition) (environment-function environment) nil)
-                                (convert-lambda (cons 'lambda (cdr definition)) environment
+                                (convert-lambda (local-function-lambda definition) environment
                                                 (car definition))))
                         definitions))
          (inner (extend-functions environment
@@ -553,7 +566,7 @@
                                   (mapcar (lambda (variable) (cons (variable-name variable) variable))
                                           variables)))
          (functions (mapcar (lambda (definition)
-                              (convert-lambda (cons 'lambda (cdr definition)) inner (car definition)))
+                              (convert-lambda (local-function-lambda definition) inner (car definition)))
                             definitions)))
     ;; The functions refer to each other through boxes.
     (dolist (variable variables) (record-set variable 4 t) (record-set variable 3 t))

@@ -1200,7 +1200,9 @@ of a structure with SLOTS; MAKE names the function that builds the structure."
 their SETF expanders unless a slot is read-only."
   (let ((index 0))
     (mapcan (lambda (slot)
-              (let* ((accessor (intern (concatenate 'string conc-name (symbol-name (first slot)))))
+              (let* ((accessor (if conc-name
+                                   (intern (concatenate 'string conc-name (symbol-name (first slot))))
+                                   (first slot)))
                      (position (if type (position (first slot) layout) (+ index 1))))
                 (setq index (+ index 1))
                 (list (case type
@@ -1227,7 +1229,8 @@ their SETF expanders unless a slot is read-only."
          (string-name (symbol-name name))
          (conc-option (%structure-option options :conc-name))
          (conc-name (cond ((null conc-option) (concatenate 'string string-name "-"))
-                          ((or (atom conc-option) (null (cdr conc-option)) (null (second conc-option))) "")
+                          ;; No prefix: the accessors are named by the slot names themselves.
+                          ((or (atom conc-option) (null (cdr conc-option)) (null (second conc-option))) nil)
                           (t (string (second conc-option)))))
          (type-option (%structure-option options :type))
          (type (and type-option (if (consp (second type-option)) 'vector (second type-option))))

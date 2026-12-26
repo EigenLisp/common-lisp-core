@@ -302,7 +302,8 @@ type may be wild (CLHS, DIRECTORY)."
 
 (defmacro with-open-file ((variable filespec &rest options) &body body)
   `(let ((,variable (open ,filespec ,@options)))
-     (unwind-protect (progn ,@body) (when ,variable (close ,variable)))))
+     ,@(%declarations-of body)
+     (unwind-protect (progn ,@(body-forms body nil)) (when ,variable (close ,variable)))))
 
 ;;; LOAD
 

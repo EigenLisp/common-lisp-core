@@ -129,7 +129,9 @@ follows it."
 (defun %loop-end-test (form) `(when ,form (go %loop-epilogue)))
 
 (defun %loop-for-arithmetic (variable type first-preposition)
-  "The FOR clause of VARIABLE that steps through numbers."
+  "The FOR clause of VARIABLE that steps through numbers; a VARIABLE of NIL is
+an unnamed variable (CLHS 6.1.2.1.1)."
+  (when (null variable) (setq variable (gensym "FOR")))
   (let ((from nil) (limit nil) (limit-kind nil) (by 1) (direction nil) (preposition first-preposition)
         (from-variable variable) (limit-variable (gensym "LIMIT")) (by-variable (gensym "BY"))
         (bindings nil))

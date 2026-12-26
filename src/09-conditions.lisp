@@ -165,7 +165,7 @@ no handler takes a non-local exit."
                                 `(return-from ,block
                                    ,(if (cadr clause)
                                         `(let ((,(car (cadr clause)) ,condition)) ,@(cddr clause))
-                                        `(progn ,@(cddr clause))))))
+                                        `(locally ,@(cddr clause))))))
                         clauses tags)))))))
 
 (defmacro ignore-errors (&body body)

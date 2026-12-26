@@ -268,19 +268,27 @@ it in place of a newline."
              (- (%structure-ref stream 7) (%structure-ref stream 6))))))
 
 (defmacro with-open-stream ((variable stream) &body body)
-  `(let ((,variable ,stream)) (unwind-protect (progn ,@body) (when ,variable (close ,variable)))))
+  `(let ((,variable ,stream))
+     ,@(%declarations-of body)
+     (unwind-protect (progn ,@(body-forms body nil)) (when ,variable (close ,variable)))))
 (defmacro with-input-from-string ((variable string &key (start 0) end index) &body body)
   `(let ((,variable (make-string-input-stream ,string ,start ,end)))
-     (multiple-value-prog1 (progn ,@body)
+     ,@(%declarations-of body)
+     (multiple-value-prog1 (progn ,@(body-forms body nil))
        ,@(when index `((setf ,index (file-position ,variable)))))))
 (defmacro with-output-to-string ((variable &optional string &key element-type) &body body)
-  (if string
-      `(let ((,variable (make-string-output-stream)))
-         (multiple-value-prog1 (progn ,@body)
-           (dolist (c (coerce (get-output-stream-string ,variable) 'list)) (vector-push-extend c ,string))))
-      `(let ((,variable (make-string-output-stream)))
-         ,@body
-         (get-output-stream-string ,variable))))
+  (let ((target (gensym "STRING")))
+    (if string
+        ;; The string form is evaluated outside the scope of the declarations.
+        `(let ((,target ,string))
+           (let ((,variable (make-string-output-stream)))
+             ,@(%declarations-of body)
+             (multiple-value-prog1 (progn ,@(body-forms body nil))
+               (dolist (c (coerce (get-output-stream-string ,variable) 'list)) (vector-push-extend c ,target)))))
+        `(let ((,variable (make-string-output-stream)))
+           ,@(%declarations-of body)
+           (progn ,@(body-forms body nil))
+           (get-output-stream-string ,variable)))))
 
 ;;; Errors of the reader, as conditions (CLHS 2.2, 23.1.1): a READER-ERROR
 ;;; for syntax that is not well formed, and an END-OF-FILE for input that ends

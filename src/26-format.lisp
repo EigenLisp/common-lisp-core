@@ -179,7 +179,9 @@ commachar and comma-interval."
                (digits (if colon (%group-digits digits commachar interval) digits))
                (text (concatenate 'string (cond ((minusp argument) "-") (at "+") (t "")) digits)))
           (%write-padded stream text mincol 1 0 padchar t))
-        (%write-padded stream (let ((*print-base* 10) (*print-radix* nil) (*print-escape* nil))
+        ;; Not an integer: printed as by ~A, in the radix of the directive, as
+        ;; ~D prints it in decimal (CLHS 22.3.2.2-22.3.2.5).
+        (%write-padded stream (let ((*print-base* base) (*print-radix* nil) (*print-escape* nil))
                                 (princ-to-string argument))
                        mincol 1 0 padchar t))))
 
@@ -428,11 +430,15 @@ is NIL counts as omitted."
     (t (and (<= (first parameters) (second parameters)) (<= (second parameters) (third parameters))))))
 
 (defun %interpret (stream tokens)
-  "Interprets TOKENS with the arguments of *%FORMAT-ARGUMENTS*."
-  (dolist (token tokens)
-    (if (stringp token)
-        (write-string token stream)
-        (%interpret-directive stream token))))
+  "Interprets TOKENS with the arguments of *%FORMAT-ARGUMENTS*. TOKENS may be a
+function made by FORMATTER, which takes the arguments and returns those left
+(CLHS 26, format control)."
+  (if (functionp tokens)
+      (setq *%format-arguments* (apply tokens stream *%format-arguments*))
+      (dolist (token tokens)
+        (if (stringp token)
+            (write-string token stream)
+            (%interpret-directive stream token)))))
 
 (defun %interpret-to-string (tokens)
   (with-output-to-string (s) (%interpret s tokens)))
@@ -590,7 +596,10 @@ modifiers and the parameters."
 (defun %format-iteration (stream directive)
   (let* ((limit (first (%resolve-parameters directive)))
          (body (first (%directive-clauses directive)))
-         (body (if (null body) (%control-tokens (%next-argument)) body))
+         (body (if (null body)
+                   (let ((control (%next-argument)))
+                     (if (functionp control) control (%control-tokens control)))
+                   body))
          (once (%directive-colon (%directive-close directive)))
          (sublists (%directive-colon directive))
          (items (if (%directive-at directive) *%format-arguments* (%next-argument)))

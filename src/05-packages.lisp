@@ -270,7 +270,9 @@
   "A new uninterned symbol named NAME, whose name is a simple string."
   (unless (stringp name) (error 'type-error :datum name :expected-type 'string))
   (let ((symbol (%allocate-object 15 5 5)))
-    (%object-set symbol 0 (if (simple-string-p name) name (copy-seq name)))
+    ;; The name is a simple string of characters, whose characters the
+    ;; lookup of symbols reads directly.
+    (%object-set symbol 0 (if (%character-string-p name) name (%character-string name)))
     (%object-set symbol 1 (%unbound))
     symbol))
 

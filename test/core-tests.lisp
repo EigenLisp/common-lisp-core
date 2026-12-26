@@ -1608,6 +1608,29 @@
 (check 'make-sequence-bit-vector "000"
        (format nil "~{~A~}" (coerce (make-sequence 'bit-vector 3) 'list)))
 
+(check 'nil-vectors-are-strings '(nil (simple-array nil (3)) t t t nil "")
+       (let ((v (make-array 3 :element-type nil)))
+         (list (upgraded-array-element-type nil) (type-of v) (stringp v) (simple-string-p v)
+               (typep v 'string) (typep v '(vector character))
+               (string (make-array 0 :element-type nil)))))
+(check 'nil-vector-types '((t t) (nil t) (t t))
+       (mapcar (lambda (pair) (multiple-value-list (subtypep (car pair) (cadr pair))))
+               '(((vector nil) string) (string (vector character)) ((vector character) string))))
+(check 'nil-vector-elements '(:read :write :print :initial "\"\"" "")
+       (let ((v (make-array 3 :element-type nil)))
+         (list (handler-case (aref v 0) (type-error () :read))
+               (handler-case (setf (char v 0) #\a) (type-error () :write))
+               (handler-case (prin1-to-string v) (type-error () :print))
+               (handler-case (make-array 2 :element-type nil :initial-element #\a) (type-error () :initial))
+               (prin1-to-string (subseq v 1 1))
+               (princ-to-string (make-array 0 :element-type nil)))))
+(check 'nil-vector-adjust 5
+       (length (adjust-array (make-array 2 :element-type nil :adjustable t) 5)))
+(check 'nil-vector-error-report t
+       (let ((v (make-array 3 :element-type nil)))
+         (handler-case (aref v 0)
+           (type-error (c) (and (search "report cannot be printed" (%condition-report c)) t)))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

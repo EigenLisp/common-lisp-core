@@ -426,7 +426,12 @@ as upgraded, and its dimensions, or for the vector types its size."
                            ((vector) (list (if (cdr arguments) (second arguments) '*)))
                            (t (list (if arguments (first arguments) '*))))))
          (and (or (not simple) (%simple-array-p object))
-              (or (eq element '*) (equal (upgraded-array-element-type element) (array-element-type object)))
+              ;; A string is a vector of characters or of the type NIL (plan
+              ;; decision 2.13).
+              (cond ((eq element '*) t)
+                    ((member name '(string simple-string))
+                     (member (array-element-type object) '(character nil)))
+                    (t (equal (upgraded-array-element-type element) (array-element-type object))))
               (%dimensions-match-p (array-dimensions object) dimensions)))))
 
 (defun %dimensions-match-p (actual specified)

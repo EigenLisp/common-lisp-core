@@ -179,8 +179,7 @@ forms from the standard input until its end, and exits with status 0."
 
 ;;; In a script, an error that no handler resolves ends the program.
 (defun %script-debugger-hook (condition hook)
-  (let ((*print-escape* nil))
-    (format *error-output* "~&Error: ~A~%" condition))
+  (format *error-output* "~&Error: ~A~%" (%condition-report condition))
   (%halt 1))
 
 (defun quit (&optional (status 0)) (%halt status))

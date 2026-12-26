@@ -903,7 +903,7 @@ kind. Of a vector, only the elements from START to END are read."
   "OBJECT converted to RESULT-TYPE: a sequence type, CHARACTER, a float type,
 COMPLEX, FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
   (let* ((type-argument result-type)
-         (result-type (if (and (fboundp '%class-p) (%class-p result-type)) (class-name result-type) result-type))
+         (result-type (if (and (fboundp '%class-p) (%class-p result-type)) (%class-name result-type) result-type))
          (type (%expand-type result-type))
          (name (if (consp type) (car type) type)))
     (cond ((eq name t) object)

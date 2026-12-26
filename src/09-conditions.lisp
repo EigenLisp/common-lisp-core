@@ -31,10 +31,10 @@
 (defmethod print-object ((condition condition) stream)
   (if *print-escape*
       (print-unreadable-object (condition stream :type t))
-      (let ((class (find-if (lambda (c) (get (class-name c) '%report))
+      (let ((class (find-if (lambda (c) (get (%class-name c) '%report))
                             (class-precedence-list (class-of condition)))))
         (if class
-            (funcall (get (class-name class) '%report) condition stream)
+            (funcall (get (%class-name class) '%report) condition stream)
             (print-unreadable-object (condition stream :type t))))))
 
 (define-condition warning (condition) ())
@@ -102,7 +102,7 @@
 (define-condition reader-error (parse-error stream-error) ())
 (define-condition file-error (error) ((pathname :initarg :pathname :reader file-error-pathname)))
 
-(defun make-condition (type &rest initargs) (apply #'make-instance type initargs))
+(defun make-condition (type &rest initargs) (apply #'%make-instance type initargs))
 
 ;;; The condition designated by DATUM and ARGUMENTS, with DEFAULT-TYPE for a
 ;;; format control.

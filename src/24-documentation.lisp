@@ -26,8 +26,8 @@ documented under T, whether DOC-TYPE is T or FUNCTION or TYPE."
   "The documentation string of OBJECT of DOC-TYPE, or NIL."
   (multiple-value-bind (string found) (gethash (%documentation-key object doc-type) *documentation*)
     (cond (found string)
-          ((and (%class-p object) (member doc-type '(t type)) (class-name object))
-           (values (gethash (cons (class-name object) 'type) *documentation*)))
+          ((and (%class-p object) (member doc-type '(t type)) (%class-name object))
+           (values (gethash (cons (%class-name object) 'type) *documentation*)))
           (t nil))))
 
 (defun %record-documentation (object doc-type string)

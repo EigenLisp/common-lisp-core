@@ -1631,6 +1631,19 @@
          (handler-case (aref v 0)
            (type-error (c) (and (search "report cannot be printed" (%condition-report c)) t)))))
 
+(check 'standard-object-above-class-and-method '(t t t)
+       (list (and (member (find-class 'standard-object) (class-precedence-list (find-class 'class))) t)
+             (and (member (find-class 'standard-object) (class-precedence-list (find-class 'standard-method))) t)
+             (values (subtypep 'method 'standard-object))))
+(check 'standard-generic-functions t
+       (every (lambda (name) (typep (fdefinition name) 'standard-generic-function))
+              '(add-method allocate-instance class-name find-method function-keywords make-instance
+                method-qualifiers remove-method)))
+(check 'methods-on-standard-generic-functions '(:symbol integer)
+       (progn (eval '(defmethod class-name ((class symbol)) :symbol))
+              (prog1 (list (class-name 'x) (class-name (find-class 'integer)))
+                (remove-method #'class-name (find-method #'class-name nil (list (find-class 'symbol)))))))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

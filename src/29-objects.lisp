@@ -428,7 +428,7 @@ layout of its class is updated first (CLHS 4.3.6)."
 (defun %replacement (instance class old-names)
   "A new instance of CLASS holding the values of the slots of INSTANCE, whose
 slots are OLD-NAMES, that CLASS also has."
-  (let ((new (allocate-instance class))
+  (let ((new (%allocate-instance class))
         (index 2))
     (dolist (name old-names new)
       (let ((position (position name (%slot-names class))))
@@ -488,7 +488,7 @@ or a true :ALLOW-OTHER-KEYS among INITARGS, declares every key valid."
             (setq valid (append keys valid)))))
       (do ((tail initargs (cddr tail))) ((null tail))
         (unless (member (car tail) valid)
-          (%program-error "Invalid initialization argument" (car tail) 'for (class-name class)))))))
+          (%program-error "Invalid initialization argument" (car tail) 'for (%class-name class)))))))
 
 (defgeneric change-class (instance new-class &rest initargs &key &allow-other-keys)
   (:documentation "Changes the class of INSTANCE to NEW-CLASS, a class or its name, keeping its
@@ -532,3 +532,42 @@ by UPDATE-INSTANCE-FOR-REDEFINED-CLASS, on the next access to one of its slots."
   (unless (and (%class-p class) (eql (%class-offset class) 2))
     (error 'type-error :datum class :expected-type 'standard-class))
   (%make-class-obsolete class (%slot-names class)))
+
+;;; The standard generic functions that Core defines as ordinary functions
+;;; become generic functions of the class STANDARD-GENERIC-FUNCTION (plan
+;;; decision 2.15), each with a method for each class that the standard
+;;; names for its parameters, which calls the ordinary function.
+
+(defun %make-standard-generic-function (name lambda-list specializer-lists)
+  "Makes the ordinary function NAME a generic function of LAMBDA-LIST, with a
+method that calls the ordinary function for each list of class names in
+SPECIALIZER-LISTS. The method that ENSURE-GENERIC-FUNCTION makes of the
+ordinary function, specialized on T, is removed after the others are added,
+so that NAME can be called throughout."
+  (let ((function (fdefinition name)))
+    (eval `(defgeneric ,name ,lambda-list))
+    (let* ((record (gethash name *generic-functions*))
+           (wrappers (%generic-function-methods record)))
+      (dolist (specializers specializer-lists)
+        (let ((method (%make-method nil (mapcar #'find-class specializers)
+                                    (lambda (arguments next-methods)
+                                      (declare (ignore next-methods))
+                                      (apply function arguments)))))
+          (%note-method method nil lambda-list)
+          (%add-method record method)))
+      (%structure-set record 2 (remove-if (lambda (method) (member method wrappers))
+                                          (%generic-function-methods record)))
+      (when (%structure-ref record 4) (clrhash (%structure-ref record 4)))
+      name)))
+
+(%make-standard-generic-function 'class-name '(class) '((class)))
+(%make-standard-generic-function 'make-instance '(class &rest initargs &key &allow-other-keys)
+                                 '((symbol) (class)))
+(%make-standard-generic-function 'allocate-instance '(class &rest initargs &key &allow-other-keys)
+                                 '((class)))
+(%make-standard-generic-function 'method-qualifiers '(method) '((method)))
+(%make-standard-generic-function 'function-keywords '(method) '((method)))
+(%make-standard-generic-function 'find-method '(generic-function qualifiers specializers &optional errorp)
+                                 '((generic-function t t)))
+(%make-standard-generic-function 'remove-method '(generic-function method) '((generic-function method)))
+(%make-standard-generic-function 'add-method '(generic-function method) '((generic-function method)))

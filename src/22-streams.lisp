@@ -182,7 +182,22 @@ signed; 1 and NIL for a stream that is not of integers."
 
 (defun read-byte (stream &optional (eof-error-p t) eof-value)
   "The next element of the binary STREAM, or the end of file as EOF-ERROR-P and
-EOF-VALUE say."
+EOF-VALUE say. A concatenated stream reads from its streams in turn, and an echo
+stream echoes what it reads to its output stream."
+  (let ((source (%input-stream (%check-open stream))) (end (list nil)))
+    (case (%stream-kind source)
+      ((:concatenated)
+       (loop (let ((streams (%structure-ref source 13)))
+               (when (null streams) (return-from read-byte (%end-of-file stream eof-error-p eof-value)))
+               (let ((byte (read-byte (car streams) nil end)))
+                 (unless (eq byte end) (return-from read-byte byte))
+                 (%structure-set source 13 (cdr streams))))))
+      ((:echo)
+       (let ((byte (read-byte (%structure-ref source 13) nil end)))
+         (when (eq byte end) (return-from read-byte (%end-of-file stream eof-error-p eof-value)))
+         (write-byte byte (%structure-ref source 14))
+         (return-from read-byte byte)))
+      (t (setq stream source))))
   (multiple-value-bind (octets signed) (%stream-byte-format (%check-open stream))
     (let ((value 0))
       (dotimes (index octets)
@@ -195,7 +210,13 @@ EOF-VALUE say."
           value))))
 
 (defun write-byte (byte stream)
-  "Writes the integer BYTE to the binary STREAM; returns BYTE."
+  "Writes the integer BYTE to the binary STREAM; returns BYTE. A broadcast stream
+writes it to each of its streams."
+  (let ((target (%output-stream (%check-open stream))))
+    (when (eq (%stream-kind target) :broadcast)
+      (dolist (output (%structure-ref target 14)) (write-byte byte output))
+      (return-from write-byte byte))
+    (setq stream target))
   (let ((octets (%stream-byte-format (%check-open stream))))
     (%write-all (%structure-ref stream 1)
                 (%list-to-octets (loop for index below octets collect (ldb (byte 8 (* 8 index)) byte))))

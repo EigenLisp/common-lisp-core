@@ -165,7 +165,7 @@ no handler takes a non-local exit."
                                 `(return-from ,block
                                    ,(if (cadr clause)
                                         `(let ((,(car (cadr clause)) ,condition)) ,@(cddr clause))
-                                        `(progn ,@(cddr clause))))))
+                                        `(locally ,@(cddr clause))))))
                         clauses tags)))))))
 
 (defmacro ignore-errors (&body body)
@@ -345,7 +345,10 @@ invokes the debugger."
         ((2) (error 'type-error :datum object :expected-type 'list))
         ((3) (error 'arithmetic-error :operation 'overflow :operands (list object)))
         ((4) (error 'division-by-zero :operands (list object)))
-        ((5) (error 'undefined-function :name object))
+        ;; A call of an object that is no function and no function name.
+        ((5) (if (or (symbolp object) (consp object))
+                 (error 'undefined-function :name object)
+                 (error 'type-error :datum object :expected-type '(or function symbol))))
         ((6) (error 'program-error))
         ((7) (error 'unbound-variable :name object))
         ((8) (error 'control-error))

@@ -34,6 +34,200 @@ of its DEFMETHOD form, or NIL.")
 (defun %note-method (method generic-function lambda-list)
   (setf (gethash method *%method-information*) (cons generic-function lambda-list)))
 
+;;; Congruent lambda lists (CLHS 7.6.4) and the keyword arguments of generic
+;;; functions (CLHS 7.6.5)
+
+(defvar *%lambda-list-shapes* (make-hash-table :test 'eq)
+  "The shapes of lambda lists, as %LAMBDA-LIST-SHAPE returns them.")
+
+(defun %parameter-keyword (parameter)
+  "The keyword of the keyword PARAMETER of a lambda list."
+  (cond ((symbolp parameter) (intern (symbol-name parameter) "KEYWORD"))
+        ((consp (car parameter)) (car (car parameter)))
+        (t (intern (symbol-name (car parameter)) "KEYWORD"))))
+
+(defun %lambda-list-shape (lambda-list)
+  "A list of the numbers of required and of optional parameters of LAMBDA-LIST,
+whether it has &REST, whether it has &KEY, the keywords of its keyword
+parameters, and whether it has &ALLOW-OTHER-KEYS."
+  (or (gethash lambda-list *%lambda-list-shapes*)
+      (let ((state :required) (required 0) (optional 0) (rest nil) (key nil) (keywords nil) (allow nil))
+        (dolist (item lambda-list)
+          (case item
+            (&optional (setq state :optional))
+            ((&rest &body) (setq state :rest rest t))
+            (&key (setq state :key key t))
+            (&allow-other-keys (setq allow t))
+            (&aux (setq state :aux))
+            (t (case state
+                 (:required (setq required (+ required 1)))
+                 (:optional (setq optional (+ optional 1)))
+                 (:key (push (%parameter-keyword item) keywords))))))
+        (setf (gethash lambda-list *%lambda-list-shapes*)
+              (list required optional rest key (nreverse keywords) allow)))))
+
+(defun %check-congruence (name generic-lambda-list method-lambda-list)
+  "Signals an error unless METHOD-LAMBDA-LIST, of a method, is congruent with
+GENERIC-LAMBDA-LIST, of the generic function NAME (CLHS 7.6.4)."
+  (destructuring-bind (g-required g-optional g-rest g-key g-keywords g-allow)
+      (%lambda-list-shape generic-lambda-list)
+    (declare (ignore g-allow))
+    (destructuring-bind (m-required m-optional m-rest m-key m-keywords m-allow)
+        (%lambda-list-shape method-lambda-list)
+      (unless (and (= g-required m-required)
+                   (= g-optional m-optional)
+                   (eq (or g-rest g-key) (or m-rest m-key))
+                   (or (not g-key) m-allow (and m-rest (not m-key))
+                       (every (lambda (keyword) (member keyword m-keywords)) g-keywords)))
+        (error "The lambda list ~S of a method is not congruent with the lambda list ~S of the generic function ~S."
+               method-lambda-list generic-lambda-list name)))))
+
+(defun %unspecialized-lambda-list (lambda-list)
+  "LAMBDA-LIST of a method without its specializers."
+  (let ((required (%required-count lambda-list)) (index -1))
+    (mapcar (lambda (item)
+              (setq index (+ index 1))
+              (if (and (< index required) (consp item)) (car item) item))
+            lambda-list)))
+
+(defun %generic-lambda-list-of-method (lambda-list)
+  "The lambda list of the generic function that DEFMETHOD makes for a method of
+the unspecialized LAMBDA-LIST: its required and optional parameters, &REST, and
+&KEY without keywords when it has &KEY (CLHS 7.6.4)."
+  (let ((result nil) (state :required))
+    (dolist (item lambda-list (nreverse result))
+      (case item
+        (&optional (setq state :optional) (push item result))
+        ((&rest &body) (setq state :rest) (push '&rest result))
+        (&key (setq state :skip) (push item result))
+        ((&allow-other-keys &aux) (setq state :skip))
+        (t (case state
+             ((:required :rest) (push item result) (when (eq state :rest) (setq state :skip)))
+             (:optional (push (if (consp item) (car item) item) result))))))))
+
+(defun %check-generic-arguments (record arguments methods)
+  "Signals a PROGRAM-ERROR for ARGUMENTS that the generic function of RECORD
+does not take: too many, an odd number of keyword arguments, or a keyword that
+neither it nor any of the applicable METHODS accepts (CLHS 7.6.5)."
+  (let ((name (%structure-ref record 0)))
+    (destructuring-bind (required optional rest key keywords allow)
+        (%lambda-list-shape (%structure-ref record 1))
+      (let ((others (nthcdr (+ required optional) arguments)))
+        (cond ((not (or rest key))
+               (when others (%program-error "Too many arguments to the generic function" name)))
+              (key
+               (when (oddp (length others))
+                 (%program-error "An odd number of keyword arguments to the generic function" name))
+               (unless (or allow (getf others :allow-other-keys))
+                 (let ((accepted keywords) (any nil))
+                   (dolist (method methods)
+                     (let ((defined (%method-defined-lambda-list method)))
+                       (if (null defined)
+                           (setq any t)
+                           (destructuring-bind (m-required m-optional m-rest m-key m-keywords m-allow)
+                               (%lambda-list-shape defined)
+                             (declare (ignore m-required m-optional))
+                             (if (or m-allow (and m-rest (not m-key)))
+                                 (setq any t)
+                                 (setq accepted (append m-keywords accepted)))))))
+                   (unless any
+                     (do ((tail others (cddr tail))) ((null tail))
+                       (unless (or (eq (car tail) :allow-other-keys) (member (car tail) accepted))
+                         (%program-error "A keyword argument that no applicable method accepts, to"
+                                         name (car tail)))))))))))))
+
+(defun %set-generic-lambda-list (name lambda-list)
+  "Makes LAMBDA-LIST that of the generic function NAME, after checking that its
+methods are congruent with it."
+  (let ((record (gethash name *generic-functions*)))
+    (dolist (method (%generic-function-methods record))
+      (let ((defined (%method-defined-lambda-list method)))
+        (when defined (%check-congruence name lambda-list defined))))
+    (%structure-set record 1 lambda-list)))
+
+(defun %check-generic-name (name)
+  "Signals a PROGRAM-ERROR when NAME names a special operator, a macro, or an
+ordinary function that is not a function of the standard (CLHS, DEFGENERIC)."
+  (when (and (symbolp name) (or (special-operator-p name) (macro-function name)))
+    (%program-error "DEFGENERIC: the name is that of a macro or a special operator:" name))
+  (when (and (fboundp name) (not (gethash name *generic-functions*)) (not (%standard-name-p name)))
+    (%program-error "DEFGENERIC: the name is that of an ordinary function:" name)))
+
+(defun %generic-definition-problem (lambda-list options)
+  "A list of a message and an object for the first of what CLHS, DEFGENERIC
+forbids in LAMBDA-LIST and OPTIONS, or NIL: a parameter with a default or
+supplied-p, &AUX, an option given twice that may be given once, an unknown
+option, and an :ARGUMENT-PRECEDENCE-ORDER that is not a permutation of the
+required parameters."
+  (block problem
+    (let ((state :required))
+      (dolist (item lambda-list)
+        (cond ((member item '(&optional &rest &key &allow-other-keys)) (setq state item))
+              ((member item lambda-list-keywords)
+               (return-from problem (list "DEFGENERIC: a lambda list keyword not allowed here:" item)))
+              ((and (consp item) (or (eq state :required) (cdr item)))
+               (return-from problem (list "DEFGENERIC: a parameter with a default or a specializer:" item))))))
+    (let ((seen nil) (required (subseq lambda-list 0 (%required-count lambda-list))))
+      (dolist (option options)
+        (let ((key (and (consp option) (car option))))
+          (unless (member key '(:argument-precedence-order declare :documentation :method-combination
+                                :generic-function-class :method-class :method))
+            (return-from problem (list "DEFGENERIC: unknown option:" option)))
+          (when (and (not (member key '(:method declare))) (member key seen))
+            (return-from problem (list "DEFGENERIC: the option is given twice:" key)))
+          (push key seen)
+          (when (and (eq key :argument-precedence-order)
+                     (not (and (= (length (cdr option)) (length required))
+                               (every (lambda (parameter) (= (count parameter (cdr option)) 1)) required))))
+            (return-from problem
+              (list "DEFGENERIC: not a permutation of the required parameters:" (cdr option)))))))
+    nil))
+
+(defvar *%defgeneric-methods* (make-hash-table :test 'equal)
+  "For each generic function name, the methods that the :METHOD options of its
+last DEFGENERIC form added.")
+
+(defun %generic-methods-of-name (name)
+  "The methods of the generic function NAME, or NIL."
+  (let ((record (gethash name *generic-functions*)))
+    (and record (%generic-function-methods record))))
+
+(defun %remove-defgeneric-methods (name)
+  "Removes the methods that the last DEFGENERIC form of NAME added by its
+:METHOD options (CLHS, DEFGENERIC)."
+  (let ((record (gethash name *generic-functions*)) (methods (gethash name *%defgeneric-methods*)))
+    (when (and record methods)
+      (%structure-set record 2 (remove-if (lambda (method) (member method methods))
+                                          (%generic-function-methods record)))
+      (when (%structure-ref record 4) (clrhash (%structure-ref record 4))))
+    (remhash name *%defgeneric-methods*)))
+
+(defun %note-defgeneric-methods (name before)
+  "Records the methods of NAME not among BEFORE as added by its DEFGENERIC form."
+  (setf (gethash name *%defgeneric-methods*)
+        (remove-if (lambda (method) (member method before)) (%generic-methods-of-name name))))
+
+;;; DEFGENERIC, as 08-clos.lisp and 24-documentation.lisp define it, checked
+;;; first: a problem of its form is signaled as a PROGRAM-ERROR when the
+;;; expansion is evaluated; the methods of the :METHOD options of an earlier
+;;; DEFGENERIC form of the name are removed, and the lambda list of an existing
+;;; generic function is replaced, its methods checked against the new one.
+(let ((expander (macro-function 'defgeneric)))
+  (%define-macro 'defgeneric
+                 (lambda (form environment)
+                   (destructuring-bind (name lambda-list &rest options) (cdr form)
+                     (let ((problem (%generic-definition-problem lambda-list options)))
+                       (if problem
+                           `(%program-error ,(first problem) ',(second problem))
+                           (let ((before (gensym "METHODS")))
+                             `(progn (%check-generic-name ',name)
+                                     (%remove-defgeneric-methods ',name)
+                                     (when (gethash ',name *generic-functions*)
+                                       (%set-generic-lambda-list ',name ',lambda-list))
+                                     (let ((,before (%generic-methods-of-name ',name)))
+                                       (prog1 ,(funcall expander form environment)
+                                         (%note-defgeneric-methods ',name ,before)))))))))))
+
 (defun %add-method (record method)
   "Adds METHOD to the generic function of RECORD, in place of a method of the
 same qualifiers and specializers."
@@ -43,6 +237,8 @@ same qualifiers and specializers."
                                      (and (equal (%method-qualifiers m) (%method-qualifiers method))
                                           (equal (%method-specializers m) (%method-specializers method))))
                                    (%generic-function-methods record))))
+  (let ((defined (%method-defined-lambda-list method)))
+    (when defined (%check-congruence (%structure-ref record 0) (%structure-ref record 1) defined)))
   (%note-method method (%generic-function-of-record record) (%method-defined-lambda-list method))
   ;; The cache of effective methods of a combination no longer holds.
   (when (%structure-ref record 4) (clrhash (%structure-ref record 4)))
@@ -80,11 +276,13 @@ same qualifiers and specializers."
            (method (gensym "METHOD"))
            (parsed (%parse-body body t))
            (block-name (if (consp name) (cadr name) name))
-           (plain (%method-lambda-list lambda-list)))
+           (plain (%method-lambda-list lambda-list))
+           (defined (%unspecialized-lambda-list lambda-list)))
       `(progn
-         (ensure-generic-function ',name :lambda-list ',plain)
+         (unless (gethash ',name *generic-functions*)
+           (ensure-generic-function ',name :lambda-list ',(%generic-lambda-list-of-method defined)))
          (let ((,method (%make-method ',qualifiers (list ,@(mapcar #'%specializer-form specializers)) nil)))
-           (%note-method ,method nil ',plain)
+           (%note-method ,method nil ',defined)
            (%structure-set ,method 2
                            (lambda (,arguments ,next)
                              (flet ((call-next-method (&rest arguments)

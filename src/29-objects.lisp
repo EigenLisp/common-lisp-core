@@ -170,10 +170,10 @@ required parameters."
     (let ((seen nil) (required (subseq lambda-list 0 (%required-count lambda-list))))
       (dolist (option options)
         (let ((key (and (consp option) (car option))))
-          (unless (member key '(:argument-precedence-order :declare :documentation :method-combination
+          (unless (member key '(:argument-precedence-order declare :documentation :method-combination
                                 :generic-function-class :method-class :method))
             (return-from problem (list "DEFGENERIC: unknown option:" option)))
-          (when (and (not (member key '(:method :declare))) (member key seen))
+          (when (and (not (member key '(:method declare))) (member key seen))
             (return-from problem (list "DEFGENERIC: the option is given twice:" key)))
           (push key seen)
           (when (and (eq key :argument-precedence-order)
@@ -183,10 +183,35 @@ required parameters."
               (list "DEFGENERIC: not a permutation of the required parameters:" (cdr option)))))))
     nil))
 
+(defvar *%defgeneric-methods* (make-hash-table :test 'equal)
+  "For each generic function name, the methods that the :METHOD options of its
+last DEFGENERIC form added.")
+
+(defun %generic-methods-of-name (name)
+  "The methods of the generic function NAME, or NIL."
+  (let ((record (gethash name *generic-functions*)))
+    (and record (%generic-function-methods record))))
+
+(defun %remove-defgeneric-methods (name)
+  "Removes the methods that the last DEFGENERIC form of NAME added by its
+:METHOD options (CLHS, DEFGENERIC)."
+  (let ((record (gethash name *generic-functions*)) (methods (gethash name *%defgeneric-methods*)))
+    (when (and record methods)
+      (%structure-set record 2 (remove-if (lambda (method) (member method methods))
+                                          (%generic-function-methods record)))
+      (when (%structure-ref record 4) (clrhash (%structure-ref record 4))))
+    (remhash name *%defgeneric-methods*)))
+
+(defun %note-defgeneric-methods (name before)
+  "Records the methods of NAME not among BEFORE as added by its DEFGENERIC form."
+  (setf (gethash name *%defgeneric-methods*)
+        (remove-if (lambda (method) (member method before)) (%generic-methods-of-name name))))
+
 ;;; DEFGENERIC, as 08-clos.lisp and 24-documentation.lisp define it, checked
 ;;; first: a problem of its form is signaled as a PROGRAM-ERROR when the
-;;; expansion is evaluated, and the lambda list of an existing generic
-;;; function is replaced, its methods checked against the new one.
+;;; expansion is evaluated; the methods of the :METHOD options of an earlier
+;;; DEFGENERIC form of the name are removed, and the lambda list of an existing
+;;; generic function is replaced, its methods checked against the new one.
 (let ((expander (macro-function 'defgeneric)))
   (%define-macro 'defgeneric
                  (lambda (form environment)
@@ -194,10 +219,14 @@ required parameters."
                      (let ((problem (%generic-definition-problem lambda-list options)))
                        (if problem
                            `(%program-error ,(first problem) ',(second problem))
-                           `(progn (%check-generic-name ',name)
-                                   (when (gethash ',name *generic-functions*)
-                                     (%set-generic-lambda-list ',name ',lambda-list))
-                                   ,(funcall expander form environment))))))))
+                           (let ((before (gensym "METHODS")))
+                             `(progn (%check-generic-name ',name)
+                                     (%remove-defgeneric-methods ',name)
+                                     (when (gethash ',name *generic-functions*)
+                                       (%set-generic-lambda-list ',name ',lambda-list))
+                                     (let ((,before (%generic-methods-of-name ',name)))
+                                       (prog1 ,(funcall expander form environment)
+                                         (%note-defgeneric-methods ',name ,before)))))))))))
 
 (defun %add-method (record method)
   "Adds METHOD to the generic function of RECORD, in place of a method of the

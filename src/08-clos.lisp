@@ -530,6 +530,8 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
           (%program-error "Not a generic function, but a macro or a special operator:" name))
         (when (and existing (not (%standard-name-p name)))
           (%program-error "Not a generic function, but an ordinary function:" name))
+        ;; An existing function of unknown lambda list takes any arguments.
+        (when (and existing (null lambda-list)) (setq lambda-list '(&rest arguments)))
         (%structure-set record 0 name)
         (%structure-set record 1 lambda-list)
         (%structure-set record 2 nil)

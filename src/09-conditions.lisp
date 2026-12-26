@@ -73,6 +73,7 @@
   (error 'simple-program-error :format-control "~A~{ ~S~}" :format-arguments (list message objects)))
 (define-condition control-error (error) ())
 (define-condition parse-error (error) ())
+(define-condition %simple-parse-error (simple-condition parse-error) ())
 (define-condition storage-condition (serious-condition) ())
 
 (define-condition cell-error (error) ((name :initarg :name :reader cell-error-name)))

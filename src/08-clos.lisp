@@ -496,14 +496,17 @@ determined only when both name classes, or TYPE-2 is T."
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
        (cond ,@(mapcar (lambda (clause)
+                         ;; A clause without forms gives NIL.
                          (if (member (car clause) '(t otherwise))
-                             `(t ,@(cdr clause))
-                             `((typep ,value ',(car clause)) ,@(cdr clause))))
+                             `(t nil ,@(cdr clause))
+                             `((typep ,value ',(car clause)) nil ,@(cdr clause))))
                        clauses)))))
 (defmacro etypecase (key &rest clauses)
+  "As TYPECASE, but when no clause matches, signals a TYPE-ERROR (CLHS, ETYPECASE)."
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
-       (typecase ,value ,@clauses (t (error "No ETYPECASE clause matches" ,value))))))
+       (typecase ,value ,@clauses
+         (t (error 'type-error :datum ,value :expected-type '(or ,@(mapcar #'car clauses))))))))
 
 ;;; Generic functions
 

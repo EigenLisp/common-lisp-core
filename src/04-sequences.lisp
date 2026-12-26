@@ -777,7 +777,7 @@ TYPESPEC (CLHS, UPGRADED-ARRAY-ELEMENT-TYPE)."
   "The kind of sequence that the type specifier TYPE denotes, :LIST, :CONS,
 :NULL, :VECTOR, :STRING or :OCTETS, or NIL when it denotes none; and its size,
 or NIL."
-  (let* ((type (%expand-type type))
+  (let* ((type (%expand-type (if (and (fboundp '%class-p) (%class-p type)) (%class-name type) type)))
          (name (if (consp type) (car type) type))
          (arguments (if (consp type) (cdr type) nil)))
     (case name

@@ -79,12 +79,14 @@ failed to load to RESULTS."
     (unless (and (eql status 0) (probe-file *suite-image*))
       (error "The suite image was not made: status ~A~%~{~A~%~}" status (last lines 20)))))
 
-(defun refresh-scratch (root)
-  "Makes the directory sandbox/ of the scratch directory a fresh copy of the
-directory sandbox/ of the suite at ROOT. The kernels run in the scratch
-directory, as the suite runs in its root, and the tests make and read their
-files in sandbox/, which the logical host CLTEST of the suite names."
-  (when (probe-file *scratch-directory*)
+(defun refresh-scratch (root &optional fresh)
+  "Copies the files of the directory sandbox/ of the suite at ROOT into the
+directory sandbox/ of the scratch directory, emptied first when FRESH. The
+kernels run in the scratch directory, as the suite runs in its root, and the
+tests make and read their files in sandbox/, which the logical host CLTEST of
+the suite names. As in a run of the whole suite, what one chapter leaves there,
+such as the directory scratch/ that the chapter files makes, stays for the next."
+  (when (and fresh (probe-file *scratch-directory*))
     (uiop:delete-directory-tree *scratch-directory* :validate t))
   (let ((sandbox (merge-pathnames "sandbox/" *scratch-directory*)))
     (ensure-directories-exist sandbox)
@@ -149,6 +151,7 @@ failures."
         (delete-file fasl))
       (format t "~&Building the suite image~%")
       (build-suite root results)
+      (refresh-scratch root t)
       (with-open-file (summary (merge-pathnames "summary.txt" results) :direction :output :if-exists :supersede)
         (format summary "~&~24A ~7@A ~7@A ~7@A ~7@A ~7@A ~7@A~%"
                 "chapter" "tests" "passed" "failed" "stopped" "not-run" "unloaded")

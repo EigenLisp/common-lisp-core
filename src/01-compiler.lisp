@@ -569,7 +569,8 @@
                                     (eval-compiled
                                      ;; Once DEFMACRO exists, a local macro takes a full macro
                                      ;; lambda list, &whole and &environment included (CLHS 3.4.4).
-                                     (if (fboundp (quote %macro-expander))
+                                     ;; FBOUNDP is not yet defined when the compiler is.
+                                     (if (functionp (%object-ref (quote %macro-expander) 2))
                                          (%macro-expander (car definition) (cadr definition) (cddr definition))
                                          `(lambda (%form %environment)
                                             (apply (lambda ,(%rest-lambda-list (cadr definition))

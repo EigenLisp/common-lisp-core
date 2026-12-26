@@ -758,7 +758,8 @@
              (typep nil 'list) (typep 'a '(or integer symbol)) (typep 3 '(and fixnum (satisfies oddp))) (typep 1.5 'integer)))
 (deftype small () '(integer 0 9))
 (check 'deftype '(t nil) (list (typep 3 'small) (typep 30 'small)))
-(check 'type-of '(fixnum double-float cons symbol) (list (type-of 1) (type-of 1.5) (type-of '(1)) (type-of 'a)))
+(check 'type-of '(bit fixnum double-float cons symbol)
+       (list (type-of 1) (type-of -7) (type-of 1.5) (type-of '(1)) (type-of 'a)))
 (check 'typecase '(:int :str :other) (mapcar (lambda (x) (typecase x (integer :int) (string :str) (t :other))) '(1 "a" #\c)))
 (check 'subtypep '(t nil) (list (subtypep 'fixnum 'integer) (subtypep 'integer 'string)))
 
@@ -1485,6 +1486,66 @@
        (list (equalp #0a1 #0a1) (equalp #2a((1 2) (3 4)) #2a((1 2) (3 4)))
              (equalp #2a((1 2) (3 4)) #2a((1 2) (3 5))) (equalp #p"" (parse-namestring ""))))
 (check 'equal-pathnames t (equal (parse-namestring "a.lisp") #p"a.lisp"))
+
+;;; Files: RENAME-FILE, FILE-WRITE-DATE in universal time, and wild pathnames
+;;; (round 10).
+(check 'rename-file-and-write-date '(t t t :file-error)
+       (let ((old *test-file*) (new (concatenate 'string *test-file* ".renamed")))
+         (with-open-file (s old :direction :output :if-exists :supersede) (write-string "x" s))
+         (let ((old-truename (truename old)))
+           (multiple-value-bind (name was now) (rename-file old new)
+             (declare (ignore name))
+             (prog1 (list (equal was old-truename)
+                          (equal now (truename new))
+                          (<= 3900000000 (file-write-date new) (get-universal-time))
+                          (handler-case (probe-file (make-pathname :name :wild)) (file-error () :file-error)))
+               (delete-file new))))))
+
+(check 'load-binds-readtable '(#\! foo)
+       (let ((*readtable* *readtable*))
+         (with-input-from-string
+             (s "(setq *readtable* (copy-readtable nil)) (set-macro-character #\\! (get-macro-character #\\'))")
+           (load s))
+         (let ((symbol (read-from-string "!FOO")))
+           (list (char (symbol-name symbol) 0) (intern (subseq (symbol-name symbol) 1))))))
+(check 'load-verbose-stream t
+       (let ((output (with-output-to-string (*standard-output*)
+                       (with-input-from-string (s "1") (load s :verbose t)))))
+         (and (position #\; output) t)))
+(check 'nested-backquote '(a (b (c 5)))
+       (let ((x 5)) (eval (list 'let '((c 'c)) `(list 'a `(b ,(list c ,x)))))))
+(check 'macrolet-environment t
+       (macrolet ((m (&environment e) (typep 0 'bit e))) (m)))
+(check 'deftype-optional-star '(t t nil)
+       (progn (deftype %test-range (&optional x) `(integer 0 ,x))
+              (list (typep 9 '(%test-range)) (typep 3 '(%test-range 4)) (typep 5 '(%test-range 4)))))
+(check 'setf-class-name t
+       (let ((class (eval '(defclass %test-renamed () ()))))
+         (setf (class-name class) nil)
+         (eq (type-of (make-instance class)) class)))
+(check 'subtypep-empty-cons '(t t)
+       (multiple-value-list (subtypep '(cons nil t) 'float)))
+(check 'subtypep-real-not-integer '(nil t)
+       (multiple-value-list (subtypep '(real 10) '(integer 10))))
+(check 'subtypep-vector-sequence '(t t)
+       (multiple-value-list (subtypep 'simple-base-string 'sequence)))
+(check 'subtypep-complements-of-disjoint '(t t)
+       (multiple-value-list (subtypep t '(or (not (real 0 10)) (not (real -100 -50))))))
+(check 'subtypep-member-eql nil
+       (values (subtypep (list 'member (copy-seq "abc")) (list 'member (copy-seq "abc")))))
+(check 'coerce-to-class t
+       (equalp (coerce '(1 0) (find-class 'vector)) #(1 0)))
+(check 'typep-function-list 'error
+       (handler-case (typep nil '(function () t)) (error () 'error)))
+(check 'subtypep-atoms '((t t) (t t) (nil t) (t t))
+       (mapcar (lambda (pair) (multiple-value-list (subtypep (car pair) (cadr pair))))
+               '((bit atom) (condition atom) (integer cons) ((complex bit) (complex fixnum)))))
+(check 'subtypep-complex-and-functions '((nil t) (t t) (t t))
+       (mapcar (lambda (pair) (multiple-value-list (subtypep (car pair) (cadr pair))))
+               '((complex bignum) (compiled-function function) ((complex bit) (complex real)))))
+(check 'type-of-specific '(boolean standard-char t)
+       (let ((v (make-array 10 :element-type 'bit :fill-pointer 8)))
+         (list (type-of t) (type-of #\a) (eq v (coerce v (type-of v))))))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

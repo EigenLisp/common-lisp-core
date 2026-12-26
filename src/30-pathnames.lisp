@@ -335,3 +335,10 @@ host that it matches."
 (defun %native-namestring (pathname)
   "The namestring of the file of PATHNAME, merged and translated."
   (namestring (translate-logical-pathname (merge-pathnames pathname))))
+
+;;; DIRECTORY of a logical pathname lists the files of its translation (CLHS
+;;; 19.3.1).
+(let ((physical (symbol-function 'directory)))
+  (fset 'directory
+        (lambda (pathspec &rest keys)
+          (apply physical (translate-logical-pathname pathspec) keys))))

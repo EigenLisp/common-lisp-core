@@ -50,7 +50,7 @@
                                (%append-two (car lists) (%append-lists (cdr lists)))))))
 (fset 'append (lambda (&rest lists) (%append-lists lists)))
 
-;;; Backquote, without nesting.
+;;; Backquote, without nesting; 02-macros.lisp replaces it with the full form.
 (fset '%quasiquote
       (lambda (x)
         (if (consp x)

@@ -219,6 +219,33 @@
                                    ,(%macro-expander (cadr form) (caddr form) (cdddr form)))
                     ',(cadr form))))
 
+;;; Backquote with nesting (CLHS 2.4.6): an inner backquote raises the level,
+;;; and a comma is evaluated only at the level of the outermost backquote.
+;;; Forms at an inner level are rebuilt as QUASIQUOTE, UNQUOTE and
+;;; UNQUOTE-SPLICING forms for the inner backquote to expand.
+(defun %quasiquote-nested (x depth)
+  "The form that builds the backquoted template X, DEPTH backquotes deep."
+  (cond ((atom x)
+         (if (and (symbolp x) (not (null x)) (not (eq x t))) (list 'quote x) x))
+        ((eq (car x) 'quasiquote)
+         (list 'list ''quasiquote (%quasiquote-nested (cadr x) (+ depth 1))))
+        ((eq (car x) 'unquote)
+         (if (= depth 0)
+             (cadr x)
+             (list 'list ''unquote (%quasiquote-nested (cadr x) (- depth 1)))))
+        ((and (consp (car x)) (eq (car (car x)) 'unquote-splicing))
+         (if (= depth 0)
+             (list 'append (cadr (car x)) (%quasiquote-nested (cdr x) depth))
+             (list 'cons
+                   (list 'list ''unquote-splicing (%quasiquote-nested (cadr (car x)) (- depth 1)))
+                   (%quasiquote-nested (cdr x) depth))))
+        (t (list 'cons (%quasiquote-nested (car x) depth) (%quasiquote-nested (cdr x) depth)))))
+
+(%define-macro 'quasiquote
+               (lambda (form environment)
+                 (declare (ignore environment))
+                 (%quasiquote-nested (cadr form) 0)))
+
 (defmacro destructuring-bind (lambda-list expression &body body)
   "Binds the variables of LAMBDA-LIST to the parts of the value of EXPRESSION
 and evaluates BODY."

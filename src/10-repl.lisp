@@ -143,10 +143,11 @@ or for (SETF NAME) a symbol made for it."
 handler resolves ends the program with status 1: the REPL runs a script.")
 
 (defun %repl ()
-  "Discards the input buffered when the image was saved, then reads, evaluates
-and prints forms from the standard input until its end, and exits with status
-0."
+  "Discards the input buffered when the image was saved, and takes the current
+directory as *DEFAULT-PATHNAME-DEFAULTS*; then reads, evaluates and prints
+forms from the standard input until its end, and exits with status 0."
   (%reset-standard-input)
+  (%reset-default-pathname-defaults)
   (setq *package* (find-package "COMMON-LISP-USER"))
   (loop
     ;; A request of SAVE-IMAGE-AND-QUIT is carried out here, where no special

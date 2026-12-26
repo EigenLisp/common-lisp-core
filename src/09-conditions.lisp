@@ -279,13 +279,19 @@ clause with its arguments."
 (defvar *debugger-hook* nil)
 (defvar *break-on-signals* nil)
 
+(defun %condition-report (condition)
+  "The report of CONDITION as a string; when printing the report signals an
+error, as printing a string of element type NIL does (plan decision 2.13), a
+description of CONDITION that names its type."
+  (handler-case (let ((*print-escape* nil)) (princ-to-string condition))
+    (error () (format nil "#<~S, whose report cannot be printed>" (type-of condition)))))
+
 (defun invoke-debugger (condition)
   "Reports CONDITION and the restarts, then invokes the restart ABORT, or
 exits with status 1 when there is none."
   (when *debugger-hook*
     (let ((hook *debugger-hook*) (*debugger-hook* nil)) (funcall hook condition hook)))
-  (let ((*print-escape* nil))
-    (format *error-output* "~&Error: ~A~%" condition))
+  (format *error-output* "~&Error: ~A~%" (%condition-report condition))
   (let ((restarts (compute-restarts condition)))
     (when restarts
       (format *error-output* "Restarts:~%")

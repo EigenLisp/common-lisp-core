@@ -210,13 +210,14 @@
     (if expander (%expand-type (funcall expander (if (consp type) type (list type)) nil)) type)))
 
 (defun %element-kind (element-type)
-  "The kind of vector that stores elements of ELEMENT-TYPE: :STRING for
-characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
-:VECTOR otherwise."
+  "The kind of vector that stores elements of ELEMENT-TYPE: :NOTHING for the
+type NIL, :STRING for characters, :BITS for bits, :OCTETS for other integers of
+at most 8 bits, and :VECTOR otherwise."
   (let* ((type (%expand-type element-type))
          (name (if (consp type) (car type) type))
          (size (and (consp type) (consp (cdr type)) (integerp (second type)) (second type))))
-    (cond ((member name '(character base-char standard-char extended-char)) :string)
+    (cond ((null type) :nothing)
+          ((member name '(character base-char standard-char extended-char)) :string)
           ((eq name 'bit) :bits)
           ((and (eq name 'unsigned-byte) size (= size 1)) :bits)
           ((and (eq name 'mod) size (<= size 2)) :bits)
@@ -226,15 +227,17 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
 
 ;;; Arrays (CLHS 15)
 
-;;; Four kinds of simple vector hold elements themselves, each with its length
+;;; Five kinds of simple vector hold elements themselves, each with its length
 ;;; in its first slot: a simple vector (widetag #x1F), a simple string of
-;;; characters in 32-bit words (#x2F), a vector of octets (#x3F), and a simple
-;;; bit vector (#xBF), whose bits are packed eight to an octet, least
-;;; significant first. Every other array is an array header (#xCF), whose
-;;; slots are: 0, its data, a simple vector of its own or, when it is
-;;; displaced, the array it is displaced to; 1, its displaced index offset;
-;;; 2, its fill pointer, or NIL; 3, the list of its dimensions; 4, its total
-;;; size; 5, whether it is displaced; and 6, whether it is adjustable.
+;;; characters in 32-bit words (#x2F), a vector of octets (#x3F), a simple bit
+;;; vector (#xBF), whose bits are packed eight to an octet, least significant
+;;; first, and a simple vector of element type NIL (#xEF), which holds no
+;;; elements: no object is of type NIL, and reading or writing an element
+;;; signals a TYPE-ERROR (plan decision 2.13). Every other array is an array
+;;; header (#xCF), whose slots are: 0, its data, a simple vector of its own or,
+;;; when it is displaced, the array it is displaced to; 1, its displaced index
+;;; offset; 2, its fill pointer, or NIL; 3, the list of its dimensions; 4, its
+;;; total size; 5, whether it is displaced; and 6, whether it is adjustable.
 
 (defconstant array-rank-limit 65536
   "The upper exclusive bound on the rank of an array.")
@@ -244,7 +247,12 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
   "The upper exclusive bound on the total size of an array.")
 
 (defun simple-vector-p (object) (%fixnum-equal (%widetag-of object) 31))
-(defun simple-string-p (object) (%fixnum-equal (%widetag-of object) 47))
+(defun %character-string-p (object) (%fixnum-equal (%widetag-of object) 47))
+(defun %nil-vector-p (object) (%fixnum-equal (%widetag-of object) 239))
+(defun simple-string-p (object)
+  "Whether OBJECT is a simple string: a simple vector of characters, or of the
+type NIL, a subtype of CHARACTER (CLHS 15.1.2.2)."
+  (or (%character-string-p object) (%nil-vector-p object)))
 (defun %octet-vector-p (object) (%fixnum-equal (%widetag-of object) 63))
 (defun simple-bit-vector-p (object) (%fixnum-equal (%widetag-of object) 191))
 (defun %array-header-p (object) (%fixnum-equal (%widetag-of object) 207))
@@ -255,10 +263,11 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
 (defun %header-ref (header slot) (%object-ref header slot))
 
 (defun %storage-kind (array)
-  "The kind of the elements that ARRAY stores: :VECTOR, :STRING, :OCTETS or
-:BITS."
+  "The kind of the elements that ARRAY stores: :VECTOR, :STRING, :OCTETS, :BITS
+or :NOTHING."
   (cond ((simple-vector-p array) :vector)
-        ((simple-string-p array) :string)
+        ((%character-string-p array) :string)
+        ((%nil-vector-p array) :nothing)
         ((%octet-vector-p array) :octets)
         ((simple-bit-vector-p array) :bits)
         (t (%storage-kind (%header-ref array 0)))))
@@ -267,7 +276,9 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
 (defun vectorp (object)
   (or (%simple-1d-p object)
       (and (%array-header-p object) (null (cdr (%header-ref object 3))) (consp (%header-ref object 3)))))
-(defun stringp (object) (and (vectorp object) (eq (%storage-kind object) :string)))
+(defun stringp (object)
+  "Whether OBJECT is a string: a vector of characters, or of the type NIL."
+  (and (vectorp object) (member (%storage-kind object) '(:string :nothing)) t))
 (defun bit-vector-p (object) (and (vectorp object) (eq (%storage-kind object) :bits)))
 (defun listp (object) (or (null object) (consp object)))
 (defun sequencep (object) (or (listp object) (vectorp object)))
@@ -284,6 +295,10 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
 (defun %make-storage (kind size initial-element)
   "A simple vector of KIND holding SIZE elements, each INITIAL-ELEMENT."
   (case kind
+    ((:nothing)
+     (let ((vector (%allocate-object 239 1 1)))
+       (%object-set vector 0 size)
+       vector))
     ((:string)
      (let ((string (%allocate-object 47 1 (+ 1 (ash (+ (* size 4) 7) -3)))))
        (%object-set string 0 size)
@@ -302,15 +317,28 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
     (t (let ((vector (%make-simple-vector size)))
          (dotimes (i size vector) (%object-set vector (+ i 1) initial-element))))))
 
+(defun %character-string (string)
+  "A simple string of characters with the characters of STRING; a TYPE-ERROR
+when STRING is of element type NIL and has elements to read."
+  (let ((characters (%sequence-list string)))
+    (make-array (length characters) :element-type 'character :initial-contents characters)))
+
+(defun %nil-element-error (vector)
+  "Signals the TYPE-ERROR of reading an element of VECTOR, of element type NIL,
+which has none."
+  (error 'type-error :datum vector :expected-type '(not (array nil))))
+
 (defun %storage-ref (storage index)
   (cond ((simple-vector-p storage) (%object-ref storage (+ index 1)))
-        ((simple-string-p storage) (code-char (%raw-ref32 storage index)))
+        ((%nil-vector-p storage) (%nil-element-error storage))
+        ((%character-string-p storage) (code-char (%raw-ref32 storage index)))
         ((%octet-vector-p storage) (%raw-ref8 storage index))
         (t (%fixnum-logand (%fixnum-shift (%raw-ref8 storage (ash index -3)) (- (logand index 7))) 1))))
 
 (defun %storage-set (storage index value)
   (cond ((simple-vector-p storage) (%object-set storage (+ index 1) value))
-        ((simple-string-p storage)
+        ((%nil-vector-p storage) (error 'type-error :datum value :expected-type nil))
+        ((%character-string-p storage)
          (unless (characterp value) (error 'type-error :datum value :expected-type 'character))
          (%raw-set32 storage index (char-code value)))
         ((%octet-vector-p storage)
@@ -365,7 +393,7 @@ characters, :BITS for bits, :OCTETS for other integers of at most 8 bits, and
 (defun array-element-type (array)
   "The element type of ARRAY, as upgraded."
   (case (%storage-kind (%check-array array))
-    ((:string) 'character) ((:octets) '(unsigned-byte 8)) ((:bits) 'bit) (t t)))
+    ((:nothing) nil) ((:string) 'character) ((:octets) '(unsigned-byte 8)) ((:bits) 'bit) (t t)))
 
 (defun adjustable-array-p (array)
   "Whether ARRAY is adjustable."
@@ -580,6 +608,9 @@ is full."
          (kind (%element-kind element-type)))
     (when (and initial-element-p initial-contents-p)
       (error "MAKE-ARRAY takes INITIAL-ELEMENT or INITIAL-CONTENTS, not both."))
+    ;; No object is of type NIL to be an initial element.
+    (when (and initial-element-p (eq kind :nothing) (> total 0))
+      (error 'type-error :datum initial-element :expected-type nil))
     (when (and fill-pointer (not (= (length dimensions) 1)))
       (error "Only a vector has a fill pointer:" dimensions))
     (when (and displaced-to (or initial-element-p initial-contents-p))
@@ -652,14 +683,18 @@ otherwise a new array. Elements at subscripts valid in both keep their values
             (progn
               (when initial-element-p
                 (dotimes (i (array-total-size new)) (%row-major-set new i initial-element)))
-              (%copy-common-elements array old-dimensions new dimensions))))
+              ;; An array of element type NIL has no elements to copy.
+              (unless (eq kind :nothing)
+                (%copy-common-elements array old-dimensions new dimensions)))))
       (if (adjustable-array-p array)
           (progn (dotimes (slot 7) (%object-set array slot (%header-ref new slot)))
                  array)
           (if (or (array-has-fill-pointer-p array) (/= (length dimensions) 1) displaced-to)
               (progn (%object-set new 6 nil) new)
               (let ((simple (make-array dimensions :element-type (array-element-type array))))
-                (dotimes (i (car dimensions) simple) (%row-major-set simple i (%row-major-ref new i)))))))))
+                (unless (eq kind :nothing)
+                  (dotimes (i (car dimensions)) (%row-major-set simple i (%row-major-ref new i))))
+                simple))))))
 
 ;;; Copies the elements of OLD at subscripts valid in both arrays to NEW.
 (defun %copy-common-elements (old old-dimensions new new-dimensions)
@@ -732,7 +767,7 @@ otherwise a new array. Elements at subscripts valid in both keep their values
 (defun upgraded-array-element-type (typespec &optional environment)
   "The element type of the most specialized array that can hold elements of
 TYPESPEC (CLHS, UPGRADED-ARRAY-ELEMENT-TYPE)."
-  (case (%element-kind typespec) (:string 'character) (:bits 'bit) (:octets '(unsigned-byte 8)) (t t)))
+  (case (%element-kind typespec) (:nothing nil) (:string 'character) (:bits 'bit) (:octets '(unsigned-byte 8)) (t t)))
 
 (defun %type-size (size)
   "The size of a type specifier, or NIL for *."
@@ -787,6 +822,7 @@ admit LIST (CLHS 17.1)."
       ((:string) (make-array (length list) :element-type 'character :initial-contents list))
       ((:octets) (make-array (length list) :element-type '(unsigned-byte 8) :initial-contents list))
       ((:bits) (make-array (length list) :element-type 'bit :initial-contents list))
+      ((:nothing) (make-array (length list) :element-type nil :initial-contents list))
       (t (make-array (length list) :initial-contents list)))))
 
 (defun some (predicate sequence &rest sequences)
@@ -829,16 +865,26 @@ admit LIST (CLHS 17.1)."
 (defun nreverse (sequence) (reverse sequence))
 
 (defun subseq (sequence start &optional end)
-  (let* ((list (%sequence-list sequence))
-         (end (or end (length list)))
-         (result nil))
-    (when (or (< start 0) (< end start) (> end (length list)))
-      (error "Bad bounds of a subsequence:" (list start end)))
-    (do ((tail (nthcdr start list) (cdr tail))
-         (i start (+ i 1)))
-        ((>= i end))
-      (push (car tail) result))
-    (%list-sequence (nreverse result) sequence)))
+  "The elements of SEQUENCE from START to END, in a new sequence of the same
+kind. Of a vector, only the elements from START to END are read."
+  (if (listp sequence)
+      (let* ((list sequence)
+             (end (or end (length list)))
+             (result nil))
+        (when (or (< start 0) (< end start) (> end (length list)))
+          (error "Bad bounds of a subsequence:" (list start end)))
+        (do ((tail (nthcdr start list) (cdr tail))
+             (i start (+ i 1)))
+            ((>= i end))
+          (push (car tail) result))
+        (%list-sequence (nreverse result) sequence))
+      (let* ((length (length sequence))
+             (end (or end length))
+             (result nil))
+        (when (or (< start 0) (< end start) (> end length))
+          (error "Bad bounds of a subsequence:" (list start end)))
+        (do ((i start (+ i 1))) ((>= i end)) (push (aref sequence i) result))
+        (%list-sequence (nreverse result) sequence))))
 
 (defun %set-subseq (sequence start end new-subsequence)
   (replace sequence new-subsequence :start1 start :end1 end)
@@ -1153,7 +1199,7 @@ by their elements."
   "A hash of the characters of STRING. A simple string, such as the name of a
 symbol, is read by the primitives of fixnums and of raw data directly: this is
 the path of every lookup of a symbol in a hash table."
-  (if (simple-string-p string)
+  (if (%character-string-p string)
       (let ((hash 0) (count (%object-ref string 0)) (index 0))
         (loop (when (%fixnum-equal index count) (return hash))
               (setq hash (%fixnum-logand (%fixnum-add (%fixnum-mul hash 31) (%raw-ref32 string index))

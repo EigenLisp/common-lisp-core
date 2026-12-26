@@ -96,9 +96,13 @@ when either part is empty; the class CONS when both are T."
                       ((array simple-array) (if (cdr arguments) (second arguments) '*))
                       ((vector) (list (if (cdr arguments) (second arguments) '*)))
                       (t (list (if arguments (first arguments) '*))))))
-    (list (if simple 'simple-array 'array)
-          (if (eq element '*) '* (upgraded-array-element-type element))
-          (if (integerp dimensions) (make-list dimensions :initial-element '*) dimensions))))
+    (let ((dimensions (if (integerp dimensions) (make-list dimensions :initial-element '*) dimensions))
+          (kind (if simple 'simple-array 'array)))
+      (if (member name '(string simple-string))
+          ;; A string is a vector of characters or of the type NIL (plan
+          ;; decision 2.13).
+          (list 'or (list kind 'character dimensions) (list kind nil dimensions))
+          (list kind (if (eq element '*) '* (upgraded-array-element-type element)) dimensions)))))
 
 ;;; Numeric ranges
 

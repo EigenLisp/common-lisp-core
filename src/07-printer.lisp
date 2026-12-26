@@ -252,6 +252,10 @@
         (setq start (not (alphanumericp c)))))))
 
 (defun %write-string-object (string stream)
+  ;; A string of element type NIL has no characters to print: the error is
+  ;; signaled before any output (plan decision 2.13).
+  (when (and (> (length string) 0) (eq (%storage-kind string) :nothing))
+    (%nil-element-error string))
   (if (or *print-escape* *print-readably*)
       (progn (write-char #\" stream)
              (dotimes (i (length string))

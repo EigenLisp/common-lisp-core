@@ -47,6 +47,11 @@ stores it as the function of NAME when NAME is not NIL."
        t))
 
 (defun macro-function (symbol &optional environment) (get symbol '%macro-function))
+(defun (setf macro-function) (function symbol &optional environment)
+  "Makes FUNCTION the global macro function of SYMBOL (CLHS, MACRO-FUNCTION)."
+  (declare (ignore environment))
+  (%define-macro symbol function)
+  function)
 
 ;;; Proclamations (CLHS 3.8, PROCLAIM). The proclamations are recorded on the
 ;;; property lists of the names: SPECIAL, which the compiler obeys, and

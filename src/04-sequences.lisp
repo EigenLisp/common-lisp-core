@@ -911,7 +911,7 @@ MAKE-SEQUENCE)."
     (%make-sequence-of-type
      (make-list size :initial-element (cond (initial-element-p initial-element)
                                              ((eq kind :string) (code-char 32))
-                                             ((eq kind :octets) 0)
+                                             ((member kind '(:octets :bits)) 0)
                                              (t nil)))
      result-type)))
 

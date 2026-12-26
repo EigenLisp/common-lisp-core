@@ -1592,6 +1592,22 @@
                     (handler-case (progn (eval '(defpackage "%TEST-H4" (:use) (:nicknames "%TEST-G"))) :bad)
                       (package-error () :ok)))))
 
+(check 'setf-macro-function '(1 (2))
+       (let ((name (gensym)))
+         (setf (macro-function name) (macro-function 'pop))
+         (eval `(let ((x (list 1 2))) (list (,name x) x)))))
+(check 'read-byte-concatenated '(1 5 1 5)
+       (progn (with-open-file (s *test-file* :direction :output :element-type '(unsigned-byte 8)
+                                 :if-exists :supersede)
+                (write-byte 1 s) (write-byte 5 s))
+              (with-open-file (s1 *test-file* :element-type '(unsigned-byte 8))
+                (with-open-file (s2 *test-file* :element-type '(unsigned-byte 8))
+                  (let ((s (make-concatenated-stream s1 s2))) (loop repeat 4 collect (read-byte s)))))))
+(check 'call-of-non-function :type-error
+       (handler-case (funcall (car (list 1))) (type-error () :type-error)))
+(check 'make-sequence-bit-vector "000"
+       (format nil "~{~A~}" (coerce (make-sequence 'bit-vector 3) 'list)))
+
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

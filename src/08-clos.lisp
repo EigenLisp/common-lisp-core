@@ -527,9 +527,9 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
       (let ((existing (and (fboundp name) (%fdefinition name)))
             (record (%make-structure 'generic-function 5)))
         (when (and (symbolp name) (or (get name (quote %macro-function)) (%special-form-p name)))
-          (error "~S names a macro or a special operator, not a generic function." name))
+          (%program-error "Not a generic function, but a macro or a special operator:" name))
         (when (and existing (not (%standard-name-p name)))
-          (error "~S names an ordinary function, not a generic function." name))
+          (%program-error "Not a generic function, but an ordinary function:" name))
         (%structure-set record 0 name)
         (%structure-set record 1 lambda-list)
         (%structure-set record 2 nil)
@@ -587,16 +587,25 @@ is an error (CLHS, DEFGENERIC and DEFMETHOD)."
                 (t (let ((cpl (class-precedence-list (class-of argument))))
                      (return (< (position sa cpl) (position sb cpl)))))))))
 
+(defun %check-generic-arguments (record arguments methods)
+  "Checks the ARGUMENTS of a call to the generic function of RECORD against
+its lambda list and the applicable METHODS; 29-objects.lisp defines it."
+  (declare (ignore record arguments methods))
+  nil)
+
 (defun %applicable-methods (record arguments)
   (let ((required (%required-count (%structure-ref record 1))))
     (when (< (length arguments) required)
       (%program-error "Too few arguments to the generic function" (%structure-ref record 0)))
-    (let ((required-arguments (subseq arguments 0 required)))
-      (sort (remove-if-not (lambda (method)
-                             (every #'%specializer-matches-p (%method-specializers method) required-arguments))
-                           (%generic-function-methods record))
-            (lambda (a b) (%more-specific-p (%method-specializers a) (%method-specializers b)
-                                            required-arguments))))))
+    (let* ((required-arguments (subseq arguments 0 required))
+           (methods
+            (sort (remove-if-not (lambda (method)
+                                   (every #'%specializer-matches-p (%method-specializers method) required-arguments))
+                                 (%generic-function-methods record))
+                  (lambda (a b) (%more-specific-p (%method-specializers a) (%method-specializers b)
+                                                  required-arguments)))))
+      (%check-generic-arguments record arguments methods)
+      methods)))
 
 (defun %call-method (method arguments next-methods)
   (funcall (%method-function method) arguments next-methods))
@@ -911,8 +920,44 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
     (values `(list ',name ',(nreverse initargs) ,(if initform-p `(lambda () ,initform) nil) ',allocation)
             (nreverse methods))))
 
+(defun %class-definition-problem (slots options)
+  "A list of a message and an object for the first of what CLHS, DEFCLASS
+forbids in SLOTS and OPTIONS, or NIL: a slot named twice, an option of a slot or
+of the class given twice where it may be given once, an initarg defaulted
+twice, and an unknown option. DEFCLASS signals it as a PROGRAM-ERROR when its
+expansion is evaluated."
+  (block problem
+    (let ((names nil))
+      (dolist (slot slots)
+        (let ((name (if (consp slot) (car slot) slot)) (seen nil))
+          (when (member name names) (return-from problem (list "DEFCLASS: the slot is named twice:" name)))
+          (push name names)
+          (when (consp slot)
+            (do ((rest (cdr slot) (cddr rest))) ((null rest))
+              (let ((option (car rest)))
+                (unless (member option '(:initform :initarg :reader :writer :accessor :allocation :type :documentation))
+                  (return-from problem (list "DEFCLASS: unknown slot option:" option)))
+                (when (and (member option '(:initform :allocation :type :documentation)) (member option seen))
+                  (return-from problem (list "DEFCLASS: the slot option is given twice:" option)))
+                (push option seen)))))))
+    (let ((seen nil))
+      (dolist (option options)
+        (let ((key (if (consp option) (car option) option)))
+          (unless (member key '(:default-initargs :documentation :metaclass))
+            (return-from problem (list "DEFCLASS: unknown class option:" key)))
+          (when (member key seen) (return-from problem (list "DEFCLASS: the class option is given twice:" key)))
+          (push key seen)
+          (when (eq key :default-initargs)
+            (do ((rest (cdr option) (cddr rest)) (keys nil (cons (car rest) keys))) ((null rest))
+              (when (member (car rest) keys)
+                (return-from problem (list "DEFCLASS: the initarg is defaulted twice:" (car rest)))))))))
+    nil))
+
 (defmacro defclass (name superclasses slots &rest options)
   "Defines the class NAME."
+  (let ((problem (%class-definition-problem slots options)))
+    (when problem
+      (return-from defclass `(%program-error ,(first problem) ',(second problem)))))
   (let ((slot-forms nil) (methods nil))
     (dolist (slot slots)
       (multiple-value-bind (form slot-methods) (%slot-specification slot name)

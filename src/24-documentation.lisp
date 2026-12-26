@@ -28,8 +28,6 @@ documented under T, whether DOC-TYPE is T or FUNCTION or TYPE."
     (cond (found string)
           ((and (%class-p object) (member doc-type '(t type)) (class-name object))
            (values (gethash (cons (class-name object) 'type) *documentation*)))
-          ((and (packagep object) (eq doc-type t))
-           (values (gethash (cons (package-name object) 'package) *documentation*)))
           (t nil))))
 
 (defun %record-documentation (object doc-type string)
@@ -89,8 +87,18 @@ NAME of DOC-TYPE."
                (lambda (form)
                  (let ((name (if (consp (second form)) (car (second form)) (second form))))
                    (append (%record-form name 'structure (third form)) (%record-form name 'type (third form))))))
-(%wrap-definer 'defpackage
-               (lambda (form) (%record-form (string (second form)) 'package (%option-documentation (cddr form)))))
+;; The documentation of a package is that of the package object, which a
+;; package of the same name made later does not share.
+(let ((expander (macro-function 'defpackage)))
+  (%define-macro 'defpackage
+                 (lambda (form environment)
+                   (let ((string (%option-documentation (cddr form))) (name (string (second form))))
+                     (if (stringp string)
+                         `(progn ,(funcall expander form environment)
+                                 (eval-when (:compile-toplevel :load-toplevel :execute)
+                                   (%record-documentation (find-package ,name) t ,string)
+                                   (find-package ,name)))
+                         (funcall expander form environment))))))
 (%wrap-definer 'define-modify-macro (lambda (form) (%record-form (second form) 'function (fifth form))))
 (%wrap-definer 'define-setf-expander (lambda (form) (%record-form (second form) 'setf (%body-documentation (cdddr form)))))
 (%wrap-definer 'defsetf

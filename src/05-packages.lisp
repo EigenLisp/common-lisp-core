@@ -242,7 +242,7 @@
   (let ((name (string name))
         (nicknames (mapcar #'string nicknames)))
     (dolist (n (cons name nicknames))
-      (when (gethash n *package-registry*) (error "A package already has the name" n)))
+      (when (gethash n *package-registry*) (error 'package-error :package n)))
     (let ((package (%make-package-object name nicknames)))
       (dolist (n (cons name nicknames)) (setf (gethash n *package-registry*) package))
       (use-package use package)
@@ -496,39 +496,78 @@ symbol remains, the symbol, its accessibility and its package."
   "Makes the package NAME current, at compile time too."
   `(eval-when (:compile-toplevel :load-toplevel :execute) (setq *package* (%package ',(string name)))))
 
+(defun %package-definition-problem (options)
+  "A list of a message and an object for the first of what CLHS, DEFPACKAGE
+forbids in OPTIONS, or NIL: an unknown option, :SIZE or :DOCUMENTATION given
+twice, a name in more than one of :SHADOW, :SHADOWING-IMPORT-FROM,
+:IMPORT-FROM and :INTERN, and a name in both :INTERN and :EXPORT."
+  (let ((seen nil) (placed nil) (interned nil) (exported nil))
+    (dolist (option options)
+      (let ((key (and (consp option) (car option))))
+        (unless (member key '(:nicknames :use :export :shadow :intern :import-from :shadowing-import-from
+                              :documentation :size))
+          (return-from %package-definition-problem (list "DEFPACKAGE: unknown option:" option)))
+        (when (and (member key '(:size :documentation)) (member key seen))
+          (return-from %package-definition-problem (list "DEFPACKAGE: the option is given twice:" key)))
+        (push key seen)
+        (let ((names (case key
+                       ((:import-from :shadowing-import-from) (mapcar #'string (cddr option)))
+                       ((:shadow :intern :export) (mapcar #'string (cdr option)))
+                       (t nil))))
+          (when (member key '(:shadow :shadowing-import-from :import-from :intern))
+            (dolist (name names)
+              (when (member name placed :test #'string=)
+                (return-from %package-definition-problem
+                  (list "DEFPACKAGE: the name is in more than one option:" name)))
+              (push name placed)))
+          (case key
+            ((:intern) (setq interned (append names interned)))
+            ((:export) (setq exported (append names exported)))))))
+    (dolist (name interned)
+      (when (member name exported :test #'string=)
+        (return-from %package-definition-problem (list "DEFPACKAGE: the name is both interned and exported:" name))))
+    nil))
+
+(defun %symbols-to-import (names package-name)
+  "The symbols of NAMES accessible in the package PACKAGE-NAME. A name of no
+such symbol signals a correctable PACKAGE-ERROR; continuing leaves it out
+(CLHS, DEFPACKAGE)."
+  (let ((symbols nil))
+    (dolist (name names (nreverse symbols))
+      (multiple-value-bind (symbol status) (find-symbol name package-name)
+        (if status
+            (push symbol symbols)
+            (cerror "Leave the symbol out." 'package-error :package package-name))))))
+
 (defmacro defpackage (name &rest options)
   "Defines the package NAME, or adds to it, with the options :NICKNAMES, :USE,
 :EXPORT, :SHADOW, :SHADOWING-IMPORT-FROM, :IMPORT-FROM, :INTERN, :SIZE and
-:DOCUMENTATION."
-  (let ((name (string name)) (nicknames nil) (use nil) (forms nil))
+:DOCUMENTATION, applied in the order of CLHS, DEFPACKAGE: :SHADOW and
+:SHADOWING-IMPORT-FROM, then :USE, then :IMPORT-FROM and :INTERN, then :EXPORT."
+  (let ((problem (%package-definition-problem options)))
+    (when problem
+      (return-from defpackage `(%program-error ,(first problem) ',(second problem)))))
+  (let ((name (string name)) (nicknames nil) (use nil) (shadows nil) (imports nil) (exports nil))
     (dolist (option options)
-      (case (car option)
-        ((:nicknames) (setq nicknames (append nicknames (mapcar #'string (cdr option)))))
-        ((:use) (setq use (append use (mapcar #'string (cdr option)))))
-        ((:export) (push `(export (mapcar (lambda (n) (intern n ,name)) ',(mapcar #'string (cdr option)))
-                                  ,name)
-                         forms))
-        ((:shadow) (push `(shadow ',(mapcar #'string (cdr option)) ,name) forms))
-        ((:intern) (push `(mapc (lambda (n) (intern n ,name)) ',(mapcar #'string (cdr option))) forms))
-        ((:import-from)
-         (push `(import (mapcar (lambda (n) (or (find-symbol n ,(string (cadr option)))
-                                                (error "No symbol to import:" n)))
-                                ',(mapcar #'string (cddr option)))
-                        ,name)
-               forms))
-        ((:shadowing-import-from)
-         (push `(shadowing-import (mapcar (lambda (n) (or (find-symbol n ,(string (cadr option)))
-                                                          (error 'package-error :package ,(string (cadr option)))))
-                                          ',(mapcar #'string (cddr option)))
-                                  ,name)
-               forms))
-        ((:documentation :size) nil)
-        (t (error "Unsupported DEFPACKAGE option:" (car option)))))
+      (let ((names (if (member (car option) '(:documentation :size)) nil (mapcar #'string (cdr option)))))
+        (case (car option)
+          ((:nicknames) (setq nicknames (append nicknames names)))
+          ((:use) (setq use (append use names)))
+          ((:export) (push `(export (mapcar (lambda (n) (intern n ,name)) ',names) ,name) exports))
+          ((:shadow) (push `(shadow ',names ,name) shadows))
+          ((:intern) (push `(mapc (lambda (n) (intern n ,name)) ',names) imports))
+          ((:import-from)
+           (push `(import (%symbols-to-import ',(cdr names) ,(car names)) ,name) imports))
+          ((:shadowing-import-from)
+           (push `(shadowing-import (%symbols-to-import ',(cdr names) ,(car names)) ,name) shadows)))))
     `(eval-when (:compile-toplevel :load-toplevel :execute)
        (unless (find-package ,name) (make-package ,name :nicknames ',nicknames))
+       ,@(nreverse shadows)
        (use-package ',use ,name)
-       ,@(nreverse forms)
+       ,@(nreverse imports)
+       ,@(nreverse exports)
        (find-package ,name))))
+
 
 ;;; Initialization: the packages of the symbols of the seed.
 

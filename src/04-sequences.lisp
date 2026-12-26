@@ -128,7 +128,9 @@
   (if (null list) tail (revappend (cdr list) (cons (car list) tail))))
 (defun nreconc (list tail) (revappend list tail))
 (defun nconc (&rest lists)
+  ;; The last argument may be any object (CLHS, NCONC).
   (cond ((null lists) nil)
+        ((null (cdr lists)) (car lists))
         ((null (car lists)) (apply #'nconc (cdr lists)))
         (t (let ((rest (apply #'nconc (cdr lists))))
              (setf (cdr (last (car lists))) rest)
@@ -176,7 +178,12 @@
 (defun %cars (lists) (if (null lists) nil (cons (car (car lists)) (%cars (cdr lists)))))
 (defun %cdrs (lists) (if (null lists) nil (cons (cdr (car lists)) (%cdrs (cdr lists)))))
 (defun %any-empty (lists)
-  (cond ((null lists) nil) ((atom (car lists)) t) (t (%any-empty (cdr lists)))))
+  ;; The lists must be proper lists (CLHS, MAPCAR): a tail that is neither a
+  ;; cons nor NIL signals a TYPE-ERROR.
+  (cond ((null lists) nil)
+        ((null (car lists)) t)
+        ((atom (car lists)) (error 'type-error :datum (car lists) :expected-type 'list))
+        (t (%any-empty (cdr lists)))))
 
 (defun mapcar (function list &rest lists)
   (let ((lists (cons list lists)) (result nil))

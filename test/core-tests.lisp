@@ -1667,6 +1667,12 @@
              (multiple-value-list (parse-integer "" :junk-allowed t))
              (handler-case (parse-integer "--1") (parse-error () :parse-error))))
 (check 'make-sequence-of-class "aaaa" (make-sequence (class-of "aaaa") 4 :initial-element #\a))
+(check 'string-case-start-end '("aBCde" "hello World")
+       (list (string-upcase "abcde" :start 1 :end 3) (string-capitalize "hello world" :start 6)))
+(check 'mapcan-last-result-any-object 1 (mapcan (constantly 1) (list 'a)))
+(check 'mapping-improper-list :type-error
+       (handler-case (maplist #'identity (list* 1 2 3)) (type-error () :type-error)))
+(check 'logeqv-left-to-right '(-1 1231 56) (list (logeqv) (logeqv 1231) (logeqv #b11011 #b10110 #b110101)))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

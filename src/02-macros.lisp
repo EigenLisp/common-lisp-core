@@ -569,3 +569,9 @@ at the head of BODY, around a TAGBODY of the rest, in a block named NIL."
     (if cell
         (setf (car cell) value)
         (%put symbol indicator value))))
+
+;;; LAMBDA is a macro as well as the head of a lambda expression (CLHS, LAMBDA):
+;;; (LAMBDA ...) is (FUNCTION (LAMBDA ...)).
+(defmacro lambda (lambda-list &body body)
+  "The function of LAMBDA-LIST and BODY: (FUNCTION (LAMBDA LAMBDA-LIST . BODY))."
+  `(function (lambda ,lambda-list ,@body)))

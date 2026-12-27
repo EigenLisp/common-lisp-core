@@ -15,7 +15,7 @@
   "A stream whose output goes to each of STREAMS."
   (dolist (stream streams)
     (unless (and (streamp stream) (output-stream-p stream))
-      (error 'type-error :datum stream :expected-type '(satisfies output-stream-p))))
+      (error 'type-error :datum stream :expected-type '(and stream (satisfies output-stream-p)))))
   (%make-stream :broadcast :direction :output :output streams
                            :element-type (if streams (stream-element-type (car (last streams))) t)))
 (defun broadcast-stream-streams (stream) (%structure-ref stream 14))
@@ -24,7 +24,7 @@
   "A stream that reads from each of STREAMS in turn."
   (dolist (stream streams)
     (unless (and (streamp stream) (input-stream-p stream))
-      (error 'type-error :datum stream :expected-type '(satisfies input-stream-p))))
+      (error 'type-error :datum stream :expected-type '(and stream (satisfies input-stream-p)))))
   (%make-stream :concatenated :direction :input :input streams
                               :element-type (if streams (stream-element-type (car streams)) t)))
 (defun concatenated-stream-streams (stream) (%structure-ref stream 13))
@@ -226,7 +226,7 @@ writes it to each of its streams."
   "Reads elements of STREAM into SEQUENCE from START to END; returns the index
 of the first element not read."
   (let ((stream (%input-stream stream))
-        (end (or end (length sequence)))
+        (end (%end sequence start end))
         (index start))
     (let ((binary (%byte-format (stream-element-type stream))))
       (loop (when (>= index end) (return index))
@@ -239,7 +239,7 @@ of the first element not read."
   "Writes the elements of SEQUENCE from START to END to STREAM; returns
 SEQUENCE."
   (let ((stream (%output-stream stream))
-        (elements (subseq sequence start end)))
+        (elements (subseq sequence start (%end sequence start end))))
     (multiple-value-bind (octets signed) (%byte-format (stream-element-type stream))
       (cond ((and (eql octets 1) (not signed) (eq (%stream-kind stream) :fd))
              (%write-all (%structure-ref stream 1) (coerce elements '(vector (unsigned-byte 8)))))
@@ -265,3 +265,51 @@ SEQUENCE."
                       ((eq position :end)
                        (funcall octet-position stream (* octets (file-length stream))))
                       (t (funcall octet-position stream (* octets position)))))))))
+
+;;; Stream designators and composite streams. The functions that take a stream
+;;; designator signal a TYPE-ERROR for any other object; the components of a
+;;; two-way stream are checked; a broadcast stream answers FILE-LENGTH and
+;;; FILE-POSITION from its last component, or with 0 when it has none (CLHS,
+;;; MAKE-BROADCAST-STREAM).
+
+(defun clear-input (&optional stream)
+  "Clears the pending input of the stream designated by STREAM; Core keeps none."
+  (%input-stream stream)
+  nil)
+(defun finish-output (&optional stream)
+  "Completes the output to the stream designated by STREAM, which Core writes at once."
+  (%output-stream stream)
+  nil)
+(defun force-output (&optional stream)
+  "Starts the output to the stream designated by STREAM, which Core writes at once."
+  (%output-stream stream)
+  nil)
+(defun clear-output (&optional stream)
+  "Discards the pending output to the stream designated by STREAM; Core keeps none."
+  (%output-stream stream)
+  nil)
+
+(defun make-two-way-stream (input output)
+  "A stream that reads from INPUT and writes to OUTPUT."
+  (unless (and (streamp input) (input-stream-p input))
+    (error 'type-error :datum input :expected-type '(and stream (satisfies input-stream-p))))
+  (unless (and (streamp output) (output-stream-p output))
+    (error 'type-error :datum output :expected-type '(and stream (satisfies output-stream-p))))
+  (%make-stream :two-way :direction :io :input input :output output))
+
+(let ((file-length (symbol-function 'file-length))
+      (file-position (symbol-function 'file-position)))
+  (fset 'file-length
+        (lambda (stream)
+          (if (and (streamp stream) (eq (%stream-kind stream) :broadcast))
+              (let ((last (car (last (%structure-ref stream 14)))))
+                (if last (file-length last) 0))
+              (funcall file-length stream))))
+  (fset 'file-position
+        (lambda (stream &optional (position nil position-p))
+          (if (and (streamp stream) (eq (%stream-kind stream) :broadcast))
+              (let ((last (car (last (%structure-ref stream 14)))))
+                (cond (last (if position-p (file-position last position) (file-position last)))
+                      (position-p nil)
+                      (t 0)))
+              (if position-p (funcall file-position stream position) (funcall file-position stream))))))

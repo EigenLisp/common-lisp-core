@@ -583,7 +583,8 @@ its arguments."
           (remhash record *%argument-precedence-orders*)))
     (when method-combination (%set-generic-function-combination name method-combination))
     (let ((function (%fdefinition name)))
-      (when documentation (setf (documentation function t) documentation))
+      ;; Found under the name, as DOCUMENTATION of NAME and FUNCTION finds it.
+      (when documentation (setf (documentation name 'function) documentation))
       function)))
 
 (defvar *%standard-functions-become-generic* t
@@ -1378,13 +1379,13 @@ their SETF expanders unless a slot is read-only."
                                            (t (list (cdr option)))))
                                    constructor-options)))
          (copier-option (%structure-option options :copier))
+         ;; (:COPIER) and (:PREDICATE) without an argument name the defaults
+         ;; (CLHS, DEFSTRUCT).
          (copier (cond ((and (consp copier-option) (cdr copier-option)) (second copier-option))
-                       ((and (consp copier-option) (null (cdr copier-option))) nil)
                        (t (intern (concatenate 'string "COPY-" string-name)))))
          (predicate-option (%structure-option options :predicate))
          (predicate (cond ((and type (not named)) nil)
                           ((and (consp predicate-option) (cdr predicate-option)) (second predicate-option))
-                          ((and (consp predicate-option) (null (cdr predicate-option))) nil)
                           (t (intern (concatenate 'string string-name "-P")))))
          (print-function (%structure-option options :print-function))
          (print-object (%structure-option options :print-object))

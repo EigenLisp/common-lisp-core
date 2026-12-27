@@ -41,6 +41,8 @@ stores it as the function of NAME when NAME is not NIL."
         (t t)))
 
 (defun special-operator-p (symbol)
+  "Whether SYMBOL names a special operator; a TYPE-ERROR for any other object."
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
   (and (member symbol '(block catch eval-when flet function go if labels let let* load-time-value
                         locally macrolet multiple-value-call multiple-value-prog1 progn progv quote
                         return-from setq symbol-macrolet tagbody the throw unwind-protect))

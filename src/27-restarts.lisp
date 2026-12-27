@@ -249,7 +249,11 @@ unless it is muffled, reports it on *ERROR-OUTPUT*."
        (loop (let ((,value ,keyplace))
                (,(if typecase 'typecase 'case) ,value
                 ,@(mapcar (lambda (clause)
-                            (list (car clause) (list 'return-from block (cons 'progn (cdr clause)))))
+                            ;; In CCASE, T and OTHERWISE are keys like the others.
+                            (list (if (and (not typecase) (car clause) (atom (car clause)))
+                                      (list (car clause))
+                                      (car clause))
+                                  (list 'return-from block (cons 'progn (cdr clause)))))
                           clauses)
                 (t (restart-case (error 'simple-type-error :datum ,value :expected-type ',expected-type
                                                           :format-control "The value ~S of ~S is not of type ~S."
@@ -272,3 +276,48 @@ continued by storing a new value in KEYPLACE."
   "As TYPECASE, but when no clause matches, signals a type error that can be
 continued by storing a new value in KEYPLACE."
   (%ccase-expansion keyplace clauses (cons 'or (mapcar #'car clauses)) t))
+
+;;; Correctable package errors (CLHS 11.1.1.2.5). MAKE-PACKAGE of a name in use,
+;;; EXPORT of a symbol that is not accessible, and IMPORT of a symbol whose name
+;;; is that of another accessible symbol signal a PACKAGE-ERROR with a
+;;; CONTINUE restart.
+
+(define-condition %simple-package-error (simple-condition package-error) ())
+
+(defun %package-error (package control &rest arguments)
+  "Signals a correctable PACKAGE-ERROR about PACKAGE; returns when continued."
+  (restart-case (error '%simple-package-error :package package :format-control control
+                                              :format-arguments arguments)
+    (continue () :report "Continue, as described in the report." nil)))
+
+(let ((make-package (symbol-function 'make-package))
+      (export (symbol-function 'export))
+      (import (symbol-function 'import)))
+  (fset 'make-package
+        (lambda (name &rest options)
+          (let ((existing (find-if #'find-package (cons name (getf options :nicknames)))))
+            (if existing
+                (progn (%package-error (string existing) "A package named ~A exists; continuing returns it."
+                                       (string existing))
+                       (find-package existing))
+                (apply make-package name options)))))
+  (fset 'export
+        (lambda (symbols &optional (package *package*))
+          (let ((package (%package package)))
+            (dolist (symbol (%symbols symbols))
+              (unless (multiple-value-bind (found status) (find-symbol (symbol-name symbol) package)
+                        (and status (eq found symbol)))
+                (%package-error package "~S is not accessible in ~A; continuing imports it."
+                                symbol (package-name package))
+                (funcall import symbol package)))
+            (funcall export symbols package))))
+  (fset 'import
+        (lambda (symbols &optional (package *package*))
+          (let ((package (%package package)))
+            (dolist (symbol (%symbols symbols))
+              (multiple-value-bind (found status) (find-symbol (symbol-name symbol) package)
+                (when (and status (not (eq found symbol)))
+                  (%package-error package "Importing ~S conflicts with ~S in ~A; continuing does not import it."
+                                  symbol found (package-name package))
+                  (setq symbols (remove symbol (%symbols symbols))))))
+            (funcall import symbols package)))))

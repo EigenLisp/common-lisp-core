@@ -480,7 +480,7 @@ packages, with what they name."
     (when documentation (format stream "  Documentation: ~A~%" documentation))))
 
 (defmethod describe-object ((object standard-object) stream)
-  (format stream "~&~S is an instance of ~S.~%" object (class-name (class-of object)))
+  (format stream "~&~S is an instance of ~S.~%" object (%class-name (class-of object)))
   (dolist (slot (mapcar #'%slot-name (%class-slots (class-of object))))
     (format stream "  ~S: ~:[unbound~;~:*~S~]~%" slot
             (if (slot-boundp object slot) (list (slot-value object slot)) nil))))

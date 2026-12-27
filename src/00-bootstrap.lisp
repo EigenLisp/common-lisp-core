@@ -166,12 +166,13 @@
   (let ((value (gensym)))
     `(let ((,value ,key))
        (cond ,@(mapcar (lambda (clause)
+                         ;; A clause without forms gives NIL.
                          (if (if (eq (car clause) t) t (eq (car clause) 'otherwise))
-                             `(t ,@(cdr clause))
+                             `(t nil ,@(cdr clause))
                              `((%member-eql ,value ',(if (listp (car clause))
                                                           (car clause)
                                                           (list (car clause))))
-                               ,@(cdr clause))))
+                               nil ,@(cdr clause))))
                        clauses)))))
 
 ;;; Equality and lists.

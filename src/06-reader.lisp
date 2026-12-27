@@ -842,13 +842,34 @@ not read."
       (values object (+ start (- (cdr *reader-source*) (length *reader-pushback*)))))))
 
 (defun parse-integer (string &key (start 0) end (radix 10) junk-allowed)
-  (let* ((text (string-trim (list (code-char 32) (code-char 9) (code-char 10)) (subseq string start end)))
-         (sign (if (and (> (length text) 0) (char= (char text 0) #\-)) -1 1))
-         (digits (if (and (> (length text) 0) (member (char text 0) '(#\+ #\-))) (subseq text 1) text))
-         (weights (and (> (length digits) 0) (%digit-list digits 0 (length digits) radix))))
-    (cond (weights (values (* sign (%digits-value weights radix)) (or end (length string))))
-          (junk-allowed (values nil start))
-          (t (error "Not an integer:" string)))))
+  "The integer in RADIX that STRING holds from START to END, between optional
+whitespace, and the index where parsing stopped; a PARSE-ERROR for anything
+else, unless JUNK-ALLOWED, which stops at the first character that is not part
+of the integer and gives NIL for none (CLHS, PARSE-INTEGER)."
+  (let* ((end (or end (length string)))
+         (index start)
+         (sign 1)
+         (value 0)
+         (digits 0))
+    (flet ((whitespacep (character)
+             (member (char-code character) '(32 9 10 12 13)))
+           (failure ()
+             (error '%simple-parse-error :format-control "Not an integer: ~S"
+                                         :format-arguments (list (subseq string start end)))))
+      (loop (when (or (>= index end) (not (whitespacep (char string index)))) (return))
+            (setq index (+ index 1)))
+      (when (and (< index end) (member (char string index) '(#\+ #\-)))
+        (when (char= (char string index) #\-) (setq sign -1))
+        (setq index (+ index 1)))
+      (loop (when (>= index end) (return))
+            (let ((weight (digit-char-p (char string index) radix)))
+              (unless weight (return))
+              (setq value (+ (* value radix) weight) digits (+ digits 1) index (+ index 1))))
+      (cond (junk-allowed (values (if (> digits 0) (* sign value) nil) index))
+            (t (loop (when (or (>= index end) (not (whitespacep (char string index)))) (return))
+                     (setq index (+ index 1)))
+               (when (or (= digits 0) (< index end)) (failure))
+               (values (* sign value) index))))))
 
 ;;; The reader of Core takes over: the symbols of the seed are given packages,
 ;;; keywords are made from them, and every form read from now on is read by

@@ -38,6 +38,8 @@
     (%structure-set class 9 nil)
     class))
 (defun %class-p (object) (eq (%structure-type object) 'class))
+;; The name of CLASS, for Core's own use: CLASS-NAME becomes a standard
+;; generic function in 29-objects.lisp (plan decision 2.15).
 (defun %class-name (class) (%structure-ref class 0))
 (defun class-name (class) (%structure-ref class 0))
 (defun (setf class-name) (new-name class)
@@ -102,7 +104,7 @@ STANDARD-CLASS."
       (when (null classes) (return (nreverse result)))
       (let ((candidates (remove-if (lambda (c) (find c constraints :key #'cadr)) classes)))
         (when (null candidates)
-          (error "Inconsistent class precedence for" (class-name class)))
+          (error "Inconsistent class precedence for" (%class-name class)))
         (let ((chosen (if (null (cdr candidates))
                           (car candidates)
                           (or (dolist (c result nil)
@@ -223,8 +225,8 @@ advances its version, so that its instances are updated on their next access."
 
 (%define-built-in-class 't nil)
 (dolist (entry '((standard-object t) (structure-object t) (function t) (character t) (symbol t)
-                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class t) (readtable t)
-                 (generic-function function) (standard-generic-function generic-function) (method t) (method-combination t)
+                 (sequence t) (number t) (hash-table t) (package t) (stream t) (class standard-object) (readtable t)
+                 (generic-function function) (standard-generic-function generic-function) (method standard-object) (method-combination t)
                  (standard-method method) (pathname t) (logical-pathname pathname) (random-state t) (restart t)
                  (built-in-class class) (standard-class class) (structure-class class)
                  (file-stream stream) (string-stream stream) (two-way-stream stream) (synonym-stream stream)
@@ -287,12 +289,12 @@ advances its version, so that its instances are updated on their next access."
   (let ((position (position name (%class-slots (%instance-class instance)) :key #'%slot-name)))
     (if position
         (+ position (%class-offset (%instance-class instance)))
-        (error "No slot named" (list name 'in (class-name (%instance-class instance)))))))
+        (error "No slot named" (list name 'in (%class-name (%instance-class instance)))))))
 
 (defun slot-value (instance name)
   (let ((value (%object-ref instance (%slot-index instance name))))
     (if (eq value (%unbound))
-        (error "The slot is unbound:" (list name 'in (class-name (%instance-class instance))))
+        (error "The slot is unbound:" (list name 'in (%class-name (%instance-class instance))))
         value)))
 (defun %set-slot-value (instance name value) (%object-set instance (%slot-index instance name) value) value)
 (%set-setf-expander 'slot-value
@@ -305,7 +307,11 @@ advances its version, so that its instances are updated on their next access."
            (assoc name (%class-shared (%instance-class instance))))
        t))
 
-(defun allocate-instance (class &rest initargs)
+;;; ALLOCATE-INSTANCE and MAKE-INSTANCE become standard generic functions in
+;;; 29-objects.lisp (plan decision 2.15); Core calls %ALLOCATE-INSTANCE and
+;;; %MAKE-INSTANCE itself, without dispatch.
+(defun allocate-instance (class &rest initargs) (apply #'%allocate-instance class initargs))
+(defun %allocate-instance (class &rest initargs)
   "A new instance of CLASS whose slots are unbound."
   (let* ((offset (%class-offset class))
          (size (+ (length (%class-slots class)) offset))
@@ -447,7 +453,7 @@ as upgraded, and its dimensions, or for the vector types its size."
          (cond ((eq high '*) t) ((consp high) (< number (car high))) (t (<= number high))))))
 
 (defun type-of (object)
-  (let ((name (class-name (class-of object))))
+  (let ((name (%class-name (class-of object))))
     (case name
       ;; An integer is of the most specific of the standard integer types
       ;; that hold it, as in other implementations.
@@ -490,14 +496,17 @@ determined only when both name classes, or TYPE-2 is T."
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
        (cond ,@(mapcar (lambda (clause)
+                         ;; A clause without forms gives NIL.
                          (if (member (car clause) '(t otherwise))
-                             `(t ,@(cdr clause))
-                             `((typep ,value ',(car clause)) ,@(cdr clause))))
+                             `(t nil ,@(cdr clause))
+                             `((typep ,value ',(car clause)) nil ,@(cdr clause))))
                        clauses)))))
 (defmacro etypecase (key &rest clauses)
+  "As TYPECASE, but when no clause matches, signals a TYPE-ERROR (CLHS, ETYPECASE)."
   (let ((value (gensym "KEY")))
     `(let ((,value ,key))
-       (typecase ,value ,@clauses (t (error "No ETYPECASE clause matches" ,value))))))
+       (typecase ,value ,@clauses
+         (t (error 'type-error :datum ,value :expected-type '(or ,@(mapcar #'car clauses))))))))
 
 ;;; Generic functions
 
@@ -1020,12 +1029,13 @@ expansion is evaluated."
       (when (eq (getf result (car tail) '%none) '%none)
         (setq result (append result (list (car tail) (funcall (cadr tail)))))))))
 
-(defun make-instance (class &rest initargs)
+(defun make-instance (class &rest initargs) (apply #'%make-instance class initargs))
+(defun %make-instance (class &rest initargs)
   "Makes and initializes an instance of CLASS, a class or its name."
   (let ((class (if (symbolp class) (find-class class) class)))
-    (when (%built-in-class-p class) (error "Cannot make an instance of the built-in class" (class-name class)))
+    (when (%built-in-class-p class) (error "Cannot make an instance of the built-in class" (%class-name class)))
     (let ((initargs (%defaulted-initargs class initargs)))
-      (let ((instance (allocate-instance class)))
+      (let ((instance (%allocate-instance class)))
         (apply #'initialize-instance instance initargs)
         instance))))
 
@@ -1055,7 +1065,7 @@ expansion is evaluated."
   (when *print-readably* (error 'print-not-readable :object object))
   (let ((stream (%output-stream stream)))
     (write-string "#<" stream)
-    (when type (let ((*print-escape* t)) (prin1 (class-name (class-of object)) stream)))
+    (when type (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream)))
     (when (and type function) (write-char #\Space stream))
     (when function (funcall function))
     (write-string ">" stream)
@@ -1192,7 +1202,7 @@ compared directly, without TYPEP, on this path of every accessor."
 
 (defmethod print-object ((object structure-object) stream)
   (write-string "#S(" stream)
-  (prin1 (class-name (class-of object)) stream)
+  (prin1 (%class-name (class-of object)) stream)
   (let ((index 1))
     (dolist (slot (%class-slots (class-of object)))
       (write-char #\Space stream)

@@ -31,10 +31,10 @@
 (defmethod print-object ((condition condition) stream)
   (if *print-escape*
       (print-unreadable-object (condition stream :type t))
-      (let ((class (find-if (lambda (c) (get (class-name c) '%report))
+      (let ((class (find-if (lambda (c) (get (%class-name c) '%report))
                             (class-precedence-list (class-of condition)))))
         (if class
-            (funcall (get (class-name class) '%report) condition stream)
+            (funcall (get (%class-name class) '%report) condition stream)
             (print-unreadable-object (condition stream :type t))))))
 
 (define-condition warning (condition) ())
@@ -73,6 +73,7 @@
   (error 'simple-program-error :format-control "~A~{ ~S~}" :format-arguments (list message objects)))
 (define-condition control-error (error) ())
 (define-condition parse-error (error) ())
+(define-condition %simple-parse-error (simple-condition parse-error) ())
 (define-condition storage-condition (serious-condition) ())
 
 (define-condition cell-error (error) ((name :initarg :name :reader cell-error-name)))
@@ -102,7 +103,7 @@
 (define-condition reader-error (parse-error stream-error) ())
 (define-condition file-error (error) ((pathname :initarg :pathname :reader file-error-pathname)))
 
-(defun make-condition (type &rest initargs) (apply #'make-instance type initargs))
+(defun make-condition (type &rest initargs) (apply #'%make-instance type initargs))
 
 ;;; The condition designated by DATUM and ARGUMENTS, with DEFAULT-TYPE for a
 ;;; format control.

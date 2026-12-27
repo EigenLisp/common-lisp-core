@@ -44,6 +44,8 @@
   "The accumulators: lists (VARIABLE KIND TAIL FLAG), TAIL and FLAG being
 hidden variables for collection and for MAXIMIZE and MINIMIZE.")
 (defvar *%loop-default-accumulator* nil "The accumulator without INTO, or NIL.")
+(defvar *%loop-variables* nil "The variables that the clauses of the loop bind.")
+(defvar *%loop-terminators* nil "Whether the loop has an ALWAYS, NEVER or THEREIS clause.")
 
 (defmacro loop-finish ()
   "Ends the innermost extended LOOP normally, through its epilogue."
@@ -80,6 +82,14 @@ hidden variables for collection and for MAXIMIZE and MINIMIZE.")
         ((symbolp pattern) (list pattern))
         (t (append (%loop-pattern-variables (car pattern)) (%loop-pattern-variables (cdr pattern))))))
 
+(defun %loop-note-variables (variables)
+  "Records VARIABLES as bound by the loop; a variable bound twice is an error
+(CLHS 6.1.1.7)."
+  (dolist (variable variables)
+    (when (member variable *%loop-variables*)
+      (%loop-error "LOOP: the variable ~S is bound twice" variable))
+    (push variable *%loop-variables*)))
+
 (defun %loop-destructure (pattern value)
   "A form that assigns VALUE to the destructuring PATTERN."
   (cond ((null pattern) nil)
@@ -96,6 +106,17 @@ numeric types, NIL otherwise."
         ((and (consp type) (member (car type) '(integer mod unsigned-byte signed-byte))) 0)
         ((member type '(float double-float single-float short-float long-float)) 0.0)
         (t nil)))
+
+(defun %loop-typed-variables (pattern type)
+  "Bindings of the variables of the destructuring PATTERN to the initial values
+of their types, which TYPE, a type or a tree of types, gives."
+  (cond ((null pattern) nil)
+        ((symbolp pattern) (list (list pattern (%loop-type-initial-value type))))
+        ((consp type)
+         (append (%loop-typed-variables (car pattern) (car type))
+                 (%loop-typed-variables (cdr pattern) (cdr type))))
+        (t (append (%loop-typed-variables (car pattern) type)
+                   (%loop-typed-variables (cdr pattern) type)))))
 
 (defun %loop-parse-type ()
   "Pops and returns the type of a variable, when one follows: OF-TYPE and a
@@ -130,41 +151,51 @@ follows it."
 
 (defun %loop-for-arithmetic (variable type first-preposition)
   "The FOR clause of VARIABLE that steps through numbers; a VARIABLE of NIL is
-an unnamed variable (CLHS 6.1.2.1.1)."
+an unnamed variable (CLHS 6.1.2.1.1). The forms of FROM, TO and BY are
+evaluated in the order in which they are written."
+  (declare (ignore type))
   (when (null variable) (setq variable (gensym "FOR")))
-  (let ((from nil) (limit nil) (limit-kind nil) (by 1) (direction nil) (preposition first-preposition)
-        (from-variable variable) (limit-variable (gensym "LIMIT")) (by-variable (gensym "BY"))
+  (let ((from-p nil) (by-p nil) (limit-kind nil) (direction nil) (preposition first-preposition)
+        (limit-variable (gensym "LIMIT")) (by-variable (gensym "BY"))
         (bindings nil))
     (loop
       (let ((name (symbol-name preposition)))
         (cond ((member name '("FROM" "UPFROM" "DOWNFROM") :test #'string=)
-               (setq from (%loop-pop))
+               (push (list variable (%loop-pop)) bindings)
+               (setq from-p t)
                (cond ((string= name "UPFROM") (setq direction :up))
                      ((string= name "DOWNFROM") (setq direction :down))))
               ((member name '("TO" "UPTO" "BELOW" "DOWNTO" "ABOVE") :test #'string=)
-               (setq limit (%loop-pop))
+               (push (list limit-variable (%loop-pop)) bindings)
                (setq limit-kind name)
                (cond ((member name '("UPTO" "BELOW") :test #'string=) (setq direction (or direction :up)))
                      ((member name '("DOWNTO" "ABOVE") :test #'string=) (setq direction :down))))
-              ((string= name "BY") (setq by (%loop-pop)))))
+              ((string= name "BY")
+               (push (list by-variable (%loop-pop)) bindings)
+               (setq by-p t))))
       (if (and *%loop-tokens*
                (%loop-keyword-p (%loop-peek) "FROM" "UPFROM" "DOWNFROM" "TO" "UPTO" "BELOW" "DOWNTO" "ABOVE" "BY"))
           (setq preposition (%loop-pop))
           (return)))
     (setq direction (or direction :up))
-    (push (list from-variable (or from (if (eq direction :up) 0 (%loop-error "LOOP: no FROM for DOWNTO")))) bindings)
-    (when limit (push (list limit-variable limit) bindings))
-    (push (list by-variable by) bindings)
-    (let ((test (and limit
+    (setq bindings (nreverse bindings))
+    (unless from-p
+      (if (eq direction :up)
+          (push (list variable 0) bindings)
+          (%loop-error "LOOP: no FROM for DOWNTO")))
+    (unless by-p (setq bindings (append bindings (list (list by-variable 1)))))
+    (let ((test (and limit-kind
                      (%loop-end-test
-                      (cond ((member limit-kind '("TO" "UPTO") :test #'string=) `(> ,variable ,limit-variable))
-                            ((string= limit-kind "BELOW") `(>= ,variable ,limit-variable))
-                            ((string= limit-kind "DOWNTO") `(< ,variable ,limit-variable))
-                            (t `(<= ,variable ,limit-variable)))))))
-      (list (nreverse bindings)
+                      (cond ((string= limit-kind "BELOW") `(>= ,variable ,limit-variable))
+                            ((string= limit-kind "ABOVE") `(<= ,variable ,limit-variable))
+                            ;; TO is inclusive in the direction of the iteration.
+                            ((eq direction :down) `(< ,variable ,limit-variable))
+                            (t `(> ,variable ,limit-variable)))))))
+      (list bindings
             nil nil test
             nil (list (list variable (if (eq direction :up) `(+ ,variable ,by-variable) `(- ,variable ,by-variable))))
             test))))
+
 
 (defun %loop-for-in (pattern on)
   "The FOR clause of PATTERN IN a list, or ON its tails when ON is true."
@@ -240,12 +271,20 @@ NIL, receives the other part."
 symbols of a package."
   (%loop-next-is "EACH" "THE")
   (let* ((kind (symbol-name (%loop-pop)))
-         (source (progn (unless (%loop-next-is "OF" "IN") (%loop-error "LOOP: OF or IN expected"))
-                        (%loop-pop))))
+         (symbols (member kind '("SYMBOL" "SYMBOLS" "PRESENT-SYMBOL" "PRESENT-SYMBOLS"
+                                 "EXTERNAL-SYMBOL" "EXTERNAL-SYMBOLS")
+                          :test #'string=))
+         ;; The package of the symbols is *PACKAGE* when none is given
+         ;; (CLHS 6.1.2.1.7).
+         (source (cond ((%loop-next-is "OF" "IN") (%loop-pop))
+                       (symbols '*package*)
+                       (t (%loop-error "LOOP: OF or IN expected")))))
     (cond ((member kind '("HASH-KEY" "HASH-KEYS" "HASH-VALUE" "HASH-VALUES") :test #'string=)
            (let* ((part (if (member kind '("HASH-KEY" "HASH-KEYS") :test #'string=) :key :value))
                   (other (when (%loop-next-is "USING")
-                           (let ((using (%loop-pop))) (second using)))))
+                           (let ((using (%loop-pop)))
+                             (%loop-note-variables (%loop-pattern-variables (second using)))
+                             (second using)))))
              (%loop-for-elements pattern (list `(%loop-hash-entries ,source) part other))))
           ((member kind '("SYMBOL" "SYMBOLS" "PRESENT-SYMBOL" "PRESENT-SYMBOLS"
                           "EXTERNAL-SYMBOL" "EXTERNAL-SYMBOLS")
@@ -263,6 +302,7 @@ its iteration."
          (type (%loop-parse-destructuring-type pattern))
          (preposition (%loop-pop)))
     (declare (ignore type))
+    (%loop-note-variables (%loop-pattern-variables pattern))
     (cond ((%loop-keyword-p preposition "FROM" "UPFROM" "DOWNFROM" "TO" "UPTO" "BELOW" "DOWNTO" "ABOVE" "BY")
            (%loop-for-arithmetic pattern type preposition))
           ((%loop-keyword-p preposition "IN") (%loop-for-in pattern nil))
@@ -317,30 +357,37 @@ than one."
     (loop
       (let* ((pattern (%loop-pop))
              (type (%loop-parse-destructuring-type pattern))
-             (value (if (%loop-next-is "=") (%loop-pop) (%loop-type-initial-value type))))
-        (if (symbolp pattern)
-            (push (list pattern value) bindings)
-            (let ((temporary (gensym "WITH")))
-              (push (list temporary value) bindings)
-              (dolist (v (%loop-pattern-variables pattern)) (push (list v nil) bindings))
-              (push (%loop-destructure pattern temporary) assignments))))
+             (form-p (%loop-next-is "="))
+             (value (if form-p (%loop-pop) (%loop-type-initial-value type))))
+        (%loop-note-variables (%loop-pattern-variables pattern))
+        (cond ((symbolp pattern) (push (list pattern value) bindings))
+              (form-p
+               (let ((temporary (gensym "WITH")))
+                 (push (list temporary value) bindings)
+                 (dolist (v (%loop-pattern-variables pattern)) (push (list v nil) bindings))
+                 (push (%loop-destructure pattern temporary) assignments)))
+              ;; Without a form, each variable of the pattern takes the
+              ;; initial value of its own type (CLHS 6.1.2.2).
+              (t (dolist (binding (%loop-typed-variables pattern type)) (push binding bindings)))))
       (unless (%loop-next-is "AND") (return)))
     (%loop-bind-group (if (cdr bindings) 'let 'let*) (nreverse bindings))
     (when assignments (push `(progn ,@(nreverse assignments)) *%loop-initially*))))
 
 ;;; Accumulation
 
-(defun %loop-accumulator (variable kind)
+(defun %loop-accumulator (variable kind &optional type)
   "The accumulator of VARIABLE, or of the default when VARIABLE is NIL, made
-for KIND (:LIST, :NUMBER or :EXTREME) when there is none."
+for KIND (:LIST, :NUMBER or :EXTREME) when there is none; a numeric one starts
+at 0 of its TYPE."
   (let ((existing (if variable
                       (assoc variable *%loop-accumulators*)
                       *%loop-default-accumulator*)))
     (or existing
         (let* ((name (or variable (gensym "ACCUMULATOR")))
                (accumulator (list name kind (gensym "TAIL") (gensym "FIRST"))))
+          (when variable (%loop-note-variables (list variable)))
           (push accumulator *%loop-accumulators*)
-          (%loop-bind name (if (eq kind :number) 0 nil))
+          (%loop-bind name (if (eq kind :number) (or (%loop-type-initial-value type) 0) nil))
           (%loop-bind (third accumulator) nil)
           (%loop-bind (fourth accumulator) t)
           (unless variable
@@ -357,8 +404,8 @@ for KIND (:LIST, :NUMBER or :EXTREME) when there is none."
                      ((member keyword '("MAXIMIZE" "MAXIMIZING" "MINIMIZE" "MINIMIZING") :test #'string=)
                       :extreme)
                      (t :number))))
-    (unless (eq kind :list) (%loop-parse-type))
-    (destructuring-bind (variable kind tail first) (%loop-accumulator into kind)
+    (destructuring-bind (variable kind tail first)
+        (%loop-accumulator into kind (unless (eq kind :list) (%loop-parse-type)))
       (declare (ignore kind))
       (let ((value (gensym "VALUE")))
         (cond ((member keyword '("COLLECT" "COLLECTING") :test #'string=)
@@ -411,18 +458,22 @@ for KIND (:LIST, :NUMBER or :EXTREME) when there is none."
           ((member name '("IF" "WHEN" "UNLESS") :test #'string=) (%loop-conditional name))
           (t (%loop-error "LOOP: ~A is not a selectable clause" name)))))
 
-(defun %loop-clauses-joined-by-and ()
-  "Parses a selectable clause and those joined to it by AND."
-  (let ((forms (list (%loop-selectable-clause))))
-    (loop (if (%loop-next-is "AND") (push (%loop-selectable-clause) forms) (return)))
+(defun %loop-clauses-joined-by-and (&optional it)
+  "Parses a selectable clause and those joined to it by AND. IT, the variable
+of the test of a conditional, is the value of the loop keyword IT in the first
+clause only; in the others IT is a variable (CLHS 6.1.6)."
+  (let ((forms (list (let ((*%loop-it* it)) (%loop-selectable-clause)))))
+    (loop (if (%loop-next-is "AND")
+              (push (let ((*%loop-it* nil)) (%loop-selectable-clause)) forms)
+              (return)))
     (nreverse forms)))
 
 (defun %loop-conditional (keyword)
   "Parses the conditional clause of KEYWORD (IF, WHEN or UNLESS), after it."
   (let* ((test (%loop-pop))
          (it (gensym "IT"))
-         (then (let ((*%loop-it* it)) (%loop-clauses-joined-by-and)))
-         (else (when (%loop-next-is "ELSE") (let ((*%loop-it* it)) (%loop-clauses-joined-by-and)))))
+         (then (%loop-clauses-joined-by-and it))
+         (else (when (%loop-next-is "ELSE") (%loop-clauses-joined-by-and it))))
     (%loop-next-is "END")
     `(let ((,it ,(if (string= keyword "UNLESS") `(not ,test) test)))
        (if ,it (progn ,@then) (progn ,@else)))))
@@ -442,13 +493,13 @@ for KIND (:LIST, :NUMBER or :EXTREME) when there is none."
            (setq *%loop-finally* (append (reverse (%loop-compound-forms)) *%loop-finally*)))
           ((string= name "WHILE") (%loop-pop) (push `(unless ,(%loop-pop) (go %loop-epilogue)) *%loop-body*))
           ((string= name "UNTIL") (%loop-pop) (push `(when ,(%loop-pop) (go %loop-epilogue)) *%loop-body*))
-          ((string= name "ALWAYS") (%loop-pop)
+          ((string= name "ALWAYS") (%loop-pop) (setq *%loop-terminators* t)
            (push `(unless ,(%loop-pop) (return-from ,*%loop-name* nil)) *%loop-body*)
            (setq *%loop-result* (or *%loop-result* t)))
-          ((string= name "NEVER") (%loop-pop)
+          ((string= name "NEVER") (%loop-pop) (setq *%loop-terminators* t)
            (push `(when ,(%loop-pop) (return-from ,*%loop-name* nil)) *%loop-body*)
            (setq *%loop-result* (or *%loop-result* t)))
-          ((string= name "THEREIS") (%loop-pop)
+          ((string= name "THEREIS") (%loop-pop) (setq *%loop-terminators* t)
            (let ((value (gensym "VALUE")))
              (push `(let ((,value ,(%loop-pop))) (when ,value (return-from ,*%loop-name* ,value)))
                    *%loop-body*)))
@@ -465,9 +516,13 @@ for KIND (:LIST, :NUMBER or :EXTREME) when there is none."
   (let ((*%loop-tokens* tokens) (*%loop-name* nil) (*%loop-bindings* nil) (*%loop-initially* nil)
         (*%loop-finally* nil) (*%loop-first* nil) (*%loop-step* nil) (*%loop-body* nil)
         (*%loop-result* nil) (*%loop-accumulators* nil) (*%loop-default-accumulator* nil)
-        (*%loop-it* nil) (next (gensym "NEXT")))
+        (*%loop-it* nil) (*%loop-variables* nil) (*%loop-terminators* nil) (next (gensym "NEXT")))
     (when (%loop-next-is "NAMED") (setq *%loop-name* (%loop-pop)))
     (loop (if *%loop-tokens* (%loop-clause) (return)))
+    ;; ALWAYS, NEVER and THEREIS give the loop its result, as an accumulation
+    ;; without INTO does (CLHS 6.1.4).
+    (when (and *%loop-terminators* *%loop-default-accumulator*)
+      (%loop-error "LOOP: ALWAYS, NEVER or THEREIS with an accumulation without INTO"))
     `(block ,*%loop-name*
        ,(%loop-nest-bindings
          (reverse *%loop-bindings*)

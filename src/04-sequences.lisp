@@ -128,7 +128,9 @@
   (if (null list) tail (revappend (cdr list) (cons (car list) tail))))
 (defun nreconc (list tail) (revappend list tail))
 (defun nconc (&rest lists)
+  ;; The last argument may be any object (CLHS, NCONC).
   (cond ((null lists) nil)
+        ((null (cdr lists)) (car lists))
         ((null (car lists)) (apply #'nconc (cdr lists)))
         (t (let ((rest (apply #'nconc (cdr lists))))
              (setf (cdr (last (car lists))) rest)
@@ -176,7 +178,12 @@
 (defun %cars (lists) (if (null lists) nil (cons (car (car lists)) (%cars (cdr lists)))))
 (defun %cdrs (lists) (if (null lists) nil (cons (cdr (car lists)) (%cdrs (cdr lists)))))
 (defun %any-empty (lists)
-  (cond ((null lists) nil) ((atom (car lists)) t) (t (%any-empty (cdr lists)))))
+  ;; The lists must be proper lists (CLHS, MAPCAR): a tail that is neither a
+  ;; cons nor NIL signals a TYPE-ERROR.
+  (cond ((null lists) nil)
+        ((null (car lists)) t)
+        ((atom (car lists)) (error 'type-error :datum (car lists) :expected-type 'list))
+        (t (%any-empty (cdr lists)))))
 
 (defun mapcar (function list &rest lists)
   (let ((lists (cons list lists)) (result nil))
@@ -777,7 +784,7 @@ TYPESPEC (CLHS, UPGRADED-ARRAY-ELEMENT-TYPE)."
   "The kind of sequence that the type specifier TYPE denotes, :LIST, :CONS,
 :NULL, :VECTOR, :STRING or :OCTETS, or NIL when it denotes none; and its size,
 or NIL."
-  (let* ((type (%expand-type type))
+  (let* ((type (%expand-type (if (and (fboundp '%class-p) (%class-p type)) (%class-name type) type)))
          (name (if (consp type) (car type) type))
          (arguments (if (consp type) (cdr type) nil)))
     (case name
@@ -903,7 +910,7 @@ kind. Of a vector, only the elements from START to END are read."
   "OBJECT converted to RESULT-TYPE: a sequence type, CHARACTER, a float type,
 COMPLEX, FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
   (let* ((type-argument result-type)
-         (result-type (if (and (fboundp '%class-p) (%class-p result-type)) (class-name result-type) result-type))
+         (result-type (if (and (fboundp '%class-p) (%class-p result-type)) (%class-name result-type) result-type))
          (type (%expand-type result-type))
          (name (if (consp type) (car type) type)))
     (cond ((eq name t) object)

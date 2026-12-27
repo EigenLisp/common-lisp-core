@@ -97,14 +97,14 @@ same."
 (defmethod make-load-form ((object t) &optional environment)
   (error "The object ~S cannot be written to a compiled file." object))
 (defmethod make-load-form ((object class) &optional environment)
-  `(find-class ',(class-name object)))
+  `(find-class ',(%class-name object)))
 
 (defun make-load-form-saving-slots (object &key slot-names environment)
   "Forms that make an instance of the class of OBJECT and set its slots named
 by SLOT-NAMES, by default all, to their values in OBJECT."
   (let* ((class (class-of object))
          (names (or slot-names (mapcar #'%slot-name (%class-slots class)))))
-    (values `(allocate-instance (find-class ',(class-name class)))
+    (values `(allocate-instance (find-class ',(%class-name class)))
             `(progn ,@(mapcan (lambda (name)
                                 (if (slot-boundp object name)
                                     (list `(setf (slot-value ',object ',name) ',(slot-value object name)))

@@ -435,6 +435,18 @@ right, names."
         (setf (char string i) (if in-word (char-downcase c) (char-upcase c)))
         (setq in-word (alphanumericp c))))))
 
+;;; The copying case functions take :START and :END and change only that range
+;;; of a fresh copy (CLHS, STRING-UPCASE).
+(defun string-upcase (designator &key (start 0) end)
+  "A copy of the string DESIGNATOR with its characters from START to END in upper case."
+  (nstring-upcase (copy-seq (string designator)) :start start :end end))
+(defun string-downcase (designator &key (start 0) end)
+  "A copy of the string DESIGNATOR with its characters from START to END in lower case."
+  (nstring-downcase (copy-seq (string designator)) :start start :end end))
+(defun string-capitalize (designator &key (start 0) end)
+  "A copy of the string DESIGNATOR with each word from START to END capitalized."
+  (nstring-capitalize (copy-seq (string designator)) :start start :end end))
+
 (defun char-not-equal (character &rest characters)
   "Whether no two of the characters are equal, case ignored."
   (let ((all (mapcar #'char-upcase (cons character characters))))

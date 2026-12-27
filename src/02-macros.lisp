@@ -302,9 +302,16 @@ is bound."
   `(progn ,first (prog1 ,second ,@body)))
 
 (defmacro ecase (key &rest clauses)
-  (let ((value (gensym "KEY")))
+  "As CASE, but T and OTHERWISE are keys like the others, and when no clause
+matches, signals a TYPE-ERROR (CLHS, ECASE)."
+  (let ((value (gensym "KEY"))
+        (keys (mapcan (lambda (clause) (if (listp (car clause)) (copy-list (car clause)) (list (car clause))))
+                      clauses)))
     `(let ((,value ,key))
-       (case ,value ,@clauses (t (error "No ECASE clause matches" ,value))))))
+       (case ,value
+         ,@(mapcar (lambda (clause) (cons (if (listp (car clause)) (car clause) (list (car clause))) (cdr clause)))
+                   clauses)
+         (t (error 'type-error :datum ,value :expected-type '(member ,@keys)))))))
 
 (defmacro psetq (&rest pairs)
   "Assigns each variable of PAIRS its value, all values computed first."
@@ -356,7 +363,8 @@ is bound."
   (let ((rest (gensym "REST"))
         (parsed (%parse-body body nil)))
     `(do ((,rest ,list (cdr ,rest)))
-         ((null ,rest) (let ((,variable nil)) ,variable ,result))
+         ;; The declarations of the body also apply to RESULT (CLHS, DOLIST).
+         ((null ,rest) (let ((,variable nil)) ,@(first parsed) ,variable ,result))
        (let ((,variable (car ,rest)))
          ,@(first parsed)
          (tagbody ,@(third parsed))))))
@@ -365,11 +373,13 @@ is bound."
   "Evaluates BODY with VARIABLE bound to each integer from 0 below COUNT."
   (let ((limit (gensym "LIMIT"))
         (parsed (%parse-body body nil)))
-    `(let ((,limit ,count))
-       (do ((,variable 0 (+ ,variable 1)))
-           ((>= ,variable ,limit) ,result)
-         ,@(first parsed)
-         (tagbody ,@(third parsed))))))
+    ;; The implicit block named NIL surrounds COUNT too (CLHS, DOTIMES).
+    `(block nil
+       (let ((,limit ,count))
+         (do ((,variable 0 (+ ,variable 1)))
+             ((>= ,variable ,limit) ,result)
+           ,@(first parsed)
+           (tagbody ,@(third parsed)))))))
 
 (defmacro loop (&body body)
   "The simple LOOP: evaluates BODY repeatedly, in a block named NIL."

@@ -63,7 +63,11 @@
       (%fold-integers #'%fixnum-xor 0 integers)))
 (defun lognot (integer)
   (if (fixnump integer) (%fixnum-sub -1 integer) (- -1 (%check-integer integer))))
-(defun logeqv (&rest integers) (lognot (apply #'logxor integers)))
+(defun logeqv (&rest integers)
+  "The bitwise equivalence of INTEGERS, taken left to right; -1 for none."
+  (let ((result -1))
+    (dolist (integer integers result)
+      (setq result (lognot (logxor result integer))))))
 (defun lognand (a b)
   (if (and (fixnump a) (fixnump b)) (%fixnum-sub -1 (%fixnum-logand a b)) (lognot (logand a b))))
 (defun lognor (a b)

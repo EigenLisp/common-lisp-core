@@ -339,6 +339,34 @@ symbol macro among them is a place; returns the first value."
             (list 'values-list (list* 'list setters))
             (list* 'values getters))))
 
+;;; SETF of THE and of APPLY (CLHS 5.1.2.6, 5.1.2.5).
+
+(define-setf-expander the (type place &environment environment)
+  (multiple-value-bind (temporaries values stores setter getter) (get-setf-expansion place environment)
+    (values temporaries values stores
+            `(let ,(mapcar (lambda (store) `(,store (the ,type ,store))) (list (car stores))) ,setter)
+            `(the ,type ,getter))))
+
+(defun %apply-setf (name value &rest arguments)
+  "Stores VALUE in the place (APPLY #'NAME ARGUMENTS...), whose last argument
+is a list of further arguments: for AREF, BIT and SBIT, and for a function
+with a setf function."
+  (let ((arguments (apply #'list* arguments)))
+    (case name
+      ((aref) (apply #'%set-aref (append arguments (list value))))
+      ((bit sbit) (apply #'%set-bit (append arguments (list value))))
+      (t (apply (fdefinition (list 'setf name)) value arguments)))
+    value))
+
+(define-setf-expander apply (function &rest arguments)
+  (unless (and (consp function) (eq (car function) 'function) (symbolp (cadr function)))
+    (error "SETF of APPLY requires a function named by (FUNCTION NAME): ~S" function))
+  (let ((temporaries (mapcar (lambda (argument) (declare (ignore argument)) (gensym "ARGUMENT")) arguments))
+        (store (gensym "NEW")))
+    (values temporaries arguments (list store)
+            `(%apply-setf ',(cadr function) ,store ,@temporaries)
+            `(apply ,function ,@temporaries))))
+
 ;;; SETF of GETF (CLHS GETF).
 
 (defun %putf (plist indicator value)

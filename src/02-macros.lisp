@@ -16,7 +16,14 @@
 (defun %spread (arguments)
   (if (null (cdr arguments)) (car arguments) (cons (car arguments) (%spread (cdr arguments)))))
 (defun %function (designator)
-  (if (symbolp designator) (%object-ref designator 2) designator))
+  "The function that DESIGNATOR, a function or a symbol, designates: an
+UNDEFINED-FUNCTION error for a symbol without a global function, a TYPE-ERROR
+for any other object."
+  (cond ((functionp designator) designator)
+        ((symbolp designator)
+         (let ((function (%object-ref designator 2)))
+           (if (functionp function) function (error 'undefined-function :name designator))))
+        (t (error 'type-error :datum designator :expected-type '(or function symbol)))))
 (defun apply (function argument &rest arguments)
   (%apply-list (%function function) (%spread (cons argument arguments))))
 (defun funcall (function &rest arguments)
@@ -100,12 +107,16 @@
   (%program-error "The list does not match the lambda list:" (list whole lambda-list)))
 
 ;;; Returns the bindings, for LET*, that destructure the value of the variable
-;;; WHOLE by LAMBDA-LIST, a destructuring lambda list without &WHOLE and
-;;; &ENVIRONMENT.
+;;; WHOLE by LAMBDA-LIST, a destructuring lambda list without &ENVIRONMENT.
 (defun %destructuring-bindings (lambda-list whole)
-  (let ((rest (gensym "REST")))
-    (cons (list rest whole)
-          (%destructure-items lambda-list rest whole lambda-list :required))))
+  ;; &WHOLE, first in a destructuring lambda list, at any level, binds its
+  ;; pattern to the whole list (CLHS 3.4.5).
+  (if (and (consp lambda-list) (eq (car lambda-list) '&whole))
+      (append (%destructure-pattern (cadr lambda-list) whole)
+              (%destructuring-bindings (cddr lambda-list) whole))
+      (let ((rest (gensym "REST")))
+        (cons (list rest whole)
+              (%destructure-items lambda-list rest whole lambda-list :required)))))
 
 ;;; Binds PATTERN, a variable or a nested lambda list, to the value of FORM.
 (defun %destructure-pattern (pattern form)
@@ -125,8 +136,9 @@
          (case (car items)
            ((&optional) (%destructure-items (cdr items) rest whole lambda-list :optional))
            ((&rest &body)
-            (cons (list (cadr items) rest)
-                  (%destructure-items (cddr items) rest whole lambda-list :rest)))
+            ;; The parameter may be a pattern itself (CLHS 3.4.4).
+            (append (%destructure-pattern (cadr items) rest)
+                    (%destructure-items (cddr items) rest whole lambda-list :rest)))
            ((&key)
             (append (if (memq '&allow-other-keys items)
                         nil

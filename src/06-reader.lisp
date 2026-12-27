@@ -393,9 +393,24 @@ the sign."
 
 ;;; Dispatching macros
 
+;;; The names of characters: the standard and semi-standard names (CLHS
+;;; 13.1.7), then the abbreviations among the formal name aliases of Unicode for
+;;; the control characters, which are the non-graphic characters of Core (plan
+;;; decision 2.16; Unicode, NameAliases.txt). CHAR-NAME gives the first name of
+;;; a code here; the reader accepts all of them.
 (defvar *character-names*
   '(("SPACE" . 32) ("NEWLINE" . 10) ("TAB" . 9) ("RETURN" . 13) ("LINEFEED" . 10)
-    ("PAGE" . 12) ("BACKSPACE" . 8) ("RUBOUT" . 127) ("NUL" . 0) ("NULL" . 0) ("ESCAPE" . 27)))
+    ("PAGE" . 12) ("BACKSPACE" . 8) ("RUBOUT" . 127) ("NUL" . 0) ("NULL" . 0) ("ESCAPE" . 27)
+    ("SOH" . 1) ("STX" . 2) ("ETX" . 3) ("EOT" . 4) ("ENQ" . 5) ("ACK" . 6) ("BEL" . 7) ("BS" . 8)
+    ("HT" . 9) ("LF" . 10) ("NL" . 10) ("EOL" . 10) ("VT" . 11) ("FF" . 12) ("CR" . 13) ("SO" . 14)
+    ("SI" . 15) ("DLE" . 16) ("DC1" . 17) ("DC2" . 18) ("DC3" . 19) ("DC4" . 20) ("NAK" . 21)
+    ("SYN" . 22) ("ETB" . 23) ("CAN" . 24) ("EOM" . 25) ("EM" . 25) ("SUB" . 26) ("ESC" . 27)
+    ("FS" . 28) ("GS" . 29) ("RS" . 30) ("US" . 31) ("DEL" . 127)
+    ("PAD" . 128) ("HOP" . 129) ("BPH" . 130) ("NBH" . 131) ("IND" . 132) ("NEL" . 133) ("SSA" . 134)
+    ("ESA" . 135) ("HTS" . 136) ("HTJ" . 137) ("VTS" . 138) ("PLD" . 139) ("PLU" . 140) ("RI" . 141)
+    ("SS2" . 142) ("SS3" . 143) ("DCS" . 144) ("PU1" . 145) ("PU2" . 146) ("STS" . 147) ("CCH" . 148)
+    ("MW" . 149) ("SPA" . 150) ("EPA" . 151) ("SOS" . 152) ("SGC" . 153) ("SCI" . 154) ("CSI" . 155)
+    ("ST" . 156) ("OSC" . 157) ("PM" . 158) ("APC" . 159)))
 
 (defun %read-character-literal ()
   ;; The first character is taken as it is, even a delimiter.

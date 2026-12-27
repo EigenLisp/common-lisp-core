@@ -561,6 +561,7 @@ so that NAME can be called throughout."
       name)))
 
 (%make-standard-generic-function 'class-name '(class) '((class)))
+(%make-standard-generic-function '(setf class-name) '(new-name class) '((t class)))
 (%make-standard-generic-function 'make-instance '(class &rest initargs &key &allow-other-keys)
                                  '((symbol) (class)))
 (%make-standard-generic-function 'allocate-instance '(class &rest initargs &key &allow-other-keys)

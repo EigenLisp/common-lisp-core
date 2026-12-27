@@ -108,7 +108,15 @@ or for (SETF NAME) a symbol made for it."
      ,@(mapcar (lambda (specifier) `(proclaim ',specifier)) declaration-specifiers)))
 
 (defun fdefinition (name)
-  (or (%fdefinition (%check-function-name name)) (error 'undefined-function :name name)))
+  "The global function NAME. For a macro or a special operator, the standard
+leaves the object returned to the implementation (CLHS, FDEFINITION): Core
+returns a function that signals an error when called."
+  (or (%fdefinition (%check-function-name name))
+      (and (symbolp name) (or (macro-function name) (special-operator-p name))
+           (lambda (&rest arguments)
+             (declare (ignore arguments))
+             (error "~S is a ~:[macro~;special operator~], not a function" name (special-operator-p name))))
+      (error 'undefined-function :name name)))
 (defun fmakunbound (name)
   "Removes the function or macro definition of NAME."
   (%set-fdefinition (%check-function-name name) nil)

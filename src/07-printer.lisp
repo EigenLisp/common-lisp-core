@@ -234,29 +234,19 @@
 
 (defun char-name (character)
   "The name of CHARACTER, or NIL. Every non-graphic character has one (CLHS,
-CHAR-NAME): a non-graphic character without a standard or semi-standard name is
-named U and the hexadecimal digits of its code, at least four, which the reader
-reads back."
-  (or (let ((name (car (rassoc (char-code character) *character-names*))))
-        ;; Written as CLHS 13.1.7 spells them: Space, Newline, Rubout.
-        (and name (string-capitalize name)))
-      (and (not (graphic-char-p character))
-           (let ((digits (write-to-string (char-code character) :base 16 :radix nil)))
-             (concatenate 'string "U" (make-string (max 0 (- 4 (length digits))) :initial-element #\0) digits)))))
-
-(defun %printed-character-name (name)
-  "NAME as the printer writes it: capitalized, except a name of the form
-U and hexadecimal digits, which is written as it is."
-  (if (and (> (length name) 1) (char= (char name 0) #\U) (digit-char-p (char name 1) 16))
-      name
-      (string-capitalize name)))
+CHAR-NAME): its standard or semi-standard name (CLHS 13.1.7), or else its
+abbreviation among the formal name aliases of Unicode (plan decision 2.16).
+Names are capitalized, as CLHS 13.1.7 spells the standard ones: Space,
+Newline, Rubout, and so Soh."
+  (let ((name (car (rassoc (char-code character) *character-names*))))
+    (and name (string-capitalize name))))
 
 (defun %write-character (character stream)
   (if (or *print-escape* *print-readably*)
       (let ((name (and (not (graphic-char-p character)) (char-name character))))
         (write-string "#\\" stream)
         (cond ((char= character #\Space) (write-string "Space" stream))
-              (name (write-string (%printed-character-name name) stream))
+              (name (write-string name stream))
               (t (write-char character stream))))
       (write-char character stream)))
 

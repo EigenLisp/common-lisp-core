@@ -26,3 +26,8 @@ form is abandoned, outside the special bindings of the loop."
                    (intern "QUIT"))))
   (import names "EIGENLISP")
   (export names "EIGENLISP"))
+
+;;; In the image, ENSURE-GENERIC-FUNCTION, DEFGENERIC and DEFMETHOD signal an
+;;; error for a name of an ordinary function, of the standard or not (CLHS,
+;;; ENSURE-GENERIC-FUNCTION; plan decision 2.17).
+(setq *%standard-functions-become-generic* nil)

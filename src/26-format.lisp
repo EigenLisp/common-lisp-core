@@ -566,7 +566,7 @@ function made by FORMATTER, which takes the arguments and returns those left
          (unless (characterp c) (error 'type-error :datum c :expected-type 'character))
          (cond (colon (write-string (if (and (graphic-char-p c) (char/= c #\Space))
                                         (string c)
-                                        (%printed-character-name (char-name c)))
+                                        (char-name c))
                                     stream))
                (at (prin1 c stream))
                (t (write-char c stream)))))

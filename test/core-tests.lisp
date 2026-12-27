@@ -1684,7 +1684,7 @@
              (handler-case (format nil "~<X~:;Y~>~W" nil) (error () :error))
              (handler-case (format nil "~<~:;~>~<~:>" nil nil nil) (error () :error))
              (format nil "~<~a~;~a~>" 1 2)))
-(check 'non-graphic-character-names '("U0001" "#\\U0001" t "Nul")
+(check 'non-graphic-character-names '("Soh" "#\\Soh" t "Nul")
        (list (format nil "~:c" (code-char 1)) (prin1-to-string (code-char 1))
              (eql (name-char (char-name (code-char 1))) (code-char 1)) (format nil "~:c" (code-char 0))))
 (check 'map-into-fill-pointer '(5 (1 2 3 4 5))
@@ -1714,6 +1714,15 @@
                         (ensure-generic-function 'egf-test :lambda-list '(x y) :argument-precedence-order '(y x)))
                     (mapcar 'egf-test '(a a 3) '(b 4 b))
                     (handler-case (ensure-generic-function 'egf-test :lambda-list '(x)) (error () :error)))))
+
+(check 'every-non-graphic-character-named nil
+       (loop for code from 0 below 256
+             unless (or (graphic-char-p (code-char code)) (char-name (code-char code))) collect code))
+(check 'ordinary-standard-function-not-generic '(:error :error 1)
+       (list (handler-case (ensure-generic-function 'car) (error () :error))
+             (handler-case (eval '(defmethod car ((x integer)) x)) (error () :error))
+             (car '(1 2))))
+(check 'setf-class-name-generic t (typep (fdefinition '(setf class-name)) 'generic-function))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

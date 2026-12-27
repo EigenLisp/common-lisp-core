@@ -552,10 +552,9 @@ DEFGENERIC)."
                                           (generic-function-class 'standard-generic-function)
                                           (method-class 'standard-method) method-combination)
   "The generic function NAME, made when it does not exist, with the options
-given (CLHS, ENSURE-GENERIC-FUNCTION). A function of the standard that Core
-defines as an ordinary function becomes the primary method of the new generic
-function, specialized on T, so that methods add to its behavior; any other
-ordinary function, macro or special operator of that name is an error. The
+given (CLHS, ENSURE-GENERIC-FUNCTION). An ordinary function, macro or special
+operator of that name is an error, except while Core is built (plan decision
+2.17). The
 METHOD-COMBINATION of Core is a list of the name of a method combination and
 its arguments."
   (declare (ignore declare environment))
@@ -587,13 +586,18 @@ its arguments."
       (when documentation (setf (documentation function t) documentation))
       function)))
 
+(defvar *%standard-functions-become-generic* t
+  "True while Core is built, when a function of the standard that Core defines as
+an ordinary function may become the primary method of a generic function of
+the same name; false in the image (plan decision 2.17).")
+
 (defun %make-generic-function-record (name lambda-list)
   "The record of a new generic function NAME, which becomes its definition."
   (let ((existing (and (fboundp name) (%fdefinition name)))
         (record (%make-structure 'generic-function 5)))
     (when (and (symbolp name) (or (get name (quote %macro-function)) (%special-form-p name)))
       (%program-error "Not a generic function, but a macro or a special operator:" name))
-    (when (and existing (not (%standard-name-p name)))
+    (when (and existing (not (and *%standard-functions-become-generic* (%standard-name-p name))))
       (%program-error "Not a generic function, but an ordinary function:" name))
     ;; An existing function of unknown lambda list takes any arguments.
     (when (and existing (null lambda-list)) (setq lambda-list '(&rest arguments)))

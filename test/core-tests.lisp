@@ -1744,6 +1744,9 @@
              (sublis '((1 . x) (5 . y) (10 . z)) (list 0 3 8 20)
                      :test (lambda (a b) (and (realp a) (realp b) (< a b))))))
 
+(check 'butlast-of-non-list '(:type-error :type-error)
+       (list (handler-case (butlast 'a 0) (type-error () :type-error))
+             (handler-case (nbutlast 'a 10) (type-error () :type-error))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

@@ -389,12 +389,14 @@ replaced by the cdr of that pair."
 (defun butlast (list &optional (n 1))
   "A copy of LIST without its last N elements."
   (%check-count n)
+  (%check-list list)
   (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))))
     (if (<= length n) nil (subseq list 0 (- length n)))))
 
 (defun nbutlast (list &optional (n 1))
   "LIST without its last N elements, changed in place."
   (%check-count n)
+  (%check-list list)
   (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))))
     (if (<= length n)
         nil

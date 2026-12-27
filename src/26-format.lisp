@@ -111,12 +111,61 @@ the index after its closing directive."
           (return index))
         (push closer separators)))))
 
+;;; Justification and pretty printing. An error is signaled when a directive
+;;; of pretty printing, ~W, ~_, ~I, ~:T or a logical block ~<...~:>, is within
+;;; a justification ~<...~>, or is in the same control string as a
+;;; justification with ~:; (CLHS 22.3.5.2).
+
+(defun %logical-block-directive-p (token)
+  "Whether TOKEN is the directive of a logical block, ~<...~:>."
+  (and (%directive-p token) (char= (%directive-character token) #\<)
+       (%directive-colon (%directive-close token))))
+
+(defun %justification-directive-p (token)
+  "Whether TOKEN is the directive of a justification, ~<...~>."
+  (and (%directive-p token) (char= (%directive-character token) #\<)
+       (not (%directive-colon (%directive-close token)))))
+
+(defun %pretty-directive-p (token)
+  "Whether TOKEN is ~W, ~_, ~I, ~:T or a logical block."
+  (and (%directive-p token)
+       (or (member (%directive-character token) '(#\W #\_ #\I))
+           (and (char= (%directive-character token) #\T) (%directive-colon token))
+           (%logical-block-directive-p token))))
+
+(defun %directive-tokens (tokens)
+  "TOKENS and all the tokens within their directives."
+  (mapcan (lambda (token)
+            (cons token (and (%directive-p token)
+                             (mapcan (lambda (clause) (%directive-tokens clause))
+                                     (%directive-clauses token)))))
+          (copy-list tokens)))
+
+(defun %check-justification (control tokens)
+  "Signals an error for pretty printing combined with justification in the
+TOKENS of CONTROL."
+  (let ((all (%directive-tokens tokens)))
+    (dolist (token all)
+      (when (%justification-directive-p token)
+        (let ((within (find-if #'%pretty-directive-p
+                               (mapcan (lambda (clause) (%directive-tokens clause))
+                                       (%directive-clauses token)))))
+          (when within
+            (%format-error control (%directive-start within)
+                           "~~~A within a justification" (%directive-character within))))
+        (when (some #'%directive-colon (%directive-separators token))
+          (let ((pretty (find-if #'%pretty-directive-p all)))
+            (when pretty
+              (%format-error control (%directive-start pretty)
+                             "~~~A with a justification that has ~~:;" (%directive-character pretty)))))))))
+
 (defvar *%control-cache* nil "The last control string parsed and its tokens.")
 
 (defun %control-tokens (control)
   (if (and *%control-cache* (eq (car *%control-cache*) control))
       (cdr *%control-cache*)
       (let ((tokens (%parse-control control 0 nil)))
+        (%check-justification control tokens)
         (setq *%control-cache* (cons control tokens))
         tokens)))
 
@@ -323,9 +372,13 @@ cannot be written in W columns."
             ;; Without trailing zeros.
             (setq fraction (string-right-trim "0" fraction)))
           (when (and (null d) (null w) (string= fraction "")) (setq fraction "0"))
-          (when (and (null d) w count (string= fraction "") (> count 0)) (setq fraction "0"))
+          ;; Without D, one digit is written after the point even beyond the
+          ;; width, so that the text is read as a float.
+          (when (and (null d) w (string= fraction "")) (setq fraction "0"))
           (let ((text (concatenate 'string sign integer "." fraction)))
-            (when (and (string= integer "") (or (null w) (< (length text) w)))
+            ;; A zero before the point when it fits, or when nothing follows the
+            ;; point.
+            (when (and (string= integer "") (or (null w) (< (length text) w) (string= fraction "")))
               (setq text (concatenate 'string sign "0." fraction)))
             text))))))
 
@@ -345,11 +398,34 @@ format (CLHS 22.3.3.2)."
   (if (%default-float-format-p x) #\e #\d))
 
 (defun %format-exponential (stream x w d e k overflowchar padchar exptchar at)
-  "~E of X."
+  "~E of X. Without D, as many digits as W allows are written after the
+point, none if need be (CLHS 22.3.3.2)."
   (unless (realp x) (return-from %format-exponential (%write-padded stream (princ-to-string x) w 1 0 #\Space t)))
-  (let* ((x (if (floatp x) x (float x 1d0)))
-         (k (or k 1))
-         (sign (cond ((minusp (float-sign x)) "-") (at "+") (t ""))))
+  (let ((x (if (floatp x) x (float x 1d0)))
+        (k (or k 1)))
+    (multiple-value-bind (text exponent-digits) (%exponential-text x d e k exptchar at w)
+      (when (and (null d) w (> (length text) w))
+        ;; Fewer digits after the point, down to none.
+        (let ((fraction (- (length (%exponential-mantissa-digits x k)) (max k 0))))
+          (loop for count downfrom (- fraction 1) to 0
+                do (multiple-value-setq (text exponent-digits)
+                     (%exponential-text x (+ count (max (- k 1) 0)) e k exptchar at w))
+                until (<= (length text) w))))
+      (if (and overflowchar (or (and w (> (length text) w)) (and e (> (length exponent-digits) e))))
+          (write-string (make-string (or w (length text)) :initial-element overflowchar) stream)
+          (%write-padded stream text w 1 0 padchar t)))))
+
+(defun %exponential-mantissa-digits (x k)
+  "The digits that ~E writes for X by default with scale factor K."
+  (let ((digits (%float-digits (abs x))))
+    (if (> (length digits) (if (> k 0) (+ k 1) 1))
+        digits
+        (make-string (if (> k 0) (+ k 1) 1) :initial-element #\0))))
+
+(defun %exponential-text (x d e k exptchar at w)
+  "The text of the float X in exponential format with D digits, or NIL for
+the default, and the digits of its exponent."
+  (let ((sign (cond ((minusp (float-sign x)) "-") (at "+") (t ""))))
     (multiple-value-bind (digits point) (%float-digits (abs x))
       (let* ((significant (cond (d (cond ((> k 0) (+ d 1)) ((= k 0) d) (t (+ d k))))
                                 (t (max (length digits) (if (> k 0) (+ k 1) 1)))))
@@ -363,7 +439,7 @@ format (CLHS 22.3.3.2)."
                                     (make-string (max 0 (- significant (length rounded-digits))) :initial-element #\0)))
                (mantissa (if (> k 0)
                              (concatenate 'string (subseq padded 0 (min k (length padded))) "."
-                                          (if (> (length padded) k) (subseq padded k) "0"))
+                                          (cond ((> (length padded) k) (subseq padded k)) (d "") (t "0")))
                              (concatenate 'string "0." (make-string (- k) :initial-element #\0) padded)))
                (exponent-digits (princ-to-string (abs exponent)))
                (exponent-text (concatenate 'string (string (or exptchar (%float-exponent-character x)))
@@ -376,9 +452,7 @@ format (CLHS 22.3.3.2)."
                (text (concatenate 'string sign mantissa exponent-text)))
           (when (and w (> (length text) w) (char= (char mantissa 0) #\0) (> k 0))
             (setq text (concatenate 'string sign (subseq mantissa 1) exponent-text)))
-          (if (and overflowchar (or (and w (> (length text) w)) (and e (> (length exponent-digits) e))))
-              (write-string (make-string (or w (length text)) :initial-element overflowchar) stream)
-              (%write-padded stream text w 1 0 padchar t)))))))
+          (values text exponent-digits))))))
 
 (defun %format-general (stream x w d e k overflowchar padchar exptchar at)
   "~G of X, by the rule of CLHS 22.3.3.3."
@@ -490,7 +564,9 @@ function made by FORMATTER, which takes the arguments and returns those left
       ((#\C)
        (let ((c (%next-argument)))
          (unless (characterp c) (error 'type-error :datum c :expected-type 'character))
-         (cond (colon (write-string (if (and (graphic-char-p c) (char/= c #\Space)) (string c) (char-name c))
+         (cond (colon (write-string (if (and (graphic-char-p c) (char/= c #\Space))
+                                        (string c)
+                                        (%printed-character-name (char-name c)))
                                     stream))
                (at (prin1 c stream))
                (t (write-char c stream)))))
@@ -546,11 +622,13 @@ function made by FORMATTER, which takes the arguments and returns those left
 (defun %format-tab (stream parameters colon at)
   (let ((colnum (or (first parameters) 1)) (colinc (or (second parameters) 1))
         (kind (cond ((and colon at) :section-relative) (colon :section) (at :line-relative) (t :line))))
-    (if (%pretty-target-stream stream)
-        (pprint-tab kind colnum colinc stream)
-        (let ((spaces (%tab-spaces (if at :line-relative :line) (%output-column (%output-stream stream))
-                                   colnum colinc)))
-          (write-string (make-string spaces :initial-element #\Space) stream)))))
+    ;; ~:T and ~:@T are PPRINT-TAB, which has no effect where pretty printing
+    ;; is not in effect (CLHS 22.3.6.1, PPRINT-TAB).
+    (cond ((%pretty-target-stream stream) (pprint-tab kind colnum colinc stream))
+          (colon nil)
+          (t (let ((spaces (%tab-spaces (if at :line-relative :line) (%output-column (%output-stream stream))
+                                         colnum colinc)))
+               (write-string (make-string spaces :initial-element #\Space) stream))))))
 
 (defun %format-call (stream directive)
   "~/name/: calls the function NAME with the stream, the argument, the

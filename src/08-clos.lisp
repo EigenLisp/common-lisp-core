@@ -531,36 +531,87 @@ determined only when both name classes, or TYPE-2 is T."
   "True when the function NAME is named by a symbol of COMMON-LISP."
   (eq (symbol-package (if (consp name) (cadr name) name)) (find-package "COMMON-LISP")))
 
-(defun ensure-generic-function (name &key lambda-list)
-  "The generic function NAME, made when it does not exist. A function of the
-standard that Core defines as an ordinary function becomes the primary method
-of the new generic function, specialized on T, so that methods add to its
-behavior; any other ordinary function, macro or special operator of that name
-is an error (CLHS, DEFGENERIC and DEFMETHOD)."
-  (or (gethash name *generic-functions*)
-      (let ((existing (and (fboundp name) (%fdefinition name)))
-            (record (%make-structure 'generic-function 5)))
-        (when (and (symbolp name) (or (get name (quote %macro-function)) (%special-form-p name)))
-          (%program-error "Not a generic function, but a macro or a special operator:" name))
-        (when (and existing (not (%standard-name-p name)))
-          (%program-error "Not a generic function, but an ordinary function:" name))
-        ;; An existing function of unknown lambda list takes any arguments.
-        (when (and existing (null lambda-list)) (setq lambda-list '(&rest arguments)))
-        (%structure-set record 0 name)
-        (%structure-set record 1 lambda-list)
-        (%structure-set record 2 nil)
-        (%structure-set record 3 nil)
-        (%structure-set record 4 nil)
-        (when existing
-          (%add-method record (%make-method nil
-                                            (make-list (%required-count lambda-list)
-                                                       :initial-element (find-class t))
-                                            (lambda (arguments next-methods)
-                                              (apply existing arguments)))))
-        (let ((function (lambda (&rest arguments) (%dispatch record arguments))))
-          (push (cons function record) *generic-function-records*)
-          (%set-fdefinition name function)
-          (setf (gethash name *generic-functions*) record)))))
+(defvar *%argument-precedence-orders* (make-hash-table :test 'eq)
+  "For a generic function record, the positions of its required parameters in
+the order of its argument precedence order, when that differs from theirs.")
+
+(defun %argument-precedence-positions (lambda-list order)
+  "The positions in LAMBDA-LIST of the required parameters in ORDER, or NIL
+when ORDER is NIL; an error unless ORDER is a permutation of them (CLHS,
+DEFGENERIC)."
+  (when order
+    (let ((required (subseq lambda-list 0 (%required-count lambda-list))))
+      (unless (and (= (length order) (length required))
+                   (every (lambda (parameter) (member parameter order)) required))
+        (%program-error "The argument precedence order is not a permutation of the required parameters:"
+                        order))
+      (mapcar (lambda (parameter) (position parameter required)) order))))
+
+(defun ensure-generic-function (name &key (lambda-list nil lambda-list-p) argument-precedence-order
+                                          declare documentation environment
+                                          (generic-function-class 'standard-generic-function)
+                                          (method-class 'standard-method) method-combination)
+  "The generic function NAME, made when it does not exist, with the options
+given (CLHS, ENSURE-GENERIC-FUNCTION). A function of the standard that Core
+defines as an ordinary function becomes the primary method of the new generic
+function, specialized on T, so that methods add to its behavior; any other
+ordinary function, macro or special operator of that name is an error. The
+METHOD-COMBINATION of Core is a list of the name of a method combination and
+its arguments."
+  (declare (ignore declare environment))
+  (unless (or (eq generic-function-class 'standard-generic-function)
+              (eq generic-function-class (find-class 'standard-generic-function nil)))
+    (error "ENSURE-GENERIC-FUNCTION: Core has no generic function class ~S" generic-function-class))
+  (unless (or (eq method-class 'standard-method) (eq method-class (find-class 'standard-method nil)))
+    (error "ENSURE-GENERIC-FUNCTION: Core has no method class ~S" method-class))
+  (let ((record (gethash name *generic-functions*)))
+    ;; A record whose function is no longer the definition of NAME, after
+    ;; FMAKUNBOUND, is forgotten.
+    (when (and record (not (eq (%fdefinition name) (%generic-function-of-record record))))
+      (remhash name *generic-functions*)
+      (setq record nil))
+    (if record
+        (when lambda-list-p
+          ;; The lambda lists of methods are known once 29-objects is loaded.
+          (dolist (method (and (boundp '*%method-information*) (%generic-function-methods record)))
+            (let ((method-lambda-list (cdr (gethash method *%method-information*))))
+              (when method-lambda-list (%check-congruence name lambda-list method-lambda-list))))
+          (%structure-set record 1 lambda-list))
+        (setq record (%make-generic-function-record name lambda-list)))
+    (let ((positions (%argument-precedence-positions (%structure-ref record 1) argument-precedence-order)))
+      (if positions
+          (setf (gethash record *%argument-precedence-orders*) positions)
+          (remhash record *%argument-precedence-orders*)))
+    (when method-combination (%set-generic-function-combination name method-combination))
+    (let ((function (%fdefinition name)))
+      (when documentation (setf (documentation function t) documentation))
+      function)))
+
+(defun %make-generic-function-record (name lambda-list)
+  "The record of a new generic function NAME, which becomes its definition."
+  (let ((existing (and (fboundp name) (%fdefinition name)))
+        (record (%make-structure 'generic-function 5)))
+    (when (and (symbolp name) (or (get name (quote %macro-function)) (%special-form-p name)))
+      (%program-error "Not a generic function, but a macro or a special operator:" name))
+    (when (and existing (not (%standard-name-p name)))
+      (%program-error "Not a generic function, but an ordinary function:" name))
+    ;; An existing function of unknown lambda list takes any arguments.
+    (when (and existing (null lambda-list)) (setq lambda-list '(&rest arguments)))
+    (%structure-set record 0 name)
+    (%structure-set record 1 lambda-list)
+    (%structure-set record 2 nil)
+    (%structure-set record 3 nil)
+    (%structure-set record 4 nil)
+    (when existing
+      (%add-method record (%make-method nil
+                                        (make-list (%required-count lambda-list)
+                                                   :initial-element (find-class t))
+                                        (lambda (arguments next-methods)
+                                          (apply existing arguments)))))
+    (let ((function (lambda (&rest arguments) (%dispatch record arguments))))
+      (push (cons function record) *generic-function-records*)
+      (%set-fdefinition name function)
+      (setf (gethash name *generic-functions*) record))))
 
 (defun %generic-function-methods (record) (%structure-ref record 2))
 
@@ -618,8 +669,11 @@ its lambda list and the applicable METHODS; 29-objects.lisp defines it."
             (sort (remove-if-not (lambda (method)
                                    (every #'%specializer-matches-p (%method-specializers method) required-arguments))
                                  (%generic-function-methods record))
-                  (lambda (a b) (%more-specific-p (%method-specializers a) (%method-specializers b)
-                                                  required-arguments)))))
+                  ;; In the argument precedence order of the generic function.
+                  (let ((positions (gethash record *%argument-precedence-orders*)))
+                    (flet ((ordered (list) (if positions (mapcar (lambda (i) (nth i list)) positions) list)))
+                      (lambda (a b) (%more-specific-p (ordered (%method-specializers a)) (ordered (%method-specializers b))
+                                                      (ordered required-arguments))))))))
       (%check-generic-arguments record arguments methods)
       methods)))
 
@@ -686,7 +740,8 @@ its lambda list and the applicable METHODS; 29-objects.lisp defines it."
            (parsed (%parse-body body t))
            (block-name (if (consp name) (cadr name) name)))
       `(progn
-         (ensure-generic-function ',name :lambda-list ',(%method-lambda-list lambda-list))
+         (unless (gethash ',name *generic-functions*)
+           (ensure-generic-function ',name :lambda-list ',(%method-lambda-list lambda-list)))
          (%add-method
           (gethash ',name *generic-functions*)
           (%make-method ',qualifiers (list ,@(mapcar #'%specializer-form specializers))
@@ -701,7 +756,8 @@ its lambda list and the applicable METHODS; 29-objects.lisp defines it."
          ',name))))
 
 (defmacro defgeneric (name lambda-list &rest options)
-  `(progn (ensure-generic-function ',name :lambda-list ',lambda-list)
+  `(progn (ensure-generic-function ',name :lambda-list ',lambda-list
+                                   :argument-precedence-order ',(cdr (assoc :argument-precedence-order options)))
           (%set-generic-function-combination ',name ',(cdr (assoc :method-combination options)))
           ,@(mapcar (lambda (option) `(defmethod ,name ,@(cdr option)))
                     (remove-if-not (lambda (option) (eq (car option) :method)) options))

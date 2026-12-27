@@ -26,7 +26,11 @@
 
 ;;; Characters
 
-(defun char-code (character) (%character-code character))
+(defun char-code (character)
+  "The code of CHARACTER; a TYPE-ERROR for any other object. The other
+functions of characters here go through it."
+  (unless (characterp character) (error 'type-error :datum character :expected-type 'character))
+  (%character-code character))
 (defun code-char (code) (%make-character code))
 (defun char-int (character) (%character-code character))
 (defconstant char-code-limit 1114112)
@@ -949,13 +953,20 @@ COMPLEX, FUNCTION or T; OBJECT itself when it is of RESULT-TYPE (CLHS, COERCE)."
 (defun map-into (result-sequence function &rest sequences)
   "Stores the results of FUNCTION on the elements of SEQUENCES into the
 elements of RESULT-SEQUENCE, as many as the shortest allows, and returns
-RESULT-SEQUENCE (CLHS, MAP-INTO)."
-  (let ((lists (mapcar #'%sequence-list sequences))
-        (count (length result-sequence)))
-    (dotimes (index count result-sequence)
-      (when (%any-empty lists) (return result-sequence))
-      (setf (elt result-sequence index) (apply function (%cars lists)))
-      (setq lists (%cdrs lists)))))
+RESULT-SEQUENCE. A fill pointer of RESULT-SEQUENCE is ignored in counting its
+elements, and is set afterwards to the number of elements stored (CLHS,
+MAP-INTO)."
+  (let* ((lists (mapcar #'%sequence-list sequences))
+         (fill-pointer-p (and (vectorp result-sequence) (array-has-fill-pointer-p result-sequence)))
+         (count (if fill-pointer-p (array-dimension result-sequence 0) (length result-sequence)))
+         (index 0))
+    (loop (when (or (>= index count) (%any-empty lists)) (return))
+          (if (vectorp result-sequence)
+              (setf (aref result-sequence index) (apply function (%cars lists)))
+              (setf (elt result-sequence index) (apply function (%cars lists))))
+          (setq lists (%cdrs lists) index (+ index 1)))
+    (when fill-pointer-p (setf (fill-pointer result-sequence) index))
+    result-sequence))
 
 (defun make-sequence (result-type size &key (initial-element nil initial-element-p))
   "A sequence of RESULT-TYPE of SIZE elements, each INITIAL-ELEMENT (CLHS,

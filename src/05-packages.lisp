@@ -345,10 +345,26 @@ NIL when it was made."
         (maphash (lambda (name symbol) (when (eq (find-symbol name package) symbol) (funcall function symbol)))
                  (%package-externals used))))))
 
+;;; The body of DO-SYMBOLS, DO-EXTERNAL-SYMBOLS and DO-ALL-SYMBOLS is an implicit
+;;; tagbody after its declarations, which also cover RESULT, evaluated with
+;;; VARIABLE bound to NIL (CLHS, DO-SYMBOLS).
+(defun %do-symbols-expansion (variable packages kind result body)
+  "The expansion of the iteration over the symbols of the PACKAGES form."
+  (let* ((parts (%parse-body body nil))
+         (declarations (first parts))
+         (package (gensym "PACKAGE")))
+    `(block nil
+       (dolist (,package ,packages)
+         (%do-symbols-function (lambda (,variable) ,@declarations (tagbody ,@(third parts))) ,package ,kind))
+       (let ((,variable nil))
+         ,@declarations
+         ,result))))
 (defmacro do-symbols ((variable &optional (package '*package*) result) &body body)
-  `(block nil (%do-symbols-function (lambda (,variable) ,@body) ,package nil) ,result))
+  "Evaluates BODY with VARIABLE bound to each symbol accessible in PACKAGE."
+  (%do-symbols-expansion variable `(list ,package) nil result body))
 (defmacro do-external-symbols ((variable &optional (package '*package*) result) &body body)
-  `(block nil (%do-symbols-function (lambda (,variable) ,@body) ,package t) ,result))
+  "Evaluates BODY with VARIABLE bound to each external symbol of PACKAGE."
+  (%do-symbols-expansion variable `(list ,package) t result body))
 
 ;;; Removing and renaming
 
@@ -453,10 +469,7 @@ or NIL when PACKAGE is a package already deleted (CLHS, DELETE-PACKAGE)."
 
 (defmacro do-all-symbols ((variable &optional result) &body body)
   "Evaluates BODY with VARIABLE bound to each symbol present in each package."
-  `(block nil
-     (dolist (%package (list-all-packages))
-       (%do-symbols-function (lambda (,variable) ,@body) %package :present))
-     ,result))
+  (%do-symbols-expansion variable '(list-all-packages) :present result body))
 
 ;;; The entries of the iteration of WITH-PACKAGE-ITERATOR over PACKAGES of the
 ;;; SYMBOL-TYPES, :INTERNAL, :EXTERNAL and :INHERITED: lists of a symbol, its

@@ -237,7 +237,9 @@
 CHAR-NAME): a non-graphic character without a standard or semi-standard name is
 named U and the hexadecimal digits of its code, at least four, which the reader
 reads back."
-  (or (car (rassoc (char-code character) *character-names*))
+  (or (let ((name (car (rassoc (char-code character) *character-names*))))
+        ;; Written as CLHS 13.1.7 spells them: Space, Newline, Rubout.
+        (and name (string-capitalize name)))
       (and (not (graphic-char-p character))
            (let ((digits (write-to-string (char-code character) :base 16 :radix nil)))
              (concatenate 'string "U" (make-string (max 0 (- 4 (length digits))) :initial-element #\0) digits)))))

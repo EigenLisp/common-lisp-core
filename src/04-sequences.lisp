@@ -26,7 +26,11 @@
 
 ;;; Characters
 
-(defun char-code (character) (%character-code character))
+(defun char-code (character)
+  "The code of CHARACTER; a TYPE-ERROR for any other object. The other
+functions of characters here go through it."
+  (unless (characterp character) (error 'type-error :datum character :expected-type 'character))
+  (%character-code character))
 (defun code-char (code) (%make-character code))
 (defun char-int (character) (%character-code character))
 (defconstant char-code-limit 1114112)

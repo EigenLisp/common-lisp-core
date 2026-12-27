@@ -346,3 +346,34 @@ or -1.0."
         ((or (not (%double-finite-p (if (floatp a) a b))) (%exact-double-p (if (floatp a) b a)))
          (%compare-doubles (%double a) (%double b)))
         (t (%rational-compare (rational a) (rational b)))))
+
+;;; Symbols made by GENSYM. Their names need decimal numerals of integers of
+;;; any size, so GENSYM is defined again here.
+
+(defvar *gensym-counter* *gensym-counter*
+  "The number that GENSYM appends to the name of the next symbol it makes.")
+
+(defun %decimal-string (integer)
+  "The decimal numeral of the non-negative INTEGER, whatever *PRINT-BASE* is."
+  (if (zerop integer)
+      "0"
+      (let ((digits nil))
+        (loop (when (zerop integer) (return))
+              (multiple-value-bind (quotient remainder) (floor integer 10)
+                (push (code-char (+ 48 remainder)) digits)
+                (setq integer quotient)))
+        (coerce digits 'string))))
+
+(defun gensym (&optional (x "G"))
+  "A fresh uninterned symbol whose name is the prefix X, G by default, and
+*GENSYM-COUNTER*, which is then incremented; or, when X is a non-negative
+integer, G and X, the counter unchanged (CLHS, GENSYM)."
+  (unless (or (stringp x) (and (integerp x) (>= x 0)))
+    (error 'type-error :datum x :expected-type '(or string unsigned-byte)))
+  (if (integerp x)
+      (make-symbol (concatenate 'string "G" (%decimal-string x)))
+      (let ((counter *gensym-counter*))
+        (unless (and (integerp counter) (>= counter 0))
+          (error 'type-error :datum counter :expected-type 'unsigned-byte))
+        (setq *gensym-counter* (+ counter 1))
+        (make-symbol (concatenate 'string x (%decimal-string counter))))))

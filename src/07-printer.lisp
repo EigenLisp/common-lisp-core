@@ -245,8 +245,9 @@ Newline, Rubout, and so Soh."
   (if (or *print-escape* *print-readably*)
       (let ((name (and (not (graphic-char-p character)) (char-name character))))
         (write-string "#\\" stream)
-        (cond ((char= character #\Space) (write-string "Space" stream))
-              (name (write-string name stream))
+        ;; A graphic character, Space among them, is written as itself (CLHS
+        ;; 22.1.3.2); a non-graphic character by its name.
+        (cond (name (write-string name stream))
               (t (write-char character stream))))
       (write-char character stream)))
 

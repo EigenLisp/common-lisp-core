@@ -98,13 +98,18 @@ index after it."
   "Parses the clauses of DIRECTIVE, which encloses others, from INDEX; returns
 the index after its closing directive."
   (let ((close (cdr (assoc (%directive-character directive) '((#\[ . #\]) (#\{ . #\}) (#\( . #\)) (#\< . #\>)))))
-        (clauses nil) (separators nil))
+        (clauses nil) (separators nil) (start index))
     (loop
       (multiple-value-bind (tokens closer next)
           (%parse-control control index (if (member close '(#\] #\>)) (list close #\;) (list close)))
         (push tokens clauses)
         (setq index next)
         (when (char= (%directive-character closer) close)
+          ;; ~{~} takes its control string from an argument only when nothing
+          ;; at all stands between ~{ and ~}, not when the text there is
+          ;; ignored, as that of ~Newline is (CLHS 22.3.7.4).
+          (when (and (char= close #\}) (= (%directive-start closer) start))
+            (setf (%directive-name directive) :empty))
           (setf (%directive-clauses directive) (nreverse clauses))
           (setf (%directive-separators directive) (nreverse separators))
           (setf (%directive-close directive) closer)
@@ -197,7 +202,9 @@ TOKENS of CONTROL."
 (defun %write-padded (stream text mincol colinc minpad padchar left)
   "Writes TEXT padded with PADCHAR to at least MINCOL columns: MINPAD
 characters, then COLINC at a time; on the left when LEFT is true."
-  (let* ((mincol (or mincol 0)) (colinc (or colinc 1)) (minpad (or minpad 0)) (padchar (or padchar #\Space))
+  (let* ((mincol (or mincol 0)) (colinc (or colinc 1)) (minpad (max 0 (or minpad 0)))
+         (padchar (or padchar #\Space))
+         ;; A negative MINPAD adds no padding, as ansi-test expects.
          (width (+ (length text) minpad)))
     (when (< width mincol)
       (setq width (+ width (* colinc (ceiling (- mincol width) (max colinc 1))))))
@@ -648,8 +655,13 @@ modifiers and the parameters."
     (apply symbol stream argument (%directive-colon directive) (%directive-at directive) parameters)))
 
 (defun %format-case (stream directive)
-  (let ((text (%interpret-to-string (first (%directive-clauses directive)))))
-    (write-string (%convert-case text (%directive-colon directive) (%directive-at directive)) stream)))
+  "~(...~): the output of the clause, its case converted. The output made
+before a ~^ that leaves the clause is written as well (CLHS 22.3.9.2)."
+  (let ((buffer (make-string-output-stream)))
+    (unwind-protect (%interpret buffer (first (%directive-clauses directive)))
+      (write-string (%convert-case (get-output-stream-string buffer)
+                                   (%directive-colon directive) (%directive-at directive))
+                    stream))))
 
 (defun %format-conditional (stream directive)
   (let* ((clauses (%directive-clauses directive))
@@ -674,7 +686,7 @@ modifiers and the parameters."
 (defun %format-iteration (stream directive)
   (let* ((limit (first (%resolve-parameters directive)))
          (body (first (%directive-clauses directive)))
-         (body (if (null body)
+         (body (if (eq (%directive-name directive) :empty)
                    (let ((control (%next-argument)))
                      (if (functionp control) control (%control-tokens control)))
                    body))
@@ -711,18 +723,31 @@ modifiers and the parameters."
 
 (defun %fill-tokens (tokens)
   "TOKENS with a fill-style conditional newline after each group of blanks in
-their literal text, as ~:@> requires."
+their literal text, as ~:@> requires, also within the clauses of the directives
+among them other than logical blocks and justifications, as ansi-test expects
+and SBCL 2.2.9 does (CLHS 22.3.5.2)."
   (let ((result nil))
     (dolist (token tokens (nreverse result))
-      (if (not (stringp token))
-          (push token result)
-          (let ((start 0))
-            (loop (let ((blank (position #\Space token :start start)))
-                    (when (null blank) (push (subseq token start) result) (return))
-                    (let ((end (or (position #\Space token :start blank :test-not #'char=) (length token))))
-                      (push (subseq token start end) result)
-                      (push (make-%directive :character #\_ :colon t) result)
-                      (setq start end)))))))))
+      (cond ((stringp token)
+             (let ((start 0))
+               (loop (let ((blank (position #\Space token :start start)))
+                       (when (null blank) (push (subseq token start) result) (return))
+                       (let ((end (or (position #\Space token :start blank :test-not #'char=) (length token))))
+                         (push (subseq token start end) result)
+                         (push (make-%directive :character #\_ :colon t) result)
+                         (setq start end))))))
+            ((and (%directive-p token) (%directive-clauses token)
+                  (not (char= (%directive-character token) #\<)))
+             ;; A copy, since the tokens of a control string are kept.
+             (push (make-%directive :character (%directive-character token)
+                                    :parameters (%directive-parameters token)
+                                    :colon (%directive-colon token) :at (%directive-at token)
+                                    :start (%directive-start token)
+                                    :clauses (mapcar #'%fill-tokens (%directive-clauses token))
+                                    :separators (%directive-separators token)
+                                    :close (%directive-close token) :name (%directive-name token))
+                   result))
+            (t (push token result))))))
 
 (defun %clause-text (tokens)
   "The literal text of TOKENS, the prefix or suffix of a logical block, which

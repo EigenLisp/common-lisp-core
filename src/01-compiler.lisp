@@ -324,7 +324,16 @@
     ((symbol-macrolet) (convert-symbol-macrolet (cadr form) (cddr form) environment))
     ((multiple-value-call)
      (let ((inner (with-barrier environment)))
-       (list :multiple-value-call (convert (cadr form) inner) (convert-list (cddr form) inner))))
+       ;; The function is a designator: a symbol names a global function
+       ;; (CLHS, MULTIPLE-VALUE-CALL).
+       (list :multiple-value-call
+             (convert (if (and (consp (cadr form)) (eq (car (cadr form)) 'function))
+                          (cadr form)
+                          (let ((callee (gensym "FUNCTION")))
+                            `(let ((,callee ,(cadr form)))
+                               (if (functionp ,callee) ,callee (fdefinition ,callee)))))
+                      inner)
+             (convert-list (cddr form) inner))))
     ((multiple-value-prog1)
      (list :multiple-value-prog1 (convert (cadr form) environment)
            (convert-body (cddr form) (with-barrier environment))))

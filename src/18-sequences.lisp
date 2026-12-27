@@ -233,8 +233,6 @@ later one, or with FROM-END by an earlier one."
       ((atom tail) (eql tail object))
     (when (eql tail object) (return t))))
 
-(defun nbutlast (list &optional (n 1)) (butlast list n))
-
 (defun mapcon (function list &rest lists)
   "NCONC of the results of FUNCTION on the successive tails of the lists."
   (apply #'nconc (apply #'maplist function list lists)))
@@ -351,13 +349,56 @@ replaced by the cdr of that pair."
   (let ((test (%two-argument-test test test-not)) (key (and key (%designated-function key))))
     (labels ((walk (x)
                (let ((pair (dolist (p alist nil)
-                             (when (and p (funcall test (car p) (%key key x))) (return p)))))
+                             ;; As ASSOC of the key of the subtree in ALIST: that
+                             ;; key is the first argument of the test.
+                             (when (and p (funcall test (%key key x) (car p))) (return p)))))
                  (cond (pair (cdr pair))
                        ((atom x) x)
                        (t (let ((a (walk (car x))) (d (walk (cdr x))))
                             (if (and (eq a (car x)) (eq d (cdr x))) x (cons a d))))))))
       (walk tree))))
 (defun nsublis (alist tree &rest options) (apply #'sublis alist tree options))
+
+;;; Lists: counts checked as the standard requires (CLHS, LAST, NTHCDR, BUTLAST,
+;;; ENDP).
+
+(defun %check-count (n)
+  "N, a non-negative integer; a TYPE-ERROR otherwise."
+  (unless (and (integerp n) (>= n 0)) (error 'type-error :datum n :expected-type '(integer 0 *)))
+  n)
+
+(defun endp (object)
+  "True when the list OBJECT is empty; a TYPE-ERROR when OBJECT is not a list."
+  (cond ((null object) t)
+        ((consp object) nil)
+        (t (error 'type-error :datum object :expected-type 'list))))
+
+(defun nthcdr (n list)
+  "The tail of LIST after N conses."
+  (%check-count n)
+  (dotimes (i n list)
+    (when (null list) (return nil))
+    (setq list (cdr list))))
+
+(defun last (list &optional (n 1))
+  "The last N conses of LIST."
+  (%check-count n)
+  (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))))
+    (nthcdr (max 0 (- length n)) list)))
+
+(defun butlast (list &optional (n 1))
+  "A copy of LIST without its last N elements."
+  (%check-count n)
+  (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))))
+    (if (<= length n) nil (subseq list 0 (- length n)))))
+
+(defun nbutlast (list &optional (n 1))
+  "LIST without its last N elements, changed in place."
+  (%check-count n)
+  (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))))
+    (if (<= length n)
+        nil
+        (progn (setf (cdr (nthcdr (- length n 1) list)) nil) list))))
 
 ;;; Functions
 
@@ -369,7 +410,7 @@ replaced by the cdr of that pair."
   "A function of any arguments that returns VALUE."
   (lambda (&rest arguments) (declare (ignore arguments)) value))
 
-;;; Accessors: the compositions of CAR and CDR to depth four, and SIXTH to
+;;; Accessors: the compositions of CAR and CDR to depth four, and FOURTH to
 ;;; TENTH, with their places.
 
 (defun %cxr-function (path)
@@ -395,8 +436,8 @@ right, names."
 (defun eighth (list) (nth 7 list))
 (defun ninth (list) (nth 8 list))
 (defun tenth (list) (nth 9 list))
-(let ((index 5))
-  (dolist (name '(sixth seventh eighth ninth tenth))
+(let ((index 3))
+  (dolist (name '(fourth fifth sixth seventh eighth ninth tenth))
     (%set-setf-expander name (let ((i index))
                                (lambda (arguments value) (list '%set-car (list 'nthcdr i (car arguments)) value))))
     (setq index (+ index 1))))

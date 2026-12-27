@@ -616,13 +616,21 @@ even, and the remainder."
 (defun lognot (integer) (%fixnum-sub -1 (%check-fixnum integer)))
 
 (defun gcd (&rest integers)
-  (%fold (lambda (a b) (%gcd2 (abs a) (abs b))) 0 integers))
+  "The greatest common divisor of INTEGERS, non-negative; 0 for none (CLHS, GCD)."
+  (let ((result 0))
+    (dolist (integer integers result)
+      (unless (integerp integer) (error 'type-error :datum integer :expected-type 'integer))
+      (setq result (%gcd2 result (abs integer))))))
 (defun %gcd2 (a b) (if (zerop b) a (%gcd2 b (rem a b))))
 
 (defun lcm (&rest integers)
   "The least common multiple of INTEGERS, non-negative; 1 for none (CLHS, LCM)."
-  (%fold (lambda (a b) (if (or (zerop a) (zerop b)) 0 (truncate (abs (* a b)) (%gcd2 (abs a) (abs b)))))
-         1 integers))
+  (let ((result 1))
+    (dolist (integer integers result)
+      (unless (integerp integer) (error 'type-error :datum integer :expected-type 'integer))
+      (setq result (if (or (zerop result) (zerop integer))
+                       0
+                       (truncate (abs (* result integer)) (%gcd2 result (abs integer))))))))
 
 (defun expt (base power)
   "BASE raised to POWER."

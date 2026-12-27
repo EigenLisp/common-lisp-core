@@ -354,12 +354,24 @@
     ((values) (list :values (convert-list (cdr form) environment)))
     (t (error "Unknown special operator:" (car form)))))
 
+(defun assoc-equal (key alist)
+  "The first pair of ALIST whose key is EQUAL to KEY, or NIL."
+  (cond ((null alist) nil)
+        ((and (car alist) (equal key (car (car alist)))) (car alist))
+        (t (assoc-equal key (cdr alist)))))
+
 (defun convert-function (name environment)
   (cond ((symbolp name) (convert-function-name name environment))
         ((and (consp name) (eq (car name) 'lambda)) (convert-lambda name environment nil))
         ((and (consp name) (eq (car name) 'setf))
-         (list :call (list :global-function '%setf-function)
-               (list (list :constant (cadr name)))))
+         ;; A local function of FLET or LABELS named (SETF NAME) first, then the
+         ;; global setf function.
+         (let ((entry (assoc-equal name (environment-functions environment))))
+           (if entry
+               (progn (note-reference (cdr entry) environment)
+                      (list :variable (cdr entry)))
+               (list :call (list :global-function '%setf-function)
+                     (list (list :constant (cadr name)))))))
         (t (error "Not a function name:" name))))
 
 (defun convert-setq (pairs environment)

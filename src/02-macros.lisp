@@ -72,7 +72,15 @@ for any other object."
   (let ((function (get name 'setf-function)))
     (if (functionp function) function (error "Undefined function:" (list 'setf name)))))
 (defun identity (object) object)
-(defun values-list (list) (%values-list list))
+(defun %check-proper-list (list tail)
+  "LIST, whose tail TAIL is walked to its end; a TYPE-ERROR when that end is
+not NIL."
+  (cond ((null tail) list)
+        ((consp tail) (%check-proper-list list (cdr tail)))
+        (t (error 'type-error :datum list :expected-type 'list))))
+(defun values-list (list)
+  "The elements of the proper list LIST as multiple values."
+  (%values-list (%check-proper-list list list)))
 (defun values (&rest objects) (%values-list objects))
 
 ;;; A new uninterned symbol, named PREFIX.

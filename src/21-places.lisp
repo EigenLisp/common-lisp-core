@@ -54,7 +54,7 @@ expansion, and returns them."
          (funcall (get (car place) 'setf-expander) (cdr place) value))
         ((get (car place) '%macro-function)
          (%setf-expansion (macroexpand-1 place) value))
-        (t (list* 'funcall (list '%setf-function (list 'quote (car place))) value (cdr place)))))
+        (t (list* 'funcall (list 'function (list 'setf (car place))) value (cdr place)))))
 
 (defmacro define-setf-expander (access-fn lambda-list &body body)
   "Defines how SETF stores into a place whose operator is ACCESS-FN: BODY,
@@ -175,9 +175,19 @@ values of the corresponding form of VALUE-FORMS, all evaluated first."
           (push (cadr pairs) forms)
           (setq pairs (cddr pairs)))
     (let ((expansions (%expansions (nreverse places) environment)))
-      (list 'let* (%expansion-bindings expansions)
-            (%store-all expansions (nreverse forms)
-                        (append (list 'progn) (mapcar #'fourth expansions) (list nil)))))))
+      ;; The subforms of each place, then its value form, from left to right
+      ;; (CLHS 5.1.1.1); then every store.
+      (%psetf-nest expansions (nreverse forms)
+                   (append (list 'progn) (mapcar #'fourth expansions) (list nil))))))
+
+(defun %psetf-nest (expansions value-forms body)
+  "BODY within, for each of EXPANSIONS in turn, the bindings of its temporaries
+and of its store variables to the values of its form of VALUE-FORMS."
+  (if (null expansions)
+      body
+      (list 'let* (%binding-pairs (first (car expansions)) (second (car expansions)))
+            (list 'multiple-value-bind (third (car expansions)) (car value-forms)
+                  (%psetf-nest (cdr expansions) (cdr value-forms) body)))))
 
 (defmacro shiftf (&rest places-and-value &environment environment)
   "Stores in each place the value of the next, and in the last place the value
@@ -262,7 +272,7 @@ returns it."
             (list 'setq place value)))
       (let ((local (%local-operator (car place) environment)))
         (cond ((eq local :function)
-               (list* 'funcall (list '%setf-function (list 'quote (car place))) value (cdr place)))
+               (list* 'funcall (list 'function (list 'setf (car place))) value (cdr place)))
               ((eq local :macro)
                (%setf-expansion (macroexpand-1 place environment) value environment))
               ((%setf-expansion-function (car place)) (%expansion-form place value environment))
@@ -270,7 +280,7 @@ returns it."
                (funcall (get (car place) 'setf-expander) (cdr place) value))
               ((get (car place) '%macro-function)
                (%setf-expansion (macroexpand-1 place environment) value environment))
-              (t (list* 'funcall (list '%setf-function (list 'quote (car place))) value (cdr place)))))))
+              (t (list* 'funcall (list 'function (list 'setf (car place))) value (cdr place)))))))
 
 (defmacro setf (&rest pairs &environment environment)
   "Stores each value of PAIRS in its place, in order, and returns the last."
@@ -314,8 +324,10 @@ form that UPDATE returns from the form reading the place."
 
 (defmacro multiple-value-setq (variables form)
   "Assigns the values of FORM to VARIABLES, as SETF of VALUES does, so that a
-symbol macro among them is a place; returns the first value."
-  (list 'values (list* 'setf (list* 'values variables) (list form))))
+symbol macro among them is a place; returns the first value of FORM."
+  (if (null variables)
+      (list 'values form)
+      (list 'values (list* 'setf (list* 'values variables) (list form)))))
 
 ;;; SETF of VALUES (CLHS 5.1.2.3): the first store variable of each place
 ;;; receives a value; any others of that place are NIL.
@@ -338,6 +350,23 @@ symbol macro among them is a place; returns the first value."
     (values temporaries forms stores
             (list 'values-list (list* 'list setters))
             (list* 'values getters))))
+
+;;; SETF of LDB and of MASK-FIELD store into their place through its own
+;;; setf expansion (CLHS, LDB; CLHS, MASK-FIELD).
+
+(define-setf-expander ldb (bytespec place &environment environment)
+  (multiple-value-bind (temporaries values stores setter getter) (get-setf-expansion place environment)
+    (let ((byte (gensym "BYTE")) (store (gensym "NEW")))
+      (values (cons byte temporaries) (cons bytespec values) (list store)
+              `(let ((,(car stores) (dpb ,store ,byte ,getter))) ,setter ,store)
+              `(ldb ,byte ,getter)))))
+
+(define-setf-expander mask-field (bytespec place &environment environment)
+  (multiple-value-bind (temporaries values stores setter getter) (get-setf-expansion place environment)
+    (let ((byte (gensym "BYTE")) (store (gensym "NEW")))
+      (values (cons byte temporaries) (cons bytespec values) (list store)
+              `(let ((,(car stores) (deposit-field ,store ,byte ,getter))) ,setter ,store)
+              `(mask-field ,byte ,getter)))))
 
 ;;; SETF of THE and of APPLY (CLHS 5.1.2.6, 5.1.2.5).
 

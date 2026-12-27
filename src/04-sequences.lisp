@@ -875,6 +875,14 @@ admit LIST (CLHS 17.1)."
 (defun reverse (sequence) (%list-sequence (revappend (%sequence-list sequence) nil) sequence))
 (defun nreverse (sequence) (reverse sequence))
 
+(defun %check-bounds (start end length)
+  "Signals a TYPE-ERROR unless START and END are bounding indices of a sequence
+of LENGTH elements (CLHS 17.1.1)."
+  (unless (and (integerp start) (<= 0 start length))
+    (error 'type-error :datum start :expected-type (list 'integer 0 length)))
+  (unless (and (integerp end) (<= start end length))
+    (error 'type-error :datum end :expected-type (list 'integer start length))))
+
 (defun subseq (sequence start &optional end)
   "The elements of SEQUENCE from START to END, in a new sequence of the same
 kind. Of a vector, only the elements from START to END are read."
@@ -882,8 +890,7 @@ kind. Of a vector, only the elements from START to END are read."
       (let* ((list sequence)
              (end (or end (length list)))
              (result nil))
-        (when (or (< start 0) (< end start) (> end (length list)))
-          (error "Bad bounds of a subsequence:" (list start end)))
+        (%check-bounds start end (length list))
         (do ((tail (nthcdr start list) (cdr tail))
              (i start (+ i 1)))
             ((>= i end))
@@ -892,8 +899,7 @@ kind. Of a vector, only the elements from START to END are read."
       (let* ((length (length sequence))
              (end (or end length))
              (result nil))
-        (when (or (< start 0) (< end start) (> end length))
-          (error "Bad bounds of a subsequence:" (list start end)))
+        (%check-bounds start end length)
         (do ((i start (+ i 1))) ((>= i end)) (push (aref sequence i) result))
         (%list-sequence (nreverse result) sequence))))
 
@@ -1040,6 +1046,7 @@ MAKE-SEQUENCE)."
 
 (defun fill (sequence item &key (start 0) end)
   (let ((end (or end (length sequence))))
+    (%check-bounds start end (length sequence))
     (do ((i start (+ i 1))) ((>= i end) sequence) (setf (elt sequence i) item))))
 
 (defun replace (sequence-1 sequence-2 &key (start1 0) end1 (start2 0) end2)

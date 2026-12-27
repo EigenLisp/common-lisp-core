@@ -52,13 +52,20 @@ bound it (CLHS 17.1.1)."
 ;;; satisfy PREDICATE: all of them, or the first COUNT, or with FROM-END the
 ;;; last COUNT; in increasing order.
 (defun %matching-indices (predicate sequence start end count from-end key)
+  "The indices, in increasing order, of the elements of SEQUENCE from START to
+END whose keys satisfy PREDICATE; with COUNT, the first COUNT of them, or with
+FROM-END the last. With FROM-END, the elements are tested from the last to the
+first, so that KEY and PREDICATE see them in that order."
   (let ((end (%end sequence start end)) (key (and key (%designated-function key)))
-        (indices nil) (i 0))
+        (elements nil) (indices nil) (i 0))
     (dolist (x (%sequence-list sequence))
       (when (>= i end) (return))
-      (when (and (>= i start) (funcall predicate (%key key x))) (push i indices))
+      (when (>= i start) (push (cons i x) elements))
       (setq i (+ i 1)))
-    (setq indices (nreverse indices))
+    ;; ELEMENTS is now from the last to the first.
+    (dolist (element (if from-end elements (nreverse elements)))
+      (when (funcall predicate (%key key (cdr element))) (push (car element) indices)))
+    (setq indices (if from-end indices (nreverse indices)))
     (cond ((null count) indices)
           ((<= count 0) nil)
           (from-end (last indices count))

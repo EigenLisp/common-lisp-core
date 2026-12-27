@@ -583,7 +583,8 @@ its arguments."
           (remhash record *%argument-precedence-orders*)))
     (when method-combination (%set-generic-function-combination name method-combination))
     (let ((function (%fdefinition name)))
-      (when documentation (setf (documentation function t) documentation))
+      ;; Found under the name, as DOCUMENTATION of NAME and FUNCTION finds it.
+      (when documentation (setf (documentation name 'function) documentation))
       function)))
 
 (defvar *%standard-functions-become-generic* t

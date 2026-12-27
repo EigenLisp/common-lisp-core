@@ -418,9 +418,14 @@ functions, which the standard permits."
 ;;; Streams. The external format of every file stream is UTF-8.
 
 (defun stream-external-format (stream)
-  "The external format of the file stream STREAM, :UTF-8."
+  "The external format of STREAM: :UTF-8 for a file stream; for a broadcast
+stream, that of its last component, or :DEFAULT when it has none (CLHS,
+MAKE-BROADCAST-STREAM)."
   (unless (streamp stream) (error 'type-error :datum stream :expected-type 'stream))
-  :utf-8)
+  (if (eq (%stream-kind stream) :broadcast)
+      (let ((last (car (last (%structure-ref stream 14)))))
+        (if last (stream-external-format last) :default))
+      :utf-8))
 
 (defun file-string-length (stream object)
   "The number of octets that writing the character or string OBJECT to the

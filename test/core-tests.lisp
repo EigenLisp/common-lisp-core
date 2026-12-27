@@ -1762,6 +1762,12 @@
        (progn (eval '(defgeneric egf-doc (x)))
               (ensure-generic-function 'egf-doc :lambda-list '(x) :documentation "bar")
               (documentation 'egf-doc 'function)))
+(check 'defstruct-default-copier-and-predicate '(t t)
+       (progn (eval '(defstruct (core-test-struct-14 (:predicate) (:copier)) a b))
+              (list (fboundp 'core-test-struct-14-p) (fboundp 'copy-core-test-struct-14))))
+(check 'lambda-macro '(t 8 :program-error)
+       (list (functionp (macro-function 'lambda)) (funcall (lambda (x) (* x 2)) 4)
+             (handler-case (funcall (macro-function 'lambda)) (program-error () :program-error))))
 
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

@@ -2055,6 +2055,13 @@
 (check 'rationalize-integral-float '(100000000000000000000 -3 1/10 1)
        (list (rationalize 1d20) (rationalize -3d0) (rationalize 0.1d0)
              (length (multiple-value-list (get-internal-real-time)))))
+(check 'psetq-symbol-macros '((0 2 2 4 4 5) 4 (2 1))
+       (append (multiple-value-list
+                (symbol-macrolet ((x (aref a (incf i))) (y (aref a (incf i))))
+                  (let ((a (vector 0 1 2 3 4 5)) (i 0))
+                    (psetq x (aref a (incf i)) y (aref a (incf i)))
+                    (values (coerce a 'list) i))))
+               (list (let ((a 1) (b 2)) (psetq a b b a) (list a b)))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

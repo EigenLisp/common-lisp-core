@@ -341,12 +341,21 @@ matches, signals a TYPE-ERROR (CLHS, ECASE)."
                    clauses)
          (t (error 'type-error :datum ,value :expected-type '(member ,@keys)))))))
 
-(defmacro psetq (&rest pairs)
-  "Assigns each variable of PAIRS its value, all values computed first."
-  (let ((temporaries (%psetq-temporaries pairs)))
-    `(let ,(%psetq-bindings pairs temporaries)
-       ,@(%psetq-assignments pairs temporaries)
-       nil)))
+(defmacro psetq (&environment environment &rest pairs)
+  "Assigns each variable of PAIRS its value, all values computed first. A
+variable that is a symbol macro is assigned as PSETF assigns its expansion
+(CLHS, PSETQ)."
+  (if (and (fboundp 'psetf) (%psetq-symbol-macro-p pairs environment))
+      `(psetf ,@pairs)
+      (let ((temporaries (%psetq-temporaries pairs)))
+        `(let ,(%psetq-bindings pairs temporaries)
+           ,@(%psetq-assignments pairs temporaries)
+           nil))))
+(defun %psetq-symbol-macro-p (pairs environment)
+  "Whether a variable of PAIRS is a symbol macro in ENVIRONMENT."
+  (cond ((null pairs) nil)
+        ((not (eq (macroexpand-1 (car pairs) environment) (car pairs))) t)
+        (t (%psetq-symbol-macro-p (cddr pairs) environment))))
 (defun %psetq-temporaries (pairs)
   (if (null pairs) nil (cons (gensym "NEW") (%psetq-temporaries (cddr pairs)))))
 (defun %psetq-bindings (pairs temporaries)

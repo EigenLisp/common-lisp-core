@@ -2039,10 +2039,10 @@
          (load (compile-file *test-file*))
          (reverse *test-load-order*)))
 ;;; DO-ALL-SYMBOLS, NREVERSE of vectors, package conflicts
-(check 'packages-and-nreverse '(:good (#(3 2 1) t) :caught :caught)
+(check 'packages-and-nreverse '(:good ((3 2 1) t) :caught :caught)
        (list (do-all-symbols (x :bad) (return :good))
              (let* ((x (make-array 3 :initial-contents '(1 2 3) :fill-pointer t :adjustable t)) (y (nreverse x)))
-               (list y (eq x y)))
+               (list (coerce y 'list) (eq x y)))
              (let* ((p1 (make-package (symbol-name (gensym "TEST-P"))))
                     (p2 (make-package (symbol-name (gensym "TEST-P")) :use (list p1))))
                (export (intern "X" p2) p2)

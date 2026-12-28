@@ -87,8 +87,12 @@ STANDARD-CLASS."
   (or (gethash name *classes*)
       (if errorp (error "No class named" name) nil)))
 (%set-setf-expander 'find-class
-                    (lambda (arguments value) `(%set-find-class ,(car arguments) ,value)))
-(defun %set-find-class (name class) (setf (gethash name *classes*) class))
+                    (lambda (arguments value) `(%set-find-class ,(car arguments) ,value ,@(cdr arguments))))
+(defun %set-find-class (name class &optional errorp environment)
+  "Makes CLASS the class named NAME; ERRORP and ENVIRONMENT are evaluated and
+ignored, as SETF of FIND-CLASS allows (CLHS, FIND-CLASS)."
+  (declare (ignore errorp environment))
+  (setf (gethash name *classes*) class))
 
 ;;; The class precedence list, by the algorithm of CLHS 4.3.5: a topological
 ;;; sort of the classes under the local precedence orders, choosing among
@@ -153,7 +157,8 @@ STANDARD-CLASS."
 named NAME is redefined in place, and so are its subclasses."
   (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
          (existing (find-class name nil))
-         (class (if (and existing (eql (%class-offset existing) 2))
+         ;; A class is redefined only when NAME is its proper name (CLHS, DEFCLASS).
+         (class (if (and existing (eql (%class-offset existing) 2) (eq (%class-name existing) name))
                     existing
                     (%make-class name superclasses nil nil nil))))
     (%structure-set class 1 superclasses)
@@ -185,9 +190,11 @@ earlier layout is recorded under its version, and the version is advanced."
     (let ((slots (%compute-slots class (get name '%direct-slots))))
       (%structure-set class 3 (remove :class slots :key #'%slot-allocation))
       (%structure-set class 9 (%shared-slots class (remove :instance slots :key #'%slot-allocation))))
-    (%structure-set class 4 (append (get name '%direct-default-initargs)
-                                    (mapcan (lambda (c) (copy-list (%class-default-initargs c)))
-                                            (cdr (class-precedence-list class)))))
+    ;; The direct default initargs of each class in the order of the class
+    ;; precedence list, so that the most specific class that defaults an
+    ;; initarg gives its value (CLHS 7.1.3).
+    (%structure-set class 4 (mapcan (lambda (c) (copy-list (get (%class-name c) '%direct-default-initargs)))
+                                    (class-precedence-list class)))
     (unless (or (null finalized) (equal old-names (mapcar #'%slot-name (%class-slots class))))
       (%make-class-obsolete class old-names))
     class))
@@ -476,12 +483,14 @@ as upgraded, and its dimensions, or for the vector types its size."
 
 (defun upgraded-complex-part-type (typespec &optional environment)
   "The type of the parts of the most specialized complex that can hold parts of
-TYPESPEC: DOUBLE-FLOAT for a float type, RATIONAL for a rational type, and
-REAL otherwise."
-  (let ((name (if (consp typespec) (car typespec) typespec)))
-    (cond ((member name '(float double-float single-float short-float long-float)) 'double-float)
-          ((member name '(rational integer ratio fixnum bignum bit mod signed-byte unsigned-byte)) 'rational)
-          (t 'real))))
+TYPESPEC: NIL for the empty type, DOUBLE-FLOAT for a subtype of FLOAT,
+RATIONAL for a subtype of RATIONAL, and REAL otherwise, so that a subtype has
+a subtype as its upgraded type (CLHS, UPGRADED-COMPLEX-PART-TYPE)."
+  (declare (ignore environment))
+  (cond ((subtypep typespec nil) nil)
+        ((subtypep typespec 'float) 'double-float)
+        ((subtypep typespec 'rational) 'rational)
+        (t 'real)))
 
 (defun subtypep (type-1 type-2 &optional environment)
   "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined;
@@ -952,6 +961,9 @@ it names."
 lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
   (let ((record (%generic-function-record generic-function)))
     (unless record (error 'type-error :datum generic-function :expected-type 'generic-function))
+    (unless (= (length specializers) (%required-count (%structure-ref record 1)))
+      (error "FIND-METHOD: ~S specializers for a generic function of ~S required parameters."
+             (length specializers) (%required-count (%structure-ref record 1))))
     (or (find-if (lambda (method)
                    (and (equal (%method-qualifiers method) qualifiers)
                         (= (length (%method-specializers method)) (length specializers))
@@ -966,6 +978,11 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
   (let ((record (%generic-function-record generic-function)))
     (%structure-set record 2 (remove method (%generic-function-methods record)))
     (when (%structure-ref record 4) (clrhash (%structure-ref record 4)))
+    ;; The method no longer belongs to GENERIC-FUNCTION (CLHS, REMOVE-METHOD).
+    (when (boundp '*%method-information*)
+      (let ((information (gethash method *%method-information*)))
+        (when (and information (eq (car information) generic-function))
+          (setf (car information) nil))))
     generic-function))
 
 ;;; Classes
@@ -1060,14 +1077,25 @@ expansion is evaluated."
 
 ;;; Initialization
 
+(defun %check-initarg-list (initargs)
+  "Signals a PROGRAM-ERROR unless INITARGS is a property list of symbols."
+  (do ((tail initargs (cddr tail)))
+      ((null tail) initargs)
+    (unless (and (consp tail) (consp (cdr tail)) (symbolp (car tail)))
+      (error 'program-error))))
+
 (defun %initialize-slots (instance initargs slot-names)
+  "Initializes the slots of INSTANCE from INITARGS, in which the leftmost
+initarg of a slot gives its value (CLHS 7.1.4), and the slots of SLOT-NAMES
+that are unbound from their initforms."
+  (%check-initarg-list initargs)
   (dolist (slot (append (%class-slots (%instance-class instance))
                         (mapcar #'third (%class-shared (%instance-class instance))))
                 instance)
     (let* ((name (%slot-name slot))
-           (initarg (find-if (lambda (initarg) (not (eq (getf initargs initarg '%none) '%none)))
-                             (%slot-initargs slot))))
-      (cond (initarg (setf (slot-value instance name) (getf initargs initarg)))
+           (tail (do ((tail initargs (cddr tail)))
+                     ((or (null tail) (member (car tail) (%slot-initargs slot))) tail))))
+      (cond (tail (setf (slot-value instance name) (cadr tail)))
             ((and (not (slot-boundp instance name)) (%slot-initfunction slot)
                   (or (eq slot-names t) (member name slot-names)))
              (setf (slot-value instance name) (funcall (%slot-initfunction slot))))))))
@@ -1080,6 +1108,9 @@ expansion is evaluated."
   (apply #'shared-initialize instance t initargs))
 (defgeneric reinitialize-instance (instance &rest initargs &key &allow-other-keys))
 (defmethod reinitialize-instance ((instance t) &rest initargs)
+  (when (fboundp '%check-initargs)
+    (%check-initargs (class-of instance) initargs
+                     (list (list #'reinitialize-instance instance) (list #'shared-initialize instance nil))))
   (apply #'shared-initialize instance nil initargs))
 
 ;;; The initargs with the default initargs of CLASS that INITARGS do not give.
@@ -1097,6 +1128,10 @@ expansion is evaluated."
     (when (%built-in-class-p class) (error "Cannot make an instance of the built-in class" (%class-name class)))
     (let ((initargs (%defaulted-initargs class initargs)))
       (let ((instance (%allocate-instance class)))
+        (when (fboundp '%check-initargs)
+          (%check-initargs class initargs
+                           (list (list #'allocate-instance class) (list #'initialize-instance instance)
+                                 (list #'shared-initialize instance t))))
         (apply #'initialize-instance instance initargs)
         instance))))
 
@@ -1247,22 +1282,23 @@ BODY, and its identity when IDENTITY is true (CLHS, PRINT-UNREADABLE-OBJECT)."
                 (or (fourth parsed) (fourth slot))))
         slot)))
 
-(defun %structure-layout (include own-slots type named offset)
-  "The layout of a typed structure: that of the structure INCLUDE, OFFSET
-unused elements, its name when NAMED, and the names of OWN-SLOTS."
+(defun %structure-layout (name include own-slots type named offset)
+  "The layout of a typed structure NAME: that of the structure INCLUDE, OFFSET
+unused elements, (:NAME NAME) when NAMED, and the names of OWN-SLOTS. An
+included structure keeps its own name in its part (CLHS, DEFSTRUCT)."
   (and type
        (append (getf (%structure-description include) :layout)
                (make-list (or offset 0) :initial-element :pad)
-               (if named (list :name) nil)
+               (if named (list (list :name name)) nil)
                (mapcar #'first own-slots))))
 
-(defun %define-structure (name include included-slots own-slots type named offset)
+(defun %define-structure (name include included-slots own-slots type named offset &optional (element-type t))
   "Records the description of the structure NAME, and makes its class when it
-has no TYPE."
-  (let ((layout (%structure-layout include own-slots type named offset)))
+has no TYPE. A structure of type VECTOR is a vector of ELEMENT-TYPE."
+  (let ((layout (%structure-layout name include own-slots type named offset)))
     (setf (get name '%structure-description)
           (list :slots (append included-slots own-slots) :type type :named (or (null type) named)
-                :layout layout))
+                :layout layout :element-type element-type))
     (unless type
       (let ((class (%make-class name (list (find-class (or include 'structure-object))) nil nil nil)))
         (%structure-set class 2 (%compute-class-precedence-list class))
@@ -1312,12 +1348,18 @@ compared directly, without TYPEP, on this path of every accessor."
   "A typed structure NAME, as a list or a vector, whose slots hold VALUES."
   (let* ((description (%structure-description name))
          (slot-names (mapcar #'first (getf description :slots)))
-         (elements (mapcar (lambda (element)
-                             (cond ((eq element :pad) nil)
-                                   ((eq element :name) name)
-                                   (t (nth (position element slot-names) values))))
-                           (getf description :layout))))
-    (if (eq (getf description :type) 'list) elements (coerce elements 'vector))))
+         (layout (getf description :layout)))
+    (flet ((element (entry)
+             (if (consp entry) (second entry) (nth (position entry slot-names) values))))
+      (if (eq (getf description :type) 'list)
+          (mapcar (lambda (entry) (if (eq entry :pad) nil (element entry))) layout)
+          ;; A vector of the element type of the structure, whose unused
+          ;; elements keep the initial value of a new vector.
+          (let ((vector (make-array (length layout) :element-type (getf description :element-type)))
+                (index 0))
+            (dolist (entry layout vector)
+              (unless (eq entry :pad) (setf (aref vector index) (element entry)))
+              (setq index (+ index 1))))))))
 
 (defun copy-structure (structure)
   "A new structure of the type of STRUCTURE whose slots hold the same values."
@@ -1329,11 +1371,17 @@ compared directly, without TYPEP, on this path of every accessor."
       (%object-set copy index (%object-ref structure index)))))
 
 (defmethod print-object ((object structure-object) stream)
+  "Writes OBJECT as #S(name key value ...), in which each key and its value
+count as one element under *PRINT-LENGTH*, as SBCL 2.2.9, ECL 21.2.1 and
+CLISP 2.49.93 do."
   (write-string "#S(" stream)
   (prin1 (%class-name (class-of object)) stream)
   (let ((index 1))
     (dolist (slot (%class-slots (class-of object)))
       (write-char #\Space stream)
+      (when (and (%print-length) (>= (- index 1) (%print-length)))
+        (write-string "..." stream)
+        (return))
       (prin1 (%make-keyword (symbol-name (%slot-name slot))) stream)
       (write-char #\Space stream)
       (prin1 (%object-ref object index) stream)
@@ -1374,12 +1422,15 @@ of a structure with SLOTS; MAKE names the function that builds the structure."
            (,make ',name (list ,@(mapcar (lambda (slot)
                                             (if (member (first slot) variables) (first slot) (second slot)))
                                           slots)))))
-      `(defun ,(first constructor) (&key ,@(mapcar (lambda (slot)
-                                                      (list (list (%make-keyword (symbol-name (first slot)))
-                                                                  (first slot))
-                                                            (second slot)))
-                                                    slots))
-         (,make ',name (list ,@(mapcar #'first slots))))))
+      ;; Each keyword parameter binds a variable of its own, not the slot
+      ;; name, which may name a special variable, a constant or a keyword.
+      (let ((pairs (mapcar (lambda (slot) (cons slot (gensym (symbol-name (first slot))))) slots)))
+        `(defun ,(first constructor) (&key ,@(mapcar (lambda (pair)
+                                                        (list (list (%make-keyword (symbol-name (first (car pair))))
+                                                                    (cdr pair))
+                                                              (second (car pair))))
+                                                      pairs))
+           (,make ',name (list ,@(mapcar #'cdr pairs)))))))
 
 (defun %structure-option (options keyword)
   "The option KEYWORD of OPTIONS, as a list (KEYWORD ARGUMENT ...), or NIL."
@@ -1424,6 +1475,7 @@ their SETF expanders unless a slot is read-only."
                           (t (string (second conc-option)))))
          (type-option (%structure-option options :type))
          (type (and type-option (if (consp (second type-option)) 'vector (second type-option))))
+         (element-type (if (and type-option (consp (second type-option))) (second (second type-option)) t))
          (named (and (%structure-option options :named) t))
          (offset (second (%structure-option options :initial-offset)))
          (include-option (%structure-option options :include))
@@ -1433,7 +1485,7 @@ their SETF expanders unless a slot is read-only."
                                       (getf (%structure-description include) :slots))))
          (own-slots (mapcar #'%parse-slot-description slot-descriptions))
          (slots (append included-slots own-slots))
-         (layout (%structure-layout include own-slots type named offset))
+         (layout (%structure-layout name include own-slots type named offset))
          (default-constructor (list (intern (concatenate 'string "MAKE-" string-name))))
          (constructor-options (remove-if-not (lambda (option)
                                                (eq (if (consp option) (car option) option) :constructor))
@@ -1457,7 +1509,13 @@ their SETF expanders unless a slot is read-only."
          (print-function (%structure-option options :print-function))
          (print-object (%structure-option options :print-object))
          (make (if type '%make-typed-structure '%make-structure-instance))
-         (name-position (position :name layout)))
+         (name-position (position-if (lambda (entry) (and (consp entry) (eq (second entry) name))) layout)))
+    ;; A predicate needs a name to test, and a name needs an element type that
+    ;; holds a symbol (CLHS, DEFSTRUCT).
+    (when (and type (not named) (consp predicate-option) (cdr predicate-option) (second predicate-option))
+      (error "DEFSTRUCT ~S: the option :PREDICATE needs :NAMED with :TYPE." name))
+    (when (and named (eq type 'vector) (not (subtypep 'symbol element-type)))
+      (error "DEFSTRUCT ~S: a vector of ~S cannot hold the name." name element-type))
     ;; A copier and a predicate that are named explicitly as NIL are not
     ;; defined: (:COPIER NIL) and (:PREDICATE NIL).
     (when (and (consp copier-option) (cdr copier-option) (null (second copier-option))) (setq copier nil))
@@ -1465,7 +1523,8 @@ their SETF expanders unless a slot is read-only."
       (setq predicate nil))
     `(progn
        (eval-when (:compile-toplevel :load-toplevel :execute)
-         (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset))
+         (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset
+                            ',element-type))
        ,@(%structure-accessor-definitions name type slots layout conc-name)
        ,@(mapcar (lambda (constructor) (%structure-constructor name constructor slots make)) constructors)
        ,@(let ((keyword-constructor (find-if (lambda (constructor) (null (cdr constructor))) constructors)))

@@ -480,7 +480,8 @@ or a true :ALLOW-OTHER-KEYS among INITARGS, declares every key valid."
     (%program-error "Odd number of initialization arguments:" initargs))
   (unless (getf initargs :allow-other-keys)
     (let ((valid (cons :allow-other-keys
-                       (mapcan (lambda (slot) (copy-list (%slot-initargs slot))) (%class-slots class)))))
+                       (mapcan (lambda (slot) (copy-list (%slot-initargs slot)))
+                               (append (%class-slots class) (mapcar #'third (%class-shared class)))))))
       (dolist (call calls)
         (dolist (method (compute-applicable-methods (car call) (cdr call)))
           (multiple-value-bind (keys allow) (function-keywords method)
@@ -553,7 +554,11 @@ so that NAME can be called throughout."
                                     (lambda (arguments next-methods)
                                       (declare (ignore next-methods))
                                       (apply function arguments)))))
-          (%note-method method nil lambda-list)
+          ;; A method that accepts &REST but not &KEY is congruent (CLHS 7.6.4),
+          ;; and so makes no initarg valid by itself (CLHS 7.1.2).
+          (%note-method method nil (if (member '&rest lambda-list)
+                                       (ldiff lambda-list (member '&key lambda-list))
+                                       lambda-list))
           (%add-method record method)))
       (%structure-set record 2 (remove-if (lambda (method) (member method wrappers))
                                           (%generic-function-methods record)))

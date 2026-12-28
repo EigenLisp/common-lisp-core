@@ -150,6 +150,8 @@ functions of characters here go through it."
 (defun fourth (list) (nth 3 list))
 (defun fifth (list) (nth 4 list))
 (defun make-list (size &key initial-element)
+  (unless (and (integerp size) (>= size 0))
+    (error 'type-error :datum size :expected-type '(integer 0)))
   (let ((list nil)) (dotimes (i size list) (push initial-element list))))
 (defun acons (key datum alist) (cons (cons key datum) alist))
 (defun pairlis (keys data &optional alist)
@@ -681,8 +683,10 @@ otherwise a new array. Elements at subscripts valid in both keep their values
       (error "The array has no fill pointer:" array))
     (let ((new (make-array dimensions :element-type (array-element-type array)
                                       :fill-pointer (and (array-has-fill-pointer-p array)
-                                                         (cond ((not fill-pointer-p) (min (fill-pointer array)
-                                                                                          (car dimensions)))
+                                                         ;; A fill pointer of NIL leaves it as it is
+                                                         ;; (CLHS, ADJUST-ARRAY).
+                                                         (cond ((or (not fill-pointer-p) (null fill-pointer))
+                                                                (min (fill-pointer array) (car dimensions)))
                                                                ((eq fill-pointer t) (car dimensions))
                                                                (t fill-pointer)))
                                       :adjustable t
@@ -852,9 +856,19 @@ admit LIST (CLHS 17.1)."
 (defun notevery (predicate sequence &rest sequences)
   (not (apply #'every predicate sequence sequences)))
 
+(defun %proper-list-p (object)
+  "Whether OBJECT is a list that ends in NIL."
+  (do ((tail object (cdr tail)))
+      ((atom tail) (null tail))))
+
 (defun length (sequence)
+  "The number of elements of SEQUENCE, a proper sequence: a dotted list signals
+a TYPE-ERROR (CLHS, LENGTH)."
   (if (listp sequence)
-      (do ((tail sequence (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))
+      (do ((tail sequence (cdr tail)) (count 0 (+ count 1)))
+          ((atom tail)
+           (when tail (error 'type-error :datum sequence :expected-type '(and list (satisfies %proper-list-p))))
+           count))
       (cond ((%simple-1d-p sequence) (%object-ref sequence 0))
             ((vectorp sequence) (or (%header-ref sequence 2) (%header-ref sequence 4)))
             (t (error 'type-error :datum sequence :expected-type 'sequence)))))

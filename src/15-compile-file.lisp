@@ -24,7 +24,7 @@
 ;;;; instances by the forms of MAKE-LOAD-FORM. The form of a LOAD-TIME-VALUE
 ;;;; is compiled and called when the file is loaded.
 
-(defconstant +fasl-version+ 2 "The version of the format of FASL files.")
+(defconstant +fasl-version+ 3 "The version of the format of FASL files.")
 (defvar *fasl-type* "fasl" "The type of the pathnames of compiled files.")
 
 ;;; The operations of a FASL.
@@ -201,7 +201,13 @@ by SLOT-NAMES, by default all, to their values in OBJECT."
            (%fasl-write (%code-constants object))
            (%fasl-register object))
           ((packagep object) (%fasl-register object) (%fasl-octet +fasl-package+) (%fasl-text (package-name object)))
-          ((pathnamep object) (%fasl-register object) (%fasl-octet +fasl-pathname+) (%fasl-text (namestring object)))
+          ;; A pathname is written as its version and its namestring, which
+          ;; does not give the version.
+          ((pathnamep object)
+           (%fasl-octet +fasl-pathname+)
+           (%fasl-write (pathname-version object))
+           (%fasl-register object)
+           (%fasl-text (namestring object)))
           ((hash-table-p object)
            ;; The test is written first, since the table is made from it.
            (%fasl-octet +fasl-hash-table+)
@@ -327,7 +333,9 @@ OBJECT itself."
       ((13) (%fasl-object (%fasl-read-unsigned)))
       ((14) (let ((name (%fasl-read-text)))
               (%fasl-note (or (find-package name) (error "No package named ~S." name)))))
-      ((15) (%fasl-note (pathname (%fasl-read-text))))
+      ((15) (let* ((version (%fasl-read)) (pathname (pathname (%fasl-read-text))))
+              (%structure-set pathname 5 version)
+              (%fasl-note pathname)))
       ((16) (let ((object (funcall (%make-function (%fasl-read)))))
               (%fasl-note object)
               (let ((initialization (%fasl-read)))

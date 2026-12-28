@@ -294,20 +294,24 @@ returns it."
           ((null (cdr forms)) (car forms))
           (t (cons 'progn (nreverse forms))))))
 
-(defun %modify-place (place update &optional environment)
-  "The form that binds the temporaries of PLACE and stores the value of the
-form that UPDATE returns from the form reading the place."
+(defun %modify-place (place update &optional environment bindings)
+  "The form that binds the temporaries of PLACE, then BINDINGS, and stores the
+value of the form that UPDATE returns from the form reading the place. The
+place is read after BINDINGS are evaluated (CLHS 5.1.3)."
   (multiple-value-bind (temporaries forms stores setter getter) (get-setf-expansion place environment)
     (list 'let* (append (%binding-pairs temporaries forms)
+                        bindings
                         (list (list (car stores) (funcall update getter))))
           setter)))
 
 (defmacro incf (place &optional (delta 1) &environment environment)
   "Adds DELTA to the number in PLACE; returns the new number."
-  (%modify-place place (lambda (getter) (list '+ getter delta)) environment))
+  (let ((value (gensym "DELTA")))
+    (%modify-place place (lambda (getter) (list '+ getter value)) environment (list (list value delta)))))
 (defmacro decf (place &optional (delta 1) &environment environment)
   "Subtracts DELTA from the number in PLACE; returns the new number."
-  (%modify-place place (lambda (getter) (list '- getter delta)) environment))
+  (let ((value (gensym "DELTA")))
+    (%modify-place place (lambda (getter) (list '- getter value)) environment (list (list value delta)))))
 (defmacro push (object place &environment environment)
   "Stores in PLACE its list with OBJECT consed onto it; returns the new list."
   (let ((value (gensym "OBJECT")))

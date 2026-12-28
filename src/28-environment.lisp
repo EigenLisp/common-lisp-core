@@ -430,6 +430,13 @@ MAKE-BROADCAST-STREAM)."
 (defun file-string-length (stream object)
   "The number of octets that writing the character or string OBJECT to the
 file stream STREAM would write."
+  (when (and (streamp stream) (eq (%stream-kind stream) :synonym))
+    (setq stream (%synonym-target stream)))
+  ;; A broadcast stream answers for its last stream, or 1 when it has none
+  ;; (CLHS, MAKE-BROADCAST-STREAM).
+  (when (and (streamp stream) (eq (%stream-kind stream) :broadcast))
+    (let ((last (car (last (%structure-ref stream 14)))))
+      (return-from file-string-length (if last (file-string-length last object) 1))))
   (unless (and (streamp stream) (eq (%stream-kind stream) :fd))
     (error 'type-error :datum stream :expected-type 'file-stream))
   (length (%string-octets (if (characterp object) (string object) object) nil)))

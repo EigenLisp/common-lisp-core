@@ -152,10 +152,27 @@ ignored, as SETF of FIND-CLASS allows (CLHS, FIND-CLASS)."
         (append slots (list slot)))))
 (defun %class-direct-slots (class) (get (%class-name class) '%direct-slots))
 
+(defun %forward-referenced-class (name)
+  "The class that stands for NAME, a superclass not yet defined: a standard
+class without slots, recorded as forward-referenced until DEFCLASS defines
+NAME, which then redefines it in place. A class with such a superclass has no
+instances (CLHS 4.3.1)."
+  (let ((class (%ensure-class name nil nil nil)))
+    (setf (get name '%forward-referenced) t)
+    class))
+
+(defun %forward-referenced-p (class)
+  "Whether CLASS stands for a superclass not yet defined."
+  (and (get (%class-name class) '%forward-referenced) t))
+
 (defun %ensure-class (name superclass-names direct-slots default-initargs)
   "Defines or redefines the standard class NAME. A standard class already
-named NAME is redefined in place, and so are its subclasses."
-  (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
+named NAME is redefined in place, and so are its subclasses. A superclass not
+yet defined is forward-referenced."
+  (remprop name '%forward-referenced)
+  (let* ((superclasses (mapcar (lambda (superclass)
+                                 (or (find-class superclass nil) (%forward-referenced-class superclass)))
+                               (or superclass-names '(standard-object))))
          (existing (find-class name nil))
          ;; A class is redefined only when NAME is its proper name (CLHS, DEFCLASS).
          (class (if (and existing (eql (%class-offset existing) 2) (eq (%class-name existing) name))
@@ -718,9 +735,19 @@ its lambda list and the applicable METHODS; 29-objects.lisp defines it."
           (%call-method (car arounds) arguments (append (cdr arounds) (list inner)))
           (%call-method inner arguments nil)))))
 
-(defun %call-next-method (arguments next-methods)
+(defun %call-next-method (arguments original next-methods)
+  "Calls the first of NEXT-METHODS with ARGUMENTS, or with ORIGINAL, the
+arguments of the method, when ARGUMENTS is NIL. New arguments must give the
+same ordered set of applicable methods as the original ones (CLHS 7.6.6.1.2,
+CALL-NEXT-METHOD)."
+  (when (and arguments next-methods (boundp '*%method-information*))
+    (let* ((information (gethash (car next-methods) *%method-information*))
+           (record (and information (car information) (%generic-function-record (car information)))))
+      (when (and record
+                 (not (equal (%applicable-methods record arguments) (%applicable-methods record original))))
+        (error "CALL-NEXT-METHOD: the arguments ~S give other applicable methods than ~S." arguments original))))
   (if next-methods
-      (%call-method (car next-methods) arguments (cdr next-methods))
+      (%call-method (car next-methods) (or arguments original) (cdr next-methods))
       (error "No next method")))
 
 ;;; The parts of a DEFMETHOD form: qualifiers, the specialized lambda list and
@@ -761,7 +788,7 @@ its lambda list and the applicable METHODS; 29-objects.lisp defines it."
           (%make-method ',qualifiers (list ,@(mapcar #'%specializer-form specializers))
                         (lambda (,arguments ,next)
                           (flet ((call-next-method (&rest arguments)
-                                   (%call-next-method (or arguments ,arguments) ,next))
+                                   (%call-next-method arguments ,arguments ,next))
                                  (next-method-p () (not (null ,next))))
                             (apply (lambda ,(%method-lambda-list lambda-list)
                                      ,@(first parsed)
@@ -930,19 +957,55 @@ the primary methods, which have the qualifier NAME, within the :AROUND methods."
                        (%method-groups %methods (list ,@group-tests) ',name)
                      (let (,@(when generic-function-option `((,generic-function-option %generic-function))))
                        ,(if arguments-option
-                            `(list 'apply
-                                   (list 'lambda ',(%arguments-lambda-list arguments-option)
-                                         (let () ,@body))
-                                   '%arguments)
+                            ;; Each variable of the :ARGUMENTS lambda list is
+                            ;; bound, while BODY makes the effective method
+                            ;; form, to a form that the effective method
+                            ;; evaluates to the argument (CLHS 7.6.6.4): its
+                            ;; own name, bound in the form by that lambda list.
+                            (let ((variables (%lambda-list-variables arguments-option)))
+                              `(list 'apply
+                                     (list 'lambda ',(%arguments-lambda-list arguments-option)
+                                           '(declare (ignorable ,@variables))
+                                           (let ,(mapcar (lambda (variable) `(,variable ',variable)) variables)
+                                             ,@body))
+                                     (list '%combination-arguments '%arguments
+                                           (%required-count (%structure-ref (%generic-function-record
+                                                                             %generic-function)
+                                                                            1))
+                                           ,(%required-count arguments-option))))
                             `(let () ,@body)))))
                  %options))))))
+
+(defun %lambda-list-variables (lambda-list)
+  "The variables that LAMBDA-LIST, an ordinary lambda list, binds, its
+supplied-p parameters included."
+  (let ((variables nil))
+    (dolist (parameter lambda-list (nreverse variables))
+      (cond ((member parameter lambda-list-keywords))
+            ((symbolp parameter) (push parameter variables))
+            (t (let ((variable (car parameter)))
+                 (push (if (consp variable) (cadr variable) variable) variables)
+                 (when (cddr parameter) (push (caddr parameter) variables))))))))
+
+(defun %combination-arguments (arguments required wanted)
+  "ARGUMENTS, of a generic function of REQUIRED required parameters, as the
+arguments of an :ARGUMENTS lambda list of WANTED required parameters: its
+excess required parameters receive NIL, and the excess required arguments are
+dropped (CLHS 7.6.6.4)."
+  (let ((head (subseq arguments 0 (min required (length arguments))))
+        (tail (nthcdr required arguments)))
+    (append (if (< required wanted)
+                (append head (make-list (- wanted required)))
+                (subseq head 0 wanted))
+            tail)))
 
 (defun %arguments-lambda-list (lambda-list)
   "LAMBDA-LIST of the :ARGUMENTS option, which ignores arguments beyond those
 it names."
-  (if (intersection lambda-list '(&rest &key &body))
-      lambda-list
-      (append lambda-list (list '&rest (gensym "IGNORE")))))
+  (cond ((and (member '&key lambda-list) (not (member '&allow-other-keys lambda-list)))
+         (append lambda-list (list '&allow-other-keys)))
+        ((intersection lambda-list '(&rest &key &body)) lambda-list)
+        (t (append lambda-list (list '&rest (gensym "IGNORE"))))))
 
 (define-method-combination + :identity-with-one-argument t)
 (define-method-combination and :identity-with-one-argument t)
@@ -1126,6 +1189,9 @@ that are unbound from their initforms."
   "Makes and initializes an instance of CLASS, a class or its name."
   (let ((class (if (symbolp class) (find-class class) class)))
     (when (%built-in-class-p class) (error "Cannot make an instance of the built-in class" (%class-name class)))
+    ;; A class with a superclass not yet defined is not finalized (CLHS 4.3.1).
+    (when (some #'%forward-referenced-p (class-precedence-list class))
+      (error "Cannot make an instance of ~S: a superclass is not yet defined." (%class-name class)))
     (let ((initargs (%defaulted-initargs class initargs)))
       (let ((instance (%allocate-instance class)))
         (when (fboundp '%check-initargs)

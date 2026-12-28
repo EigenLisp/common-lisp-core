@@ -24,7 +24,7 @@
 ;;;; instances by the forms of MAKE-LOAD-FORM. The form of a LOAD-TIME-VALUE
 ;;;; is compiled and called when the file is loaded.
 
-(defconstant +fasl-version+ 3 "The version of the format of FASL files.")
+(defconstant +fasl-version+ 4 "The version of the format of FASL files.")
 (defvar *fasl-type* "fasl" "The type of the pathnames of compiled files.")
 
 ;;; The operations of a FASL.
@@ -117,6 +117,10 @@ by SLOT-NAMES, by default all, to their values in OBJECT."
 (defvar *%fasl-table* nil "The objects written, by EQ, to their numbers.")
 (defvar *%fasl-count* 0 "The number of the next object.")
 (defvar *%fasl-in-progress* nil "The objects whose creation forms are being written.")
+(defvar *%fasl-deferred* nil
+  "The objects and initialization forms of the objects made within the creation
+form of another, most recent first: they are initialized after the outermost
+of those objects is made, in the order they were made.")
 
 (defun %fasl-octet (octet) (push octet *%fasl-octets*))
 (defun %fasl-unsigned (n)
@@ -243,7 +247,20 @@ OBJECT itself."
     (let ((*%fasl-in-progress* (cons object *%fasl-in-progress*)))
       (%fasl-write (%compile-to-code creation)))
     (%fasl-register object)
-    (%fasl-write (if initialization (%compile-to-code initialization) nil))))
+    ;; An object made within the creation form of another is initialized
+    ;; after the outermost is made, since its initialization form may refer
+    ;; to objects whose creation forms are still being written (CLHS 3.2.4.4).
+    (cond (*%fasl-in-progress*
+           (when initialization (push (cons object initialization) *%fasl-deferred*))
+           (%fasl-write nil)
+           (%fasl-unsigned 0))
+          (t
+           (%fasl-write (if initialization (%compile-to-code initialization) nil))
+           (let ((deferred (reverse *%fasl-deferred*)))
+             (setq *%fasl-deferred* nil)
+             (%fasl-unsigned (length deferred))
+             (dolist (entry deferred)
+               (%fasl-write (%compile-to-code (cdr entry)))))))))
 
 ;;; Reading
 
@@ -340,6 +357,10 @@ OBJECT itself."
               (%fasl-note object)
               (let ((initialization (%fasl-read)))
                 (when initialization (funcall (%make-function initialization))))
+              ;; The initialization forms deferred from objects made within
+              ;; the creation form of this one.
+              (dotimes (index (%fasl-read-unsigned))
+                (funcall (%make-function (%fasl-read))))
               object))
       ((17) (let ((table (make-hash-table :test (%fasl-read))))
               (%fasl-note table)
@@ -455,6 +476,7 @@ warnings were (CLHS, COMPILE-FILE)."
          (*%fasl-table* (make-hash-table :test 'eq))
          (*%fasl-count* 0)
          (*%fasl-in-progress* nil)
+         (*%fasl-deferred* nil)
          (*compile-file-pathname* input)
          (*compile-file-truename* truename)
          (*package* *package*))

@@ -312,9 +312,19 @@ not be similar to ARRAY (CLHS 22.1.3.7, 22.1.3.8)."
     (%output-object (aref vector i) stream (+ level 1)))
   (write-char #\) stream))
 
+(defun %dimensions-hidden-p (dimensions)
+  "Whether a dimension of zero in DIMENSIONS is followed by one that is not."
+  (cond ((null dimensions) nil)
+        ((and (eql (car dimensions) 0) (some #'plusp (cdr dimensions))) t)
+        (t (%dimensions-hidden-p (cdr dimensions)))))
+
 ;;; An array of a rank other than 1: #nA and its elements as nested lists.
 (defun %output-array (array stream level)
   (%check-array-readable array)
+  ;; After a dimension of zero, #nA cannot show the later dimensions, which
+  ;; are read back as zero.
+  (when (and *print-readably* (%dimensions-hidden-p (array-dimensions array)))
+    (error 'print-not-readable :object array))
   (let ((dimensions (array-dimensions array)) (index 0))
     (write-char #\# stream)
     (%write-integer (length dimensions) 10 stream)

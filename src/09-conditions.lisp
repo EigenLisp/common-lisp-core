@@ -364,6 +364,12 @@ invokes the debugger."
         ((11) (error 'program-error))
         ((12) (error 'type-error :datum object :expected-type 'double-float))
         ((14) (error "An image is saved with special bindings in effect."))
+        ;; Floating-point exceptions, with the first operand of the operation
+        ;; (plan decision 2.20).
+        ((15) (error 'floating-point-overflow :operands (list object)))
+        ((16) (error 'floating-point-underflow :operands (list object)))
+        ((17) (error 'division-by-zero :operands (list object)))
+        ((18) (error 'floating-point-invalid-operation :operands (list object)))
         (t (error "Trap" code object)))
     (use-value (value) :report "Use a value in place of the result." value)))
 

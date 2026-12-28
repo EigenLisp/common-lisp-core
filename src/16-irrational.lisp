@@ -106,12 +106,22 @@ diameter.")
           (values (/ fraction 2) (+ exponent adjust 1))
           (values fraction (+ exponent adjust))))))
 
+(defmacro %with-underflow-masked (&body body)
+  "Evaluates BODY with underflow masked: for the series of the functions
+below, whose terms may underflow to zero for small arguments where the result
+does not (plan decision 2.20)."
+  (let ((mask (gensym "MASK")))
+    `(let ((,mask (%float-trap-mask)))
+       (unwind-protect (progn (%set-float-trap-mask (%fixnum-logior ,mask 2)) ,@body)
+         (%set-float-trap-mask ,mask)))))
+
 (defun %polynomial (x coefficients)
   "The polynomial with COEFFICIENTS, from the constant term, at X, by Horner's
-rule."
-  (let ((sum (%double 0)))
-    (dolist (c (reverse coefficients) sum)
-      (setq sum (+ c (* sum x))))))
+rule. Its terms may underflow without the result underflowing."
+  (%with-underflow-masked
+    (let ((sum (%double 0)))
+      (dolist (c (reverse coefficients) sum)
+        (setq sum (+ c (* sum x)))))))
 
 (defun %taylor-coefficients (start step count signed)
   "COUNT coefficients 1/K! of a Taylor series, for K from START by STEP,
@@ -133,8 +143,9 @@ alternating in sign when SIGNED."
 (defun %exp-double (x)
   (cond ((not (%double-finite-p x))
          (if (and (< x 0) (not (/= x x))) (%double 0) x))
-        ((> x 709.782712893384d0) (error 'floating-point-overflow :operation 'exp :operands (list x)))
-        ((< x -745.1332191019412d0) (%double 0))
+        ((> x 709.782712893384d0)
+         (%float-exception 1 'floating-point-overflow 'exp (list x) (%double-from-bits 2146435072 0)))
+        ((< x -745.1332191019412d0) (%float-exception 2 'floating-point-underflow 'exp (list x) (%double 0)))
         (t (let* ((n (round x *ln2*))
                   (r (- (- (- x (* n (first *ln2-parts*))) (* n (second *ln2-parts*)))
                         (* n (third *ln2-parts*)))))
@@ -175,8 +186,8 @@ alternating in sign when SIGNED."
              (n (round exact half-pi)))
         (values (%double (- exact (* n half-pi))) (mod n 4)))))
 
-(defun %sin-kernel (r) (* r (%polynomial (* r r) *sin-coefficients*)))
-(defun %cos-kernel (r) (%polynomial (* r r) *cos-coefficients*))
+(defun %sin-kernel (r) (* r (%polynomial (%with-underflow-masked (* r r)) *sin-coefficients*)))
+(defun %cos-kernel (r) (%polynomial (%with-underflow-masked (* r r)) *cos-coefficients*))
 
 (defun %sin-double (x)
   (if (not (%double-finite-p x))
@@ -205,9 +216,10 @@ alternating in sign when SIGNED."
         ((> x 1) (- *half-pi* (%atan-double (/ (%double 1) x))))
         ((> x *tan-pi-12*)
          (+ (/ pi 6) (%atan-double (/ (- (* x *sqrt-3*) 1) (+ x *sqrt-3*)))))
-        (t (let ((x2 (* x x)) (sum (%double 0)))
-             (do ((k 31 (- k 2))) ((< k 1))
-               (setq sum (+ (/ (if (= (mod k 4) 1) (%double 1) (%double -1)) k) (* x2 sum))))
+        (t (let ((sum (%with-underflow-masked
+                        (let ((x2 (* x x)) (sum (%double 0)))
+                          (do ((k 31 (- k 2))) ((< k 1) sum)
+                            (setq sum (+ (/ (if (= (mod k 4) 1) (%double 1) (%double -1)) k) (* x2 sum))))))))
              (* x sum)))))
 
 (defun %atan2-double (y x)
@@ -323,16 +335,16 @@ its phase."
 otherwise -I LOG (IZ + SQRT (1 - Z^2))."
   (if (and (realp number) (<= -1 number 1))
       (let ((x (%float number)))
-        (%atan2-double x (%double-sqrt (- 1 (* x x)))))
+        (%atan2-double x (%double-sqrt (- 1 (%with-underflow-masked (* x x))))))
       (let ((z (%complex-float number)))
-        (* (complex 0 -1) (log (+ (* (complex 0 1) z) (sqrt (- 1 (* z z)))))))))
+        (* (complex 0 -1) (log (+ (* (complex 0 1) z) (sqrt (- 1 (%with-underflow-masked (* z z))))))))))
 
 (defun acos (number)
   "The arc cosine of NUMBER: a real in [0, PI] for a real in [-1, 1], and
 otherwise PI/2 - ASIN Z."
   (if (and (realp number) (<= -1 number 1))
       (let ((x (%float number)))
-        (%atan2-double (%double-sqrt (- 1 (* x x))) x))
+        (%atan2-double (%double-sqrt (- 1 (%with-underflow-masked (* x x)))) x))
       (- *half-pi* (asin number))))
 
 (defun atan (y &optional (x nil x-p))
@@ -355,7 +367,7 @@ otherwise PI/2 - ASIN Z."
         (complex (* (sinh x) (%cos-double y)) (* (cosh x) (%sin-double y))))
       (let ((x (%float number)))
         (if (< (abs x) 1)
-            (* x (%polynomial (* x x) *sinh-coefficients*))
+            (* x (%polynomial (%with-underflow-masked (* x x)) *sinh-coefficients*))
             (let ((e (%exp-double (abs x))))
               (* (%double-sign x) (/ (- e (/ (%double 1) e)) 2)))))))
 
@@ -380,12 +392,13 @@ otherwise PI/2 - ASIN Z."
   "The inverse hyperbolic sine of NUMBER: LOG (Z + SQRT (1 + Z^2))."
   (if (complexp number)
       (let ((z (%complex-float number)))
-        (log (+ z (sqrt (+ 1 (* z z))))))
+        (log (+ z (sqrt (+ 1 (%with-underflow-masked (* z z)))))))
       (let* ((x (%float number)) (a (abs x)))
         (* (%double-sign x)
            (if (> a 1.0d8)
                (+ (%log-double a) *ln2*)
-               (%log1p-double (+ a (/ (* a a) (+ 1 (%double-sqrt (+ 1 (* a a))))))))))))
+               (%log1p-double (+ a (%with-underflow-masked
+                                       (let ((a2 (* a a))) (/ a2 (+ 1 (%double-sqrt (+ 1 a2)))))))))))))
 
 (defun acosh (number)
   "The inverse hyperbolic cosine of NUMBER: for a real not below 1,

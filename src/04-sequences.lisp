@@ -683,8 +683,10 @@ otherwise a new array. Elements at subscripts valid in both keep their values
       (error "The array has no fill pointer:" array))
     (let ((new (make-array dimensions :element-type (array-element-type array)
                                       :fill-pointer (and (array-has-fill-pointer-p array)
-                                                         (cond ((not fill-pointer-p) (min (fill-pointer array)
-                                                                                          (car dimensions)))
+                                                         ;; A fill pointer of NIL leaves it as it is
+                                                         ;; (CLHS, ADJUST-ARRAY).
+                                                         (cond ((or (not fill-pointer-p) (null fill-pointer))
+                                                                (min (fill-pointer array) (car dimensions)))
                                                                ((eq fill-pointer t) (car dimensions))
                                                                (t fill-pointer)))
                                       :adjustable t

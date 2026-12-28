@@ -1282,22 +1282,23 @@ BODY, and its identity when IDENTITY is true (CLHS, PRINT-UNREADABLE-OBJECT)."
                 (or (fourth parsed) (fourth slot))))
         slot)))
 
-(defun %structure-layout (include own-slots type named offset)
-  "The layout of a typed structure: that of the structure INCLUDE, OFFSET
-unused elements, its name when NAMED, and the names of OWN-SLOTS."
+(defun %structure-layout (name include own-slots type named offset)
+  "The layout of a typed structure NAME: that of the structure INCLUDE, OFFSET
+unused elements, (:NAME NAME) when NAMED, and the names of OWN-SLOTS. An
+included structure keeps its own name in its part (CLHS, DEFSTRUCT)."
   (and type
        (append (getf (%structure-description include) :layout)
                (make-list (or offset 0) :initial-element :pad)
-               (if named (list :name) nil)
+               (if named (list (list :name name)) nil)
                (mapcar #'first own-slots))))
 
-(defun %define-structure (name include included-slots own-slots type named offset)
+(defun %define-structure (name include included-slots own-slots type named offset &optional (element-type t))
   "Records the description of the structure NAME, and makes its class when it
-has no TYPE."
-  (let ((layout (%structure-layout include own-slots type named offset)))
+has no TYPE. A structure of type VECTOR is a vector of ELEMENT-TYPE."
+  (let ((layout (%structure-layout name include own-slots type named offset)))
     (setf (get name '%structure-description)
           (list :slots (append included-slots own-slots) :type type :named (or (null type) named)
-                :layout layout))
+                :layout layout :element-type element-type))
     (unless type
       (let ((class (%make-class name (list (find-class (or include 'structure-object))) nil nil nil)))
         (%structure-set class 2 (%compute-class-precedence-list class))
@@ -1347,12 +1348,18 @@ compared directly, without TYPEP, on this path of every accessor."
   "A typed structure NAME, as a list or a vector, whose slots hold VALUES."
   (let* ((description (%structure-description name))
          (slot-names (mapcar #'first (getf description :slots)))
-         (elements (mapcar (lambda (element)
-                             (cond ((eq element :pad) nil)
-                                   ((eq element :name) name)
-                                   (t (nth (position element slot-names) values))))
-                           (getf description :layout))))
-    (if (eq (getf description :type) 'list) elements (coerce elements 'vector))))
+         (layout (getf description :layout)))
+    (flet ((element (entry)
+             (if (consp entry) (second entry) (nth (position entry slot-names) values))))
+      (if (eq (getf description :type) 'list)
+          (mapcar (lambda (entry) (if (eq entry :pad) nil (element entry))) layout)
+          ;; A vector of the element type of the structure, whose unused
+          ;; elements keep the initial value of a new vector.
+          (let ((vector (make-array (length layout) :element-type (getf description :element-type)))
+                (index 0))
+            (dolist (entry layout vector)
+              (unless (eq entry :pad) (setf (aref vector index) (element entry)))
+              (setq index (+ index 1))))))))
 
 (defun copy-structure (structure)
   "A new structure of the type of STRUCTURE whose slots hold the same values."
@@ -1415,12 +1422,15 @@ of a structure with SLOTS; MAKE names the function that builds the structure."
            (,make ',name (list ,@(mapcar (lambda (slot)
                                             (if (member (first slot) variables) (first slot) (second slot)))
                                           slots)))))
-      `(defun ,(first constructor) (&key ,@(mapcar (lambda (slot)
-                                                      (list (list (%make-keyword (symbol-name (first slot)))
-                                                                  (first slot))
-                                                            (second slot)))
-                                                    slots))
-         (,make ',name (list ,@(mapcar #'first slots))))))
+      ;; Each keyword parameter binds a variable of its own, not the slot
+      ;; name, which may name a special variable, a constant or a keyword.
+      (let ((pairs (mapcar (lambda (slot) (cons slot (gensym (symbol-name (first slot))))) slots)))
+        `(defun ,(first constructor) (&key ,@(mapcar (lambda (pair)
+                                                        (list (list (%make-keyword (symbol-name (first (car pair))))
+                                                                    (cdr pair))
+                                                              (second (car pair))))
+                                                      pairs))
+           (,make ',name (list ,@(mapcar #'cdr pairs)))))))
 
 (defun %structure-option (options keyword)
   "The option KEYWORD of OPTIONS, as a list (KEYWORD ARGUMENT ...), or NIL."
@@ -1465,6 +1475,7 @@ their SETF expanders unless a slot is read-only."
                           (t (string (second conc-option)))))
          (type-option (%structure-option options :type))
          (type (and type-option (if (consp (second type-option)) 'vector (second type-option))))
+         (element-type (if (and type-option (consp (second type-option))) (second (second type-option)) t))
          (named (and (%structure-option options :named) t))
          (offset (second (%structure-option options :initial-offset)))
          (include-option (%structure-option options :include))
@@ -1474,7 +1485,7 @@ their SETF expanders unless a slot is read-only."
                                       (getf (%structure-description include) :slots))))
          (own-slots (mapcar #'%parse-slot-description slot-descriptions))
          (slots (append included-slots own-slots))
-         (layout (%structure-layout include own-slots type named offset))
+         (layout (%structure-layout name include own-slots type named offset))
          (default-constructor (list (intern (concatenate 'string "MAKE-" string-name))))
          (constructor-options (remove-if-not (lambda (option)
                                                (eq (if (consp option) (car option) option) :constructor))
@@ -1498,7 +1509,13 @@ their SETF expanders unless a slot is read-only."
          (print-function (%structure-option options :print-function))
          (print-object (%structure-option options :print-object))
          (make (if type '%make-typed-structure '%make-structure-instance))
-         (name-position (position :name layout)))
+         (name-position (position-if (lambda (entry) (and (consp entry) (eq (second entry) name))) layout)))
+    ;; A predicate needs a name to test, and a name needs an element type that
+    ;; holds a symbol (CLHS, DEFSTRUCT).
+    (when (and type (not named) (consp predicate-option) (cdr predicate-option) (second predicate-option))
+      (error "DEFSTRUCT ~S: the option :PREDICATE needs :NAMED with :TYPE." name))
+    (when (and named (eq type 'vector) (not (subtypep 'symbol element-type)))
+      (error "DEFSTRUCT ~S: a vector of ~S cannot hold the name." name element-type))
     ;; A copier and a predicate that are named explicitly as NIL are not
     ;; defined: (:COPIER NIL) and (:PREDICATE NIL).
     (when (and (consp copier-option) (cdr copier-option) (null (second copier-option))) (setq copier nil))
@@ -1506,7 +1523,8 @@ their SETF expanders unless a slot is read-only."
       (setq predicate nil))
     `(progn
        (eval-when (:compile-toplevel :load-toplevel :execute)
-         (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset))
+         (%define-structure ',name ',include ',included-slots ',own-slots ',type ,named ',offset
+                            ',element-type))
        ,@(%structure-accessor-definitions name type slots layout conc-name)
        ,@(mapcar (lambda (constructor) (%structure-constructor name constructor slots make)) constructors)
        ,@(let ((keyword-constructor (find-if (lambda (constructor) (null (cdr constructor))) constructors)))

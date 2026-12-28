@@ -1928,6 +1928,21 @@
                (let ((x :good))
                  (with-output-to-string (s (make-array 1 :element-type 'character :fill-pointer 0)
                                            :element-type (return-from done x)))))))
+
+;;; Typed structures, keyword constructors, ADJUST-ARRAY with a fill pointer of NIL
+(defstruct (test-bit-struct (:type (vector bit))) (a 0 :type bit) (b 1 :type bit))
+(defstruct (test-list-55 (:type list) (:initial-offset 2) :named) a b)
+(defstruct (test-list-56 (:type list) (:initial-offset 1) (:include test-list-55) :named) c)
+(defstruct test-odd-slots :k array-rank-limit)
+(check 'typed-structures '(#*01 (test-list-55 1 2 test-list-56 3) (4 5) :error)
+       (list (make-test-bit-struct)
+             (let ((s (make-test-list-56 :a 1 :b 2 :c 3))) (mapcar (lambda (i) (nth i s)) '(2 3 4 6 7)))
+             (let ((s (make-test-odd-slots :k 4 :array-rank-limit 5)))
+               (list (test-odd-slots-k s) (test-odd-slots-array-rank-limit s)))
+             (handler-case (eval '(defstruct (test-bad-struct (:type (vector double-float)) :named)))
+               (error () :error))))
+(check 'adjust-array-fill-pointer-nil 3
+       (fill-pointer (adjust-array (make-array 5 :fill-pointer 3) 4 :fill-pointer nil)))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

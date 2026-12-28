@@ -201,7 +201,10 @@ later one, or with FROM-END by an earlier one."
 (defun member-if (predicate list &key key)
   (let ((predicate (%designated-function predicate)) (key (and key (%designated-function key))))
     (do ((tail (%check-list list) (cdr tail)))
-        ((atom tail) nil)
+        ((atom tail)
+         ;; A dotted list is not a list for MEMBER-IF (CLHS, MEMBER).
+         (when tail (error 'type-error :datum list :expected-type 'list))
+         nil)
       (when (funcall predicate (%key key (car tail))) (return tail)))))
 (defun member-if-not (predicate list &key key)
   (member-if (%if-not predicate) list :key key))
@@ -246,7 +249,11 @@ later one, or with FROM-END by an earlier one."
 
 (defun get-properties (plist indicator-list)
   "The first indicator of PLIST in INDICATOR-LIST, its value and the tail of
-PLIST that begins with it; NIL, NIL and NIL when there is none."
+PLIST that begins with it; NIL, NIL and NIL when there is none. INDICATOR-LIST
+must be a proper list."
+  (do ((tail indicator-list (cdr tail)))
+      ((atom tail)
+       (when tail (error 'type-error :datum indicator-list :expected-type 'list))))
   (do ((tail plist (cddr tail)))
       ((null tail) (values nil nil nil))
     (when (member (car tail) indicator-list :test #'eq)
@@ -262,13 +269,16 @@ PLIST that begins with it; NIL, NIL and NIL when there is none."
                (setf (cdr previous) (cdddr previous))
                (return (values plist t)))))))
 
-(defmacro remf (place indicator)
+(defmacro remf (place indicator &environment environment)
   "Removes the property INDICATOR from the property list in PLACE; true when it
-was there."
-  (let ((plist (gensym "PLIST")) (found (gensym "FOUND")))
-    `(multiple-value-bind (,plist ,found) (%remf ,place ,indicator)
-       (setf ,place ,plist)
-       ,found)))
+was there. The subforms of PLACE are evaluated once, then INDICATOR, and then
+the place is read (CLHS 5.1.3)."
+  (multiple-value-bind (temporaries forms stores setter getter) (get-setf-expansion place environment)
+    (let ((key (gensym "INDICATOR")) (found (gensym "FOUND")))
+      `(let* (,@(mapcar #'list temporaries forms) (,key ,indicator))
+         (multiple-value-bind (,(car stores) ,found) (%remf ,getter ,key)
+           ,setter
+           ,found)))))
 
 ;;; Sets
 

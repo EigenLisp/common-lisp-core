@@ -319,7 +319,25 @@ and DEFINE-CONDITION."
        ;; of both SYMBOL and LIST.
        (not (and (member ca '(symbol list)) (member cb '(symbol list))))))
 
+(defun %witness-against-p (a b)
+  "Whether an object of a fixed sample, one of each kind, is of the normalized
+type A and not of B, which shows that A is not a subtype of B. Types with
+SATISFIES are not tested, since their predicates may have effects."
+  (labels ((satisfies-p (type)
+             (and (consp type) (or (eq (car type) 'satisfies) (some #'satisfies-p type)))))
+    (and (not (satisfies-p a)) (not (satisfies-p b))
+         (some (lambda (object)
+                 (handler-case (and (typep object a) (not (typep object b)))
+                   (error () nil)))
+               (list 0 (expt 2 70) 1/2 1.5 #c(1 2) 'a nil (cons 1 2) "s" #\a #(1) #*1)))))
+
 (defun subtypep (type-1 type-2 &optional environment)
-  "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined."
+  "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined. When
+the rules leave it undetermined, an object of TYPE-1 that is not of TYPE-2
+determines that it is not."
   (declare (ignore environment))
-  (%subtypep (%normalize-type type-1) (%normalize-type type-2)))
+  (let ((a (%normalize-type type-1)) (b (%normalize-type type-2)))
+    (multiple-value-bind (included known) (%subtypep a b)
+      (cond (known (values included t))
+            ((%witness-against-p a b) (values nil t))
+            (t (values nil nil))))))

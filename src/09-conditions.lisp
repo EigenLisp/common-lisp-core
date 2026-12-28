@@ -349,7 +349,8 @@ invokes the debugger."
   (restart-case
       (case code
         ((1) (error 'type-error :datum object :expected-type 'fixnum))
-        ((2) (error 'type-error :datum object :expected-type 'list))
+        ;; NIL traps only where a cons is required, as by RPLACA and RPLACD.
+        ((2) (error 'type-error :datum object :expected-type (if (null object) 'cons 'list)))
         ((3) (error 'arithmetic-error :operation 'overflow :operands (list object)))
         ((4) (error 'division-by-zero :operands (list object)))
         ;; A call of an object that is no function and no function name.

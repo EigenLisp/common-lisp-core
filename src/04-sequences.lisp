@@ -150,6 +150,8 @@ functions of characters here go through it."
 (defun fourth (list) (nth 3 list))
 (defun fifth (list) (nth 4 list))
 (defun make-list (size &key initial-element)
+  (unless (and (integerp size) (>= size 0))
+    (error 'type-error :datum size :expected-type '(integer 0)))
   (let ((list nil)) (dotimes (i size list) (push initial-element list))))
 (defun acons (key datum alist) (cons (cons key datum) alist))
 (defun pairlis (keys data &optional alist)

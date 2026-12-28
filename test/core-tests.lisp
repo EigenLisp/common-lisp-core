@@ -1950,7 +1950,7 @@
              (handler-case (find 'e '(a b c . d))
                (type-error (e) (typep (type-error-datum e) (type-error-expected-type e))))))
 (check 'fasl-pathname-version t
-       (let ((source "/tmp/eigenlisp-test-pathname.lisp"))
+       (let ((source *test-file*))
          (with-open-file (out source :direction :output :if-exists :supersede)
            (write-string "(defun test-fasl-pathname () '#.(make-pathname :name \"x\" :version :newest))" out))
          (load (compile-file source))

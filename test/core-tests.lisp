@@ -1690,7 +1690,7 @@
 (check 'map-into-fill-pointer '(5 (1 2 3 4 5))
        (let ((a (make-array 6 :initial-element 'x :fill-pointer 3)))
          (map-into a #'identity '(1 2 3 4 5))
-         (list (fill-pointer a) (coerce a 'list)))))
+         (list (fill-pointer a) (coerce a 'list))))
 
 (check 'gensym-names-and-counter '(nil "G1" 12346 "G7" :type-error)
        (list (string= (symbol-name (gensym)) (symbol-name (gensym)))

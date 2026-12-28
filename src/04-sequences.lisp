@@ -856,13 +856,18 @@ admit LIST (CLHS 17.1)."
 (defun notevery (predicate sequence &rest sequences)
   (not (apply #'every predicate sequence sequences)))
 
+(defun %proper-list-p (object)
+  "Whether OBJECT is a list that ends in NIL."
+  (do ((tail object (cdr tail)))
+      ((atom tail) (null tail))))
+
 (defun length (sequence)
   "The number of elements of SEQUENCE, a proper sequence: a dotted list signals
 a TYPE-ERROR (CLHS, LENGTH)."
   (if (listp sequence)
       (do ((tail sequence (cdr tail)) (count 0 (+ count 1)))
           ((atom tail)
-           (when tail (error 'type-error :datum sequence :expected-type 'list))
+           (when tail (error 'type-error :datum sequence :expected-type '(and list (satisfies %proper-list-p))))
            count))
       (cond ((%simple-1d-p sequence) (%object-ref sequence 0))
             ((vectorp sequence) (or (%header-ref sequence 2) (%header-ref sequence 4)))

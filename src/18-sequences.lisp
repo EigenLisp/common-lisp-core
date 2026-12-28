@@ -203,7 +203,7 @@ later one, or with FROM-END by an earlier one."
     (do ((tail (%check-list list) (cdr tail)))
         ((atom tail)
          ;; A dotted list is not a list for MEMBER-IF (CLHS, MEMBER).
-         (when tail (error 'type-error :datum list :expected-type 'list))
+         (when tail (error 'type-error :datum list :expected-type '(and list (satisfies %proper-list-p))))
          nil)
       (when (funcall predicate (%key key (car tail))) (return tail)))))
 (defun member-if-not (predicate list &key key)
@@ -253,7 +253,7 @@ PLIST that begins with it; NIL, NIL and NIL when there is none. INDICATOR-LIST
 must be a proper list."
   (do ((tail indicator-list (cdr tail)))
       ((atom tail)
-       (when tail (error 'type-error :datum indicator-list :expected-type 'list))))
+       (when tail (error 'type-error :datum indicator-list :expected-type '(and list (satisfies %proper-list-p))))))
   (do ((tail plist (cddr tail)))
       ((null tail) (values nil nil nil))
     (when (member (car tail) indicator-list :test #'eq)
@@ -407,8 +407,12 @@ replaced by the cdr of that pair."
   "A copy of LIST without its last N elements."
   (%check-count n)
   (%check-list list)
-  (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))))
-    (if (<= length n) nil (subseq list 0 (- length n)))))
+  ;; The conses are copied one by one, so that a dotted list is accepted.
+  (let ((length (do ((tail list (cdr tail)) (count 0 (+ count 1))) ((atom tail) count)))
+        (result nil))
+    (dotimes (index (- length n) (nreverse result))
+      (push (car list) result)
+      (setq list (cdr list)))))
 
 (defun nbutlast (list &optional (n 1))
   "LIST without its last N elements, changed in place."

@@ -1943,6 +1943,18 @@
                (error () :error))))
 (check 'adjust-array-fill-pointer-nil 3
        (fill-pointer (adjust-array (make-array 5 :fill-pointer 3) 4 :fill-pointer nil)))
+
+;;; Dotted lists and pathnames in compiled files
+(check 'dotted-lists '((a b) nil)
+       (list (butlast (list* 'a 'b 'c 'd) 1)
+             (handler-case (find 'e '(a b c . d))
+               (type-error (e) (typep (type-error-datum e) (type-error-expected-type e))))))
+(check 'fasl-pathname-version t
+       (let ((source "/tmp/eigenlisp-test-pathname.lisp"))
+         (with-open-file (out source :direction :output :if-exists :supersede)
+           (write-string "(defun test-fasl-pathname () '#.(make-pathname :name \"x\" :version :newest))" out))
+         (load (compile-file source))
+         (equal (test-fasl-pathname) (make-pathname :name "x" :version :newest))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

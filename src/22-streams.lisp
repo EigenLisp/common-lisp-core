@@ -32,7 +32,8 @@
 (defun make-echo-stream (input-stream output-stream)
   "A stream that reads from INPUT-STREAM, writing what it reads to
 OUTPUT-STREAM, and writes to OUTPUT-STREAM."
-  (%make-stream :echo :direction :io :input input-stream :output output-stream))
+  (%make-stream :echo :direction :io :input input-stream :output output-stream
+                      :element-type (stream-element-type input-stream)))
 (defun echo-stream-input-stream (stream) (%structure-ref stream 13))
 (defun echo-stream-output-stream (stream) (%structure-ref stream 14))
 
@@ -130,10 +131,34 @@ stream is followed to its input stream."
   (let ((stream (%input-stream stream)))
     (or (and (%structure-ref stream 8) t)
         (case (%stream-kind stream)
-          ((:string-input :fd) (< (%structure-ref stream 6) (%structure-ref stream 7)))
+          ((:string-input) (< (%structure-ref stream 6) (%structure-ref stream 7)))
+          ;; The buffer of a file stream is filled, without waiting, to see
+          ;; whether the file has more.
+          ((:fd) (or (< (%structure-ref stream 6) (%structure-ref stream 7))
+                     (and (%structure-ref stream 11)
+                          (>= (%stream-read-octet stream) 0)
+                          (progn (%structure-set stream 6 (- (%structure-ref stream 6) 1)) t))))
           ((:concatenated) (some #'listen (%structure-ref stream 13)))
           ((:echo) (listen (%structure-ref stream 13)))
           (t nil)))))
+
+(defun peek-char (&optional peek-type stream (eof-error-p t) eof-value recursive-p)
+  "The next character of STREAM that PEEK-TYPE accepts, left to be read: the
+next one when PEEK-TYPE is NIL, the next that is not whitespace when it is T,
+or the next equal to it when it is a character. An echo stream echoes the
+characters skipped but not the one returned, which is echoed when it is read."
+  (declare (ignore recursive-p))
+  (let* ((stream (%input-stream stream))
+         (echo (and (eq (%stream-kind stream) :echo) (null (%structure-ref stream 8)) stream))
+         (source (if echo (%input-stream (%structure-ref echo 13)) stream)))
+    (loop (let ((code (%stream-read-code source)))
+            (cond ((< code 0) (return (%end-of-file stream eof-error-p eof-value)))
+                  ((or (null peek-type)
+                       (and (eq peek-type t) (not (%whitespace-code-p code)))
+                       (and (characterp peek-type) (= code (char-code peek-type))))
+                   (%stream-unread-code source code)
+                   (return (code-char code)))
+                  (echo (write-char (code-char code) (%structure-ref echo 14))))))))
 
 (defun fresh-line (&optional stream)
   "Writes a newline to STREAM unless it is at the start of a line; returns
@@ -172,6 +197,36 @@ are signed; NIL for a stream of characters."
          (if (and (integerp low) (integerp high))
              (%integer-type-width low high)
              (values 8 t))))
+      ;; A union of integer types takes the width of its least and greatest
+      ;; elements.
+      ((or)
+       (multiple-value-bind (low high) (%integer-type-bounds element-type)
+         (if low (%integer-type-width low high) nil)))
+      (t nil))))
+
+(defun %integer-type-bounds (type)
+  "The least and greatest integers of the integer TYPE, given by BIT, MOD,
+UNSIGNED-BYTE, SIGNED-BYTE, a bounded INTEGER or a union of these; NIL when
+TYPE is none of them."
+  (let ((name (if (consp type) (car type) type))
+        (arguments (if (consp type) (cdr type) nil)))
+    (case name
+      ((bit) (values 0 1))
+      ((mod) (values 0 (- (car arguments) 1)))
+      ((unsigned-byte) (if (integerp (car arguments)) (values 0 (- (ash 1 (car arguments)) 1)) nil))
+      ((signed-byte) (if (integerp (car arguments))
+                         (values (- (ash 1 (- (car arguments) 1))) (- (ash 1 (- (car arguments) 1)) 1))
+                         nil))
+      ((integer)
+       (let ((low (car arguments)) (high (cadr arguments)))
+         (when (consp low) (setq low (+ (car low) 1)))
+         (when (consp high) (setq high (- (car high) 1)))
+         (if (and (integerp low) (integerp high)) (values low high) nil)))
+      ((or)
+       (let ((bounds (mapcar (lambda (type) (multiple-value-list (%integer-type-bounds type))) arguments)))
+         (if (and bounds (every #'car bounds))
+             (values (reduce #'min (mapcar #'first bounds)) (reduce #'max (mapcar #'second bounds)))
+             nil)))
       (t nil))))
 
 (defun %stream-byte-format (stream)
@@ -301,12 +356,16 @@ SEQUENCE."
       (file-position (symbol-function 'file-position)))
   (fset 'file-length
         (lambda (stream)
+          (when (and (streamp stream) (eq (%stream-kind stream) :synonym))
+            (setq stream (%synonym-target stream)))
           (if (and (streamp stream) (eq (%stream-kind stream) :broadcast))
               (let ((last (car (last (%structure-ref stream 14)))))
                 (if last (file-length last) 0))
               (funcall file-length stream))))
   (fset 'file-position
         (lambda (stream &optional (position nil position-p))
+          (when (and (streamp stream) (eq (%stream-kind stream) :synonym))
+            (setq stream (%synonym-target stream)))
           (if (and (streamp stream) (eq (%stream-kind stream) :broadcast))
               (let ((last (car (last (%structure-ref stream 14)))))
                 (cond (last (if position-p (file-position last position) (file-position last)))

@@ -48,9 +48,14 @@
 (defun stream-element-type (stream) (%structure-ref (%check-stream stream) 12))
 
 (defun make-string-output-stream (&key (element-type 'character))
-  (%make-stream :string-output :direction :output))
+  (%make-stream :string-output :direction :output :element-type element-type))
 (defun get-output-stream-string (stream)
-  (let ((string (coerce (reverse (%structure-ref stream 4)) 'string)))
+  "The characters written to STREAM since it was made or this was last called,
+as a string of the element type of STREAM: a string of element type NIL holds
+none (plan decision 2.13)."
+  (let ((string (if (and (null (%structure-ref stream 4)) (null (%structure-ref stream 12)))
+                    (make-array 0 :element-type nil)
+                    (coerce (reverse (%structure-ref stream 4)) 'string))))
     (%structure-set stream 4 nil)
     string))
 (defun make-string-input-stream (string &optional (start 0) end)
@@ -260,7 +265,11 @@ it in place of a newline."
   (if (not (eq (%stream-kind stream) :fd))
       (if position
           (progn (%structure-set stream 6 position) t)
-          (if (eq (%stream-kind stream) :string-input) (%structure-ref stream 6) nil))
+          (case (%stream-kind stream)
+            ((:string-input) (%structure-ref stream 6))
+            ;; The characters written so far (CLHS, FILE-POSITION).
+            ((:string-output) (length (%structure-ref stream 4)))
+            (t nil)))
       (if position
           (progn (%structure-set stream 6 0) (%structure-set stream 7 0) (%structure-set stream 8 nil)
                  (>= (%file-position-of (%structure-ref stream 1) position) 0))
@@ -276,16 +285,18 @@ it in place of a newline."
      ,@(%declarations-of body)
      (multiple-value-prog1 (progn ,@(body-forms body nil))
        ,@(when index `((setf ,index (file-position ,variable)))))))
-(defmacro with-output-to-string ((variable &optional string &key element-type) &body body)
-  (let ((target (gensym "STRING")))
+(defmacro with-output-to-string ((variable &optional string &key (element-type ''character)) &body body)
+  (let ((target (gensym "STRING")) (type (gensym "ELEMENT-TYPE")))
     (if string
-        ;; The string form is evaluated outside the scope of the declarations.
-        `(let ((,target ,string))
+        ;; The string and element type forms are evaluated outside the scope
+        ;; of the declarations; the element type is not used with a string.
+        `(let ((,target ,string) (,type ,element-type))
+           (declare (ignore ,type))
            (let ((,variable (make-string-output-stream)))
              ,@(%declarations-of body)
              (multiple-value-prog1 (progn ,@(body-forms body nil))
                (dolist (c (coerce (get-output-stream-string ,variable) 'list)) (vector-push-extend c ,target)))))
-        `(let ((,variable (make-string-output-stream)))
+        `(let ((,variable (make-string-output-stream :element-type ,element-type)))
            ,@(%declarations-of body)
            (progn ,@(body-forms body nil))
            (get-output-stream-string ,variable)))))

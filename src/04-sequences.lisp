@@ -855,8 +855,13 @@ admit LIST (CLHS 17.1)."
   (not (apply #'every predicate sequence sequences)))
 
 (defun length (sequence)
+  "The number of elements of SEQUENCE, a proper sequence: a dotted list signals
+a TYPE-ERROR (CLHS, LENGTH)."
   (if (listp sequence)
-      (do ((tail sequence (cdr tail)) (count 0 (+ count 1))) ((atom tail) count))
+      (do ((tail sequence (cdr tail)) (count 0 (+ count 1)))
+          ((atom tail)
+           (when tail (error 'type-error :datum sequence :expected-type 'list))
+           count))
       (cond ((%simple-1d-p sequence) (%object-ref sequence 0))
             ((vectorp sequence) (or (%header-ref sequence 2) (%header-ref sequence 4)))
             (t (error 'type-error :datum sequence :expected-type 'sequence)))))

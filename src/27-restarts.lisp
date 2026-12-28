@@ -310,6 +310,16 @@ continued by storing a new value in KEYPLACE."
                 (%package-error package "~S is not accessible in ~A; continuing imports it."
                                 symbol (package-name package))
                 (funcall import symbol package)))
+            ;; Exporting a symbol must not conflict with a symbol of the same
+            ;; name that is present in a package that uses PACKAGE and does not
+            ;; shadow it (CLHS 11.1.1.2.5).
+            (dolist (symbol (%symbols symbols))
+              (dolist (user (package-used-by-list package))
+                (multiple-value-bind (found status) (find-symbol (symbol-name symbol) user)
+                  (when (and status (not (eq found symbol)) (not (eq status :inherited))
+                             (not (member found (package-shadowing-symbols user))))
+                    (%package-error user "Exporting ~S from ~A conflicts with ~S in ~A; continuing exports it."
+                                    symbol (package-name package) found (package-name user))))))
             (funcall export symbols package))))
   (fset 'import
         (lambda (symbols &optional (package *package*))
@@ -321,3 +331,19 @@ continued by storing a new value in KEYPLACE."
                                   symbol found (package-name package))
                   (setq symbols (remove symbol (%symbols symbols))))))
             (funcall import symbols package)))))
+
+;;; UNINTERN of a shadowing symbol must not leave a conflict between symbols of
+;;; the same name inherited from different packages (CLHS 11.1.1.2.5).
+(let ((unintern (symbol-function 'unintern)))
+  (fset 'unintern
+        (lambda (symbol &optional (package *package*))
+          (let ((package (%package package)))
+            (when (member symbol (package-shadowing-symbols package))
+              (let ((inherited nil))
+                (dolist (used (package-use-list package))
+                  (multiple-value-bind (found status) (find-symbol (symbol-name symbol) used)
+                    (when (eq status :external) (pushnew found inherited))))
+                (when (cdr inherited)
+                  (%package-error package "Uninterning ~S from ~A leaves ~S in conflict; continuing uninterns it."
+                                  symbol (package-name package) inherited))))
+            (funcall unintern symbol package)))))

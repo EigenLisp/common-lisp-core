@@ -887,7 +887,16 @@ a TYPE-ERROR (CLHS, LENGTH)."
   (if (listp sequence) (setf (nth index sequence) value) (%row-major-set sequence index value)))
 
 (defun reverse (sequence) (%list-sequence (revappend (%sequence-list sequence) nil) sequence))
-(defun nreverse (sequence) (reverse sequence))
+(defun nreverse (sequence)
+  "SEQUENCE reversed: a vector in place, so that it keeps its type, fill
+pointer and adjustability; a list as REVERSE does."
+  (if (vectorp sequence)
+      (let ((length (length sequence)))
+        (dotimes (index (floor length 2) sequence)
+          (let* ((other (- length index 1)) (element (aref sequence index)))
+            (setf (aref sequence index) (aref sequence other))
+            (setf (aref sequence other) element))))
+      (reverse sequence)))
 
 (defun %check-bounds (start end length)
   "Signals a TYPE-ERROR unless START and END are bounding indices of a sequence

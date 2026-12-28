@@ -70,14 +70,20 @@
              (values (%make-pathname-object nil device directory
                                             (and name (%wild-component name))
                                             (and type (%wild-component type))
-                                            (if (or name type) :newest nil))
+                                            ;; A namestring gives no version; merging
+                                            ;; supplies :NEWEST (CLHS, MERGE-PATHNAMES).
+                                            nil)
                      (or end (length thing)))))))
 
 (defun pathname (designator)
+  "The pathname that DESIGNATOR, a pathname designator, denotes: a pathname, a
+namestring, a file stream, or a synonym stream to a pathname designator."
   (cond ((pathnamep designator) designator)
-        ((streamp designator) (pathname (or (%structure-ref designator 11)
-                                            (error "The stream has no pathname:" designator))))
-        (t (values (parse-namestring designator)))))
+        ((stringp designator) (values (parse-namestring designator)))
+        ((typep designator 'synonym-stream) (pathname (symbol-value (synonym-stream-symbol designator))))
+        ((and (typep designator 'file-stream) (%structure-ref designator 11))
+         (pathname (%structure-ref designator 11)))
+        (t (error 'type-error :datum designator :expected-type '(or pathname string file-stream)))))
 
 (defun %component-string (component)
   (case component ((:wild) "*") ((:wild-inferiors) "**") ((:up :back) "..") (t component)))
@@ -146,8 +152,11 @@ image started in another directory than the one it was saved in uses its own."
            (t directory))
      (or (pathname-name pathname) (pathname-name defaults))
      (or (pathname-type pathname) (pathname-type defaults))
+     ;; A version still missing after the defaults is DEFAULT-VERSION (CLHS,
+     ;; MERGE-PATHNAMES).
      (or (pathname-version pathname)
-         (if (pathname-name pathname) default-version (pathname-version defaults))))))
+         (if (pathname-name pathname) nil (pathname-version defaults))
+         default-version))))
 
 (defun %simplify-directory (directory)
   "DIRECTORY without the components :UP that follow a name."
@@ -267,11 +276,19 @@ subdirectories, :WILD-INFERIORS any number, and :UP or :BACK the parent."
               ((member component '(:up :back)) (%expand-directories (concatenate 'string prefix "../") (cdr components)))
               (t (%expand-directories (concatenate 'string prefix component "/") (cdr components)))))))
 
+(defun %check-directory-markers (pathname components)
+  "Signals a FILE-ERROR when :ABSOLUTE or :WILD-INFERIORS is followed at once
+by :UP or :BACK in COMPONENTS, the directory of PATHNAME (CLHS 19.2.2.4.3)."
+  (do ((tail components (cdr tail)))
+      ((null tail) components)
+    (when (and (member (car tail) '(:absolute :wild-inferiors)) (member (cadr tail) '(:up :back)))
+      (error 'file-error :pathname pathname))))
+
 (defun directory (pathname &key)
   "The truenames of the files that match PATHNAME, whose directory, name and
 type may be wild (CLHS, DIRECTORY)."
   (let* ((pattern (merge-pathnames pathname))
-         (components (pathname-directory pattern))
+         (components (%check-directory-markers pattern (pathname-directory pattern)))
          (prefix (concatenate 'string
                               (if (stringp (pathname-device pattern)) (concatenate 'string (pathname-device pattern) ":") "")
                               (if (eq (car components) :absolute) "/" "")))

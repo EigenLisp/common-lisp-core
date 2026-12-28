@@ -87,8 +87,12 @@ STANDARD-CLASS."
   (or (gethash name *classes*)
       (if errorp (error "No class named" name) nil)))
 (%set-setf-expander 'find-class
-                    (lambda (arguments value) `(%set-find-class ,(car arguments) ,value)))
-(defun %set-find-class (name class) (setf (gethash name *classes*) class))
+                    (lambda (arguments value) `(%set-find-class ,(car arguments) ,value ,@(cdr arguments))))
+(defun %set-find-class (name class &optional errorp environment)
+  "Makes CLASS the class named NAME; ERRORP and ENVIRONMENT are evaluated and
+ignored, as SETF of FIND-CLASS allows (CLHS, FIND-CLASS)."
+  (declare (ignore errorp environment))
+  (setf (gethash name *classes*) class))
 
 ;;; The class precedence list, by the algorithm of CLHS 4.3.5: a topological
 ;;; sort of the classes under the local precedence orders, choosing among
@@ -153,7 +157,8 @@ STANDARD-CLASS."
 named NAME is redefined in place, and so are its subclasses."
   (let* ((superclasses (mapcar #'find-class (or superclass-names '(standard-object))))
          (existing (find-class name nil))
-         (class (if (and existing (eql (%class-offset existing) 2))
+         ;; A class is redefined only when NAME is its proper name (CLHS, DEFCLASS).
+         (class (if (and existing (eql (%class-offset existing) 2) (eq (%class-name existing) name))
                     existing
                     (%make-class name superclasses nil nil nil))))
     (%structure-set class 1 superclasses)
@@ -185,9 +190,11 @@ earlier layout is recorded under its version, and the version is advanced."
     (let ((slots (%compute-slots class (get name '%direct-slots))))
       (%structure-set class 3 (remove :class slots :key #'%slot-allocation))
       (%structure-set class 9 (%shared-slots class (remove :instance slots :key #'%slot-allocation))))
-    (%structure-set class 4 (append (get name '%direct-default-initargs)
-                                    (mapcan (lambda (c) (copy-list (%class-default-initargs c)))
-                                            (cdr (class-precedence-list class)))))
+    ;; The direct default initargs of each class in the order of the class
+    ;; precedence list, so that the most specific class that defaults an
+    ;; initarg gives its value (CLHS 7.1.3).
+    (%structure-set class 4 (mapcan (lambda (c) (copy-list (get (%class-name c) '%direct-default-initargs)))
+                                    (class-precedence-list class)))
     (unless (or (null finalized) (equal old-names (mapcar #'%slot-name (%class-slots class))))
       (%make-class-obsolete class old-names))
     class))
@@ -952,6 +959,9 @@ it names."
 lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
   (let ((record (%generic-function-record generic-function)))
     (unless record (error 'type-error :datum generic-function :expected-type 'generic-function))
+    (unless (= (length specializers) (%required-count (%structure-ref record 1)))
+      (error "FIND-METHOD: ~S specializers for a generic function of ~S required parameters."
+             (length specializers) (%required-count (%structure-ref record 1))))
     (or (find-if (lambda (method)
                    (and (equal (%method-qualifiers method) qualifiers)
                         (= (length (%method-specializers method)) (length specializers))
@@ -966,6 +976,11 @@ lists (EQL object); NIL, or an error when ERRORP is true, when it has none."
   (let ((record (%generic-function-record generic-function)))
     (%structure-set record 2 (remove method (%generic-function-methods record)))
     (when (%structure-ref record 4) (clrhash (%structure-ref record 4)))
+    ;; The method no longer belongs to GENERIC-FUNCTION (CLHS, REMOVE-METHOD).
+    (when (boundp '*%method-information*)
+      (let ((information (gethash method *%method-information*)))
+        (when (and information (eq (car information) generic-function))
+          (setf (car information) nil))))
     generic-function))
 
 ;;; Classes
@@ -1060,14 +1075,25 @@ expansion is evaluated."
 
 ;;; Initialization
 
+(defun %check-initarg-list (initargs)
+  "Signals a PROGRAM-ERROR unless INITARGS is a property list of symbols."
+  (do ((tail initargs (cddr tail)))
+      ((null tail) initargs)
+    (unless (and (consp tail) (consp (cdr tail)) (symbolp (car tail)))
+      (error 'program-error))))
+
 (defun %initialize-slots (instance initargs slot-names)
+  "Initializes the slots of INSTANCE from INITARGS, in which the leftmost
+initarg of a slot gives its value (CLHS 7.1.4), and the slots of SLOT-NAMES
+that are unbound from their initforms."
+  (%check-initarg-list initargs)
   (dolist (slot (append (%class-slots (%instance-class instance))
                         (mapcar #'third (%class-shared (%instance-class instance))))
                 instance)
     (let* ((name (%slot-name slot))
-           (initarg (find-if (lambda (initarg) (not (eq (getf initargs initarg '%none) '%none)))
-                             (%slot-initargs slot))))
-      (cond (initarg (setf (slot-value instance name) (getf initargs initarg)))
+           (tail (do ((tail initargs (cddr tail)))
+                     ((or (null tail) (member (car tail) (%slot-initargs slot))) tail))))
+      (cond (tail (setf (slot-value instance name) (cadr tail)))
             ((and (not (slot-boundp instance name)) (%slot-initfunction slot)
                   (or (eq slot-names t) (member name slot-names)))
              (setf (slot-value instance name) (funcall (%slot-initfunction slot))))))))
@@ -1080,6 +1106,9 @@ expansion is evaluated."
   (apply #'shared-initialize instance t initargs))
 (defgeneric reinitialize-instance (instance &rest initargs &key &allow-other-keys))
 (defmethod reinitialize-instance ((instance t) &rest initargs)
+  (when (fboundp '%check-initargs)
+    (%check-initargs (class-of instance) initargs
+                     (list (list #'reinitialize-instance instance) (list #'shared-initialize instance nil))))
   (apply #'shared-initialize instance nil initargs))
 
 ;;; The initargs with the default initargs of CLASS that INITARGS do not give.
@@ -1097,6 +1126,10 @@ expansion is evaluated."
     (when (%built-in-class-p class) (error "Cannot make an instance of the built-in class" (%class-name class)))
     (let ((initargs (%defaulted-initargs class initargs)))
       (let ((instance (%allocate-instance class)))
+        (when (fboundp '%check-initargs)
+          (%check-initargs class initargs
+                           (list (list #'allocate-instance class) (list #'initialize-instance instance)
+                                 (list #'shared-initialize instance t))))
         (apply #'initialize-instance instance initargs)
         instance))))
 

@@ -48,7 +48,10 @@ stores it as the function of NAME when NAME is not NIL."
                         return-from setq symbol-macrolet tagbody the throw unwind-protect))
        t))
 
-(defun macro-function (symbol &optional environment) (get symbol '%macro-function))
+(defun macro-function (symbol &optional environment)
+  "The macro function of SYMBOL in ENVIRONMENT: a local macro there, NIL when a
+local function shadows SYMBOL, and otherwise its global macro function."
+  (if environment (find-macro symbol environment) (get symbol '%macro-function)))
 (defun (setf macro-function) (function symbol &optional environment)
   "Makes FUNCTION the global macro function of SYMBOL (CLHS, MACRO-FUNCTION)."
   (declare (ignore environment))

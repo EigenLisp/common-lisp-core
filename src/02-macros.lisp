@@ -135,11 +135,16 @@ not NIL."
               (%destructure-items lambda-list rest whole lambda-list :required)))))
 
 ;;; Binds PATTERN, a variable or a nested lambda list, to the value of FORM.
+;;; NIL is the empty lambda list, which matches only NIL (CLHS 3.4.4).
 (defun %destructure-pattern (pattern form)
-  (if (symbolp pattern)
-      (list (list pattern form))
-      (let ((whole (gensym "WHOLE")))
-        (cons (list whole form) (%destructuring-bindings pattern whole)))))
+  (cond ((null pattern)
+         (list (list (gensym "CHECK")
+                     `(if ,form (%destructuring-error ,form nil) nil))))
+        ((symbolp pattern)
+         (list (list pattern form)))
+        (t
+         (let ((whole (gensym "WHOLE")))
+           (cons (list whole form) (%destructuring-bindings pattern whole))))))
 
 (defun %destructure-items (items rest whole lambda-list state)
   (cond ((null items)
@@ -232,7 +237,7 @@ not NIL."
          (environment (gensym "ENVIRONMENT"))
          (arguments (gensym "ARGUMENTS")))
     `(lambda (,form ,environment)
-       (let* (,@(if (first parts) (list (list (first parts) form)) nil)
+       (let* (,@(if (first parts) (%destructure-pattern (first parts) form) nil)
               ,@(if (second parts) (list (list (second parts) environment)) nil)
               (,arguments (cdr ,form))
               ,@(%destructuring-bindings (third parts) arguments))

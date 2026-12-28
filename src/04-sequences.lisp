@@ -1326,7 +1326,14 @@ are fixnums, not negative, so their remainder is taken by the primitive."
           value))))
 (%set-setf-expander 'gethash
                     (lambda (arguments value)
-                      `(%set-gethash ,(first arguments) ,(second arguments) ,value)))
+                      ;; A default is evaluated, after the key and the table,
+                      ;; and ignored (CLHS, GETHASH).
+                      (if (cddr arguments)
+                          (let ((key (gensym "KEY")) (table (gensym "TABLE")))
+                            `(let* ((,key ,(first arguments)) (,table ,(second arguments)))
+                               ,(third arguments)
+                               (%set-gethash ,key ,table ,value)))
+                          `(%set-gethash ,(first arguments) ,(second arguments) ,value))))
 
 (defun %rehash (table)
   (let ((pairs nil))

@@ -613,6 +613,13 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
                             definitions))))
 
 (defun convert-symbol-macrolet (definitions body environment)
+  ;; A symbol macro may not name a constant or a special variable, nor be
+  ;; declared special in BODY (CLHS, SYMBOL-MACROLET).
+  (dolist (definition definitions)
+    (let ((name (car definition)))
+      (when (or (not (symbolp name)) (null name) (eq name t) (%keywordp name) (get name 'constant)
+                (special-declared-p name) (member name (body-specials body)))
+        (%program-error "SYMBOL-MACROLET cannot define a symbol macro named" name))))
   (convert-locally body
                    (extend-variables environment
                                      (mapcar (lambda (definition)

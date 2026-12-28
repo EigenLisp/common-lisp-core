@@ -103,12 +103,24 @@
 (define-condition reader-error (parse-error stream-error) ())
 (define-condition file-error (error) ((pathname :initarg :pathname :reader file-error-pathname)))
 
-(defun make-condition (type &rest initargs) (apply #'%make-instance type initargs))
+(defun make-condition (type &rest initargs)
+  "A condition of TYPE, a condition type: for a compound type specifier, a
+condition of the first condition class named in it."
+  (apply #'%make-instance
+         (if (consp type)
+             (or (find-if (lambda (part) (and (symbolp part) (find-class part nil))) (cdr type))
+                 (error 'type-error :datum type :expected-type 'symbol))
+             type)
+         initargs))
 
 ;;; The condition designated by DATUM and ARGUMENTS, with DEFAULT-TYPE for a
 ;;; format control.
 (defun %coerce-to-condition (datum arguments default-type)
-  (cond ((typep datum 'condition) datum)
+  (cond ((typep datum 'condition)
+         ;; A condition takes no further arguments (CLHS 9.1.2.1).
+         (when arguments
+           (error 'type-error :datum arguments :expected-type 'null))
+         datum)
         ((symbolp datum) (apply #'make-condition datum arguments))
         (t (make-condition default-type :format-control datum :format-arguments arguments))))
 

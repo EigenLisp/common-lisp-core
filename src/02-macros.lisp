@@ -49,7 +49,15 @@ for any other object."
 (defun boundp (symbol) (not (eq (%object-ref (%check-symbol symbol) 1) (%unbound))))
 (defun symbol-value (symbol) (%symbol-value (%check-symbol symbol)))
 (defun set (symbol value) (%set-symbol-value (%check-symbol symbol) value))
-(defun symbol-function (symbol) (%object-ref (%check-symbol symbol) 2))
+(defun symbol-function (symbol)
+  "The global function of SYMBOL; for a macro, its macro function, and for a
+special operator, NIL. A symbol that names neither signals an
+UNDEFINED-FUNCTION error (CLHS, SYMBOL-FUNCTION)."
+  (let ((function (%object-ref (%check-symbol symbol) 2)))
+    (cond ((functionp function) function)
+          ((get symbol '%macro-function))
+          ((%special-form-p symbol) nil)
+          (t (error 'undefined-function :name symbol)))))
 (defun %plist-cell (plist indicator)
   "The tail of PLIST whose car is the value of INDICATOR, or NIL."
   (cond ((null plist) nil)
@@ -77,7 +85,7 @@ for any other object."
 not NIL."
   (cond ((null tail) list)
         ((consp tail) (%check-proper-list list (cdr tail)))
-        (t (error 'type-error :datum list :expected-type 'list))))
+        (t (error 'type-error :datum list :expected-type '(and list (satisfies %proper-list-p))))))
 (defun values-list (list)
   "The elements of the proper list LIST as multiple values."
   (%values-list (%check-proper-list list list)))
@@ -566,7 +574,15 @@ at the head of BODY, around a TAGBODY of the rest, in a block named NIL."
                  (setf (cdr previous) (cdddr previous))
                  (return t)))))))
 (%set-setf-expander 'get
-                    (lambda (arguments value) `(%put-value ,(car arguments) ,(cadr arguments) ,value)))
+                    (lambda (arguments value)
+                      ;; A default is evaluated, after the symbol and the
+                      ;; indicator, and ignored (CLHS, GET).
+                      (if (cddr arguments)
+                          (let ((symbol (gensym "SYMBOL")) (indicator (gensym "INDICATOR")))
+                            `(let* ((,symbol ,(car arguments)) (,indicator ,(cadr arguments)))
+                               ,(caddr arguments)
+                               (%put-value ,symbol ,indicator ,value)))
+                          `(%put-value ,(car arguments) ,(cadr arguments) ,value))))
 
 (defun %fset-value (symbol function) (fset (%check-symbol symbol) function) function)
 

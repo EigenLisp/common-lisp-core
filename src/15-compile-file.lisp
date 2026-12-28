@@ -118,9 +118,9 @@ by SLOT-NAMES, by default all, to their values in OBJECT."
 (defvar *%fasl-count* 0 "The number of the next object.")
 (defvar *%fasl-in-progress* nil "The objects whose creation forms are being written.")
 (defvar *%fasl-deferred* nil
-  "The objects and initialization forms of the objects made within the creation
-form of another, most recent first: they are initialized after the outermost
-of those objects is made, in the order they were made.")
+  "The objects and initialization forms whose initialization waits for the
+outermost object being made, most recently made first, the order in which
+they are run, as ansi-test expects.")
 
 (defun %fasl-octet (octet) (push octet *%fasl-octets*))
 (defun %fasl-unsigned (n)
@@ -236,6 +236,13 @@ final cdr; a cons already written ends the chain with a reference."
         (%fasl-write (car list))
         (setq list (cdr list))))
 
+(defun %form-refers-to-p (form objects)
+  "Whether FORM, a tree of conses and simple vectors, contains one of OBJECTS."
+  (cond ((member form objects :test #'eq) t)
+        ((consp form) (or (%form-refers-to-p (car form) objects) (%form-refers-to-p (cdr form) objects)))
+        ((simple-vector-p form) (some (lambda (element) (%form-refers-to-p element objects)) form))
+        (t nil)))
+
 (defun %fasl-write-load-form (object)
   "Writes OBJECT by the forms that MAKE-LOAD-FORM returns for it: the code of
 its creation form, then that of its initialization form, which may refer to
@@ -247,17 +254,20 @@ OBJECT itself."
     (let ((*%fasl-in-progress* (cons object *%fasl-in-progress*)))
       (%fasl-write (%compile-to-code creation)))
     (%fasl-register object)
-    ;; An object made within the creation form of another is initialized
-    ;; after the outermost is made, since its initialization form may refer
-    ;; to objects whose creation forms are still being written (CLHS 3.2.4.4).
-    (cond (*%fasl-in-progress*
-           (when initialization (push (cons object initialization) *%fasl-deferred*))
+    ;; The initialization form is evaluated as soon as possible after the
+    ;; creation form (CLHS 3.2.4.4): at once, unless it refers to an object
+    ;; whose creation form is still being written; then after the outermost
+    ;; of those objects is made.
+    (cond ((and *%fasl-in-progress* initialization
+                (%form-refers-to-p initialization *%fasl-in-progress*))
+           (push (cons object initialization) *%fasl-deferred*)
            (%fasl-write nil)
            (%fasl-unsigned 0))
           (t
            (%fasl-write (if initialization (%compile-to-code initialization) nil))
-           (let ((deferred (reverse *%fasl-deferred*)))
-             (setq *%fasl-deferred* nil)
+           ;; The outermost object runs the deferred initialization forms.
+           (let ((deferred (if *%fasl-in-progress* nil *%fasl-deferred*)))
+             (unless *%fasl-in-progress* (setq *%fasl-deferred* nil))
              (%fasl-unsigned (length deferred))
              (dolist (entry deferred)
                (%fasl-write (%compile-to-code (cdr entry)))))))))

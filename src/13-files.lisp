@@ -191,6 +191,10 @@ image started in another directory than the one it was saved in uses its own."
   (setq *print-object-hook*
         (lambda (object stream)
           (cond ((pathnamep object)
+                 ;; A pathname whose namestring does not read back as an equal
+                 ;; pathname cannot be printed readably (CLHS 22.1.3.11).
+                 (when (and *print-readably* (not (equal (pathname (namestring object)) object)))
+                   (error 'print-not-readable :object object))
                  (if (or *print-escape* *print-readably*)
                      (progn (write-string "#P" stream) (%write-string-object (namestring object) stream))
                      (write-string (namestring object) stream))

@@ -1863,6 +1863,21 @@
        (list (handler-case (directory (make-pathname :directory '(:absolute :up))) (file-error () :file-error))
              (handler-case (directory (make-pathname :directory '(:relative :wild-inferiors :back)))
                (file-error () :file-error))))
+
+;;; Format escapes, readable printing, structures under *PRINT-LENGTH*
+(check 'format-colon-up '("(1,2,3)" "123" "1Y2X3")
+       (list (format nil "(~:{~A~:^,~})" '((1) (2) (3))) (format nil "~:{~:^~A~}" '((1) (2) (3) (4)))
+             (format nil "~AY~@?X~A" 1 "~A~0^~A" 2 3 4)))
+(check 'unreadable-arrays-and-pathnames '(:not-readable :not-readable "#0A1")
+       (flet ((readably (object)
+                (handler-case (write-to-string object :readably t) (print-not-readable () :not-readable))))
+         (list (readably (make-array 2 :element-type '(unsigned-byte 8)))
+               (readably (make-pathname :type "txt"))
+               (readably (make-array nil :initial-element 1)))))
+(defstruct test-length-struct a b)
+(check 'structure-print-length '("#S(TEST-LENGTH-STRUCT ...)" "#S(TEST-LENGTH-STRUCT :A 1 ...)")
+       (loop for length from 0 to 1
+             collect (let ((*print-length* length)) (prin1-to-string (make-test-length-struct :a 1 :b 2)))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

@@ -294,7 +294,15 @@ Newline, Rubout, and so Soh."
                        (t (write-char #\Space stream)))))
          (write-char #\) stream))))
 
+(defun %check-array-readable (array)
+  "Signals PRINT-NOT-READABLE when *PRINT-READABLY* is true and ARRAY is not of
+element type T, since #( and #nA read as arrays of element type T, which would
+not be similar to ARRAY (CLHS 22.1.3.7, 22.1.3.8)."
+  (when (and *print-readably* (not (eq (array-element-type array) t)))
+    (error 'print-not-readable :object array)))
+
 (defun %output-vector (vector stream level)
+  (%check-array-readable vector)
   (write-string "#(" stream)
   (dotimes (i (length vector))
     (unless (= i 0) (write-char #\Space stream))
@@ -306,6 +314,7 @@ Newline, Rubout, and so Soh."
 
 ;;; An array of a rank other than 1: #nA and its elements as nested lists.
 (defun %output-array (array stream level)
+  (%check-array-readable array)
   (let ((dimensions (array-dimensions array)) (index 0))
     (write-char #\# stream)
     (%write-integer (length dimensions) 10 stream)

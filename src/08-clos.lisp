@@ -1362,11 +1362,17 @@ compared directly, without TYPEP, on this path of every accessor."
       (%object-set copy index (%object-ref structure index)))))
 
 (defmethod print-object ((object structure-object) stream)
+  "Writes OBJECT as #S(name key value ...), in which each key and its value
+count as one element under *PRINT-LENGTH*, as SBCL 2.2.9, ECL 21.2.1 and
+CLISP 2.49.93 do."
   (write-string "#S(" stream)
   (prin1 (%class-name (class-of object)) stream)
   (let ((index 1))
     (dolist (slot (%class-slots (class-of object)))
       (write-char #\Space stream)
+      (when (and (%print-length) (>= (- index 1) (%print-length)))
+        (write-string "..." stream)
+        (return))
       (prin1 (%make-keyword (symbol-name (%slot-name slot))) stream)
       (write-char #\Space stream)
       (prin1 (%object-ref object index) stream)

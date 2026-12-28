@@ -181,6 +181,9 @@ TOKENS of CONTROL."
 (defvar *%format-pop* nil "In a logical block of ~<...~:>, the function that takes an argument.")
 (defvar *%format-up* nil "The catch tag that ~^ throws to.")
 (defvar *%format-up-outer* nil "The catch tag that ~:^ throws to, in ~:{.")
+(defvar *%format-sublists-left* nil
+  "The sublists of the enclosing ~:{ that follow the current one: ~:^ without
+parameters ends the iteration when there are none (CLHS 22.3.9.2).")
 (defvar *%format-control* "" "The control string being interpreted, for errors.")
 
 (defun %next-argument ()
@@ -611,12 +614,18 @@ function made by FORMATTER, which takes the arguments and returns those left
       ((#\?)
        (let ((control (%next-argument)))
          (cond ((not at) (%format-control stream control (%next-argument)))
-               ((functionp control)
-                (setq *%format-arguments* (apply control stream *%format-arguments*)))
-               (t (%interpret stream (%control-tokens control))))))
+               ;; ~^ within the control ends only its processing (CLHS 22.3.7.6).
+               (t (let ((*%format-up* (list 'indirection)))
+                    (catch *%format-up*
+                      (if (functionp control)
+                          (setq *%format-arguments* (apply control stream *%format-arguments*))
+                          (%interpret stream (%control-tokens control)))))))))
       ((#\/) (%format-call stream directive))
       ((#\^)
-       (when (%format-up-p (%resolve-parameters directive))
+       (when (let ((parameters (%resolve-parameters directive)))
+               (if (and colon (null (remove nil parameters)))
+                   (null *%format-sublists-left*)
+                   (%format-up-p parameters)))
          (throw (if colon *%format-up-outer* *%format-up*) nil)))
       ((#\() (%format-case stream directive))
       ((#\[) (%format-conditional stream directive))
@@ -713,7 +722,8 @@ before a ~^ that leaves the clause is written as well (CLHS 22.3.9.2)."
         (if sublists
             (let* ((arguments (pop items))
                    (*%format-arguments* arguments) (*%format-all* arguments) (*%format-pop* nil)
-                   (*%format-up* (list 'step)) (*%format-up-outer* outer))
+                   (*%format-up* (list 'step)) (*%format-up-outer* outer)
+                   (*%format-sublists-left* items))
               (catch *%format-up* (%interpret stream body)))
             (let ((*%format-arguments* items) (*%format-pop* nil) (*%format-up* outer))
               (unwind-protect (%interpret stream body)

@@ -1120,15 +1120,82 @@ expansion is evaluated."
 
 ;;; Printing
 
+;;; Weak pointers and the identity of objects (plan decision 2.18). A weak
+;;; pointer is an object with the widetag #xFF whose one word, its referent,
+;;; the collector does not scan but updates, to the unbound marker when the
+;;; referent did not survive (VLM draft 0, 3.6).
+
+(defun %make-weak-pointer (object)
+  "A weak pointer to OBJECT."
+  (let ((pointer (%allocate-object 255 0 1)))
+    (%object-set pointer 0 object)
+    pointer))
+
+(defun %weak-pointer-value (pointer)
+  "The referent of the weak POINTER and true, or NIL and false when the
+referent was collected."
+  (let ((value (%object-ref pointer 0)))
+    (if (eq value (%unbound)) (values nil nil) (values value t))))
+
+;;; A table of EQ keys held weakly: a cons whose cdr is a list of entries, each
+;;; a weak pointer to a key and its value. The entries of collected keys are
+;;; removed as the table is searched.
+
+(defun %make-weak-table ()
+  "A new, empty table of EQ keys held weakly."
+  (list :weak-table))
+
+(defun %weak-table-entry (table key)
+  "The entry of KEY in TABLE, or NIL; entries of collected keys are removed."
+  (let ((previous table))
+    (loop (let ((entry (cadr previous)))
+            (when (null entry) (return nil))
+            (multiple-value-bind (referent alive) (%weak-pointer-value (car entry))
+              (cond ((not alive) (setf (cdr previous) (cddr previous)))
+                    ((eq referent key) (return entry))
+                    (t (setq previous (cdr previous)))))))))
+
+(defun %weak-table-get (table key)
+  "The value of KEY in TABLE and true, or NIL and false."
+  (let ((entry (%weak-table-entry table key)))
+    (if entry (values (cdr entry) t) (values nil nil))))
+
+(defun %weak-table-set (table key value)
+  "Stores VALUE as the value of KEY in TABLE; returns VALUE."
+  (let ((entry (%weak-table-entry table key)))
+    (if entry
+        (setf (cdr entry) value)
+        (push (cons (%make-weak-pointer key) value) (cdr table)))
+    value))
+
+(defvar *%identities* (%make-weak-table)
+  "The serial numbers of the objects whose identity has been printed.")
+(defvar *%next-identity* 1 "The serial number of the next object to be identified.")
+
+(defun %object-identity (object)
+  "The serial number of OBJECT, the same for as long as it lives."
+  (multiple-value-bind (identity found) (%weak-table-get *%identities* object)
+    (if found
+        identity
+        (prog1 (%weak-table-set *%identities* object *%next-identity*)
+          (setq *%next-identity* (+ *%next-identity* 1))))))
+
 (defmacro print-unreadable-object ((object stream &key type identity) &body body)
-  `(%print-unreadable ,object ,stream ,type ,(if body `(lambda () ,@body) nil)))
-(defun %print-unreadable (object stream type function)
+  "Writes OBJECT to STREAM as #<...>: its type when TYPE is true, the output of
+BODY, and its identity when IDENTITY is true (CLHS, PRINT-UNREADABLE-OBJECT)."
+  `(%print-unreadable ,object ,stream ,type ,identity ,(if body `(lambda () ,@body) nil)))
+(defun %print-unreadable (object stream type identity function)
   (when *print-readably* (error 'print-not-readable :object object))
   (let ((stream (%output-stream stream)))
     (write-string "#<" stream)
     (when type (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream)))
     (when (and type function) (write-char #\Space stream))
     (when function (funcall function))
+    ;; The identity follows a space, even when nothing precedes it.
+    (when identity
+      (write-string " {" stream)
+      (write-string (%decimal-string (%object-identity object)) stream)
+      (write-char #\} stream))
     (write-string ">" stream)
     nil))
 

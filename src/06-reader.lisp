@@ -91,6 +91,9 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
 ;;; nothing (a comment or a feature expression that is false).
 (defvar *close-marker* (list :close))
 (defvar *nothing-marker* (list :nothing))
+(defvar *dot-marker* (list :dot)
+  "What the reader returns for a token of one dot: a fresh object, so that no
+symbol read by name is taken for it.")
 
 (defun %skip-to-line-end ()
   (loop (let ((code (%reader-next-code)))
@@ -139,7 +142,7 @@ to signal an END-OF-FILE, once conditions are defined (CLHS 2.2)."
     (loop (let ((object (%read-object nil)))
             (cond ((eq object *close-marker*) (return (if *read-suppress* nil (nreverse items))))
                   ((eq object *nothing-marker*))
-                  ((eq object '%dot)
+                  ((eq object *dot-marker*)
                    ;; A dot before any object of the list is an error (CLHS 2.3.3).
                    ;; While *READ-SUPPRESS* is true, the rest of the list is read
                    ;; and the list is NIL.
@@ -248,9 +251,9 @@ is left unread.")
 (defun %read-token-object ()
   (multiple-value-bind (characters escaped) (%read-token)
     (let ((string (%token-string characters)))
-      (cond ((and *read-suppress* (not escaped) (string= string ".")) '%dot)
+      (cond ((and *read-suppress* (not escaped) (string= string ".")) *dot-marker*)
             (*read-suppress* nil)
-            ((and (not escaped) (string= string ".")) '%dot)
+            ((and (not escaped) (string= string ".")) *dot-marker*)
             ;; A token of dots alone, unescaped, is an error (CLHS 2.3.3).
             ((and (not escaped) (every (lambda (c) (char= c #\.)) string))
              (%reader-error "a token of dots" string))
@@ -840,7 +843,7 @@ FUNCTION of the argument, to the standard readtable and the current one."
                    (if eof-error-p (%reader-end-of-file "end of input") (return eof-value)))
                   ((eq object *nothing-marker*))
                   ((eq object *close-marker*) (%reader-error "unexpected close parenthesis"))
-                  ((eq object '%dot)
+                  ((eq object *dot-marker*)
                    (if *read-suppress* (return nil) (%reader-error "dot outside a list")))
                   (t (return object)))))))
 

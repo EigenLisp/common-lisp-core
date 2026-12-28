@@ -1878,6 +1878,21 @@
 (check 'structure-print-length '("#S(TEST-LENGTH-STRUCT ...)" "#S(TEST-LENGTH-STRUCT :A 1 ...)")
        (loop for length from 0 to 1
              collect (let ((*print-length* length)) (prin1-to-string (make-test-length-struct :a 1 :b 2)))))
+
+;;; Numbers: rounding of bignums, RATIONALIZE, IMAGPART, INCF order
+(check 'bignum-float-rounding '(t t)
+       (list (= (float (+ 3 (expt 2 53))) (float (+ 4 (expt 2 53))))
+             (= (float -93132163733623152640) -9.313216373362314e19)))
+(check 'rationalize-round-trip '(nil 1/10)
+       (list (loop for x in '(-9.313216373362316e19 1.7976931348623157e308 4.9406564584124654e-324 1.0 0.1)
+                   unless (= (float (rationalize x) x) x) collect x)
+             (rationalize 0.1)))
+(check 'imagpart-of-float '(-0.0 0.0 0) (list (imagpart -1.5) (imagpart 1.5) (imagpart 3)))
+(check 'incf-order '(2 2 0)
+       (list (let ((x 0)) (incf x (setf x 1))) (let ((l (list 0))) (incf (car l) (setf (car l) 1)))
+             (let ((x 5)) (decf x (setf x 1)) x)))
+(check 'upgraded-complex-part-type '(nil rational double-float real)
+       (mapcar #'upgraded-complex-part-type '(nil (eql 1) (eql 1.0) real)))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

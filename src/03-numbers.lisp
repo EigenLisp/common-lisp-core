@@ -263,14 +263,12 @@
   (cond ((double-float-p n) n)
         ((fixnump n) (%double-from-fixnum n))
         ((ratiop n) (%ratio-to-double n))
+        ;; A bignum is rounded to the nearest double, ties to even.
         ((bignump n)
-         (let ((result (%double-from-fixnum 0))
-               (base (%double-from-fixnum +digit-base+)))
-           (dolist (digit (reverse (%integer-mag n)))
-             (setq result (%double-add (%double-mul result base) (%double-from-fixnum digit))))
+         (let ((magnitude (%integer-to-double (abs n) 0)))
            (if (%fixnum-less (%integer-sign n) 0)
-               (%double-sub (%double-from-fixnum 0) result)
-               result)))
+               (%double-sub (%double-from-fixnum 0) magnitude)
+               magnitude)))
         (t (%not-a-number n))))
 
 ;;; The integer toward zero from the double X, exactly.
@@ -375,7 +373,8 @@ complex, of floats when either part is a float (CLHS, COMPLEX)."
 (defun imagpart (number)
   "The imaginary part of NUMBER: for a real, a zero of its type."
   (cond ((complexp number) (%object-ref number 1))
-        ((double-float-p number) (%double-from-fixnum 0))
+        ;; For a float, (* 0 NUMBER), whose sign is that of NUMBER (CLHS, IMAGPART).
+        ((double-float-p number) (* 0 number))
         ((realp number) 0)
         (t (error 'type-error :datum number :expected-type 'number))))
 
@@ -724,7 +723,16 @@ rational is returned as it is (CLHS, RATIONALIZE)."
                (let* ((magnitude (abs mantissa))
                       (unit (if (minusp exponent) (%make-rational 1 (ash 1 (- exponent))) (ash 1 exponent)))
                       (value (* magnitude unit))
-                      (half (/ unit 2))
-                      (result (%simplest-rational-between (- value half) (+ value half))))
+                      ;; The reals that round to NUMBER lie within half a unit
+                      ;; above it, and below it half of the smaller unit at a
+                      ;; power of two. The ends round to NUMBER, under ties to
+                      ;; even, only when its mantissa is even; otherwise they
+                      ;; are left out by a margin far smaller than the unit,
+                      ;; which excludes no rational simpler than NUMBER.
+                      (margin (if (oddp magnitude) (/ unit (ash 1 64)) 0))
+                      (above (- (/ unit 2) margin))
+                      (below (- (if (and (= magnitude (ash 1 52)) (> exponent -1074)) (/ unit 4) (/ unit 2))
+                                margin))
+                      (result (%simplest-rational-between (- value below) (+ value above))))
                  (if (minusp mantissa) (- result) result)))))
         (t (error 'type-error :datum number :expected-type 'real))))

@@ -483,12 +483,14 @@ as upgraded, and its dimensions, or for the vector types its size."
 
 (defun upgraded-complex-part-type (typespec &optional environment)
   "The type of the parts of the most specialized complex that can hold parts of
-TYPESPEC: DOUBLE-FLOAT for a float type, RATIONAL for a rational type, and
-REAL otherwise."
-  (let ((name (if (consp typespec) (car typespec) typespec)))
-    (cond ((member name '(float double-float single-float short-float long-float)) 'double-float)
-          ((member name '(rational integer ratio fixnum bignum bit mod signed-byte unsigned-byte)) 'rational)
-          (t 'real))))
+TYPESPEC: NIL for the empty type, DOUBLE-FLOAT for a subtype of FLOAT,
+RATIONAL for a subtype of RATIONAL, and REAL otherwise, so that a subtype has
+a subtype as its upgraded type (CLHS, UPGRADED-COMPLEX-PART-TYPE)."
+  (declare (ignore environment))
+  (cond ((subtypep typespec nil) nil)
+        ((subtypep typespec 'float) 'double-float)
+        ((subtypep typespec 'rational) 'rational)
+        (t 'real)))
 
 (defun subtypep (type-1 type-2 &optional environment)
   "Whether TYPE-1 is a subtype of TYPE-2, and whether that was determined;

@@ -1822,6 +1822,9 @@
                (setf (readtable-case *readtable*) :downcase)
                (let ((*print-readably* t)) (prin1-to-string 'foo)))))
 
+(check 'reader-dot-marker '(t (a . b) :reader-error)
+       (list (symbolp (read-from-string "EIGENLISP-SYSTEM::%DOT")) (read-from-string "(a . b)")
+             (handler-case (read-from-string ". a") (reader-error () :reader-error))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

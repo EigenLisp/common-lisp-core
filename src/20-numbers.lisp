@@ -377,3 +377,34 @@ integer, G and X, the counter unchanged (CLHS, GENSYM)."
           (error 'type-error :datum counter :expected-type 'unsigned-byte))
         (setq *gensym-counter* (+ counter 1))
         (make-symbol (concatenate 'string x (%decimal-string counter))))))
+
+;;; Floating-point exceptions (plan decision 2.20). The operations of the VLM
+;;; on double floats trap on overflow, underflow, division by zero and invalid
+;;; operations, unless the bit of the exception is set in the trap enables of
+;;; the VLM; the trap handler signals the condition of the exception.
+
+(defun %float-trap-bits (traps)
+  "The bits of the trap enables of the VLM that mask the exceptions TRAPS, a
+list of :OVERFLOW, :UNDERFLOW, :DIVIDE-BY-ZERO and :INVALID."
+  (let ((bits 0))
+    (dolist (trap traps bits)
+      (setq bits (logior bits (case trap
+                                ((:overflow) 1)
+                                ((:underflow) 2)
+                                ((:divide-by-zero) 4)
+                                ((:invalid) 8)
+                                (t (error "~S is not a floating-point exception: ~
+one of :OVERFLOW, :UNDERFLOW, :DIVIDE-BY-ZERO and :INVALID." trap))))))))
+
+(defmacro with-float-traps-masked (traps &body body)
+  "Evaluates BODY with the floating-point exceptions TRAPS masked, a list of
+:OVERFLOW, :UNDERFLOW, :DIVIDE-BY-ZERO and :INVALID: an operation that
+causes one of them returns the result of IEEE 754 for it, an infinity, a
+zero or a NaN, and signals no error. The masks in effect before are restored
+when BODY is left."
+  (let ((previous (gensym "MASK")))
+    `(let ((,previous (%float-trap-mask)))
+       (unwind-protect
+            (progn (%set-float-trap-mask (logior ,previous ,(%float-trap-bits traps)))
+                   ,@body)
+         (%set-float-trap-mask ,previous)))))

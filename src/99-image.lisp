@@ -23,7 +23,7 @@ form is abandoned, outside the special bindings of the loop."
 
 ;;; The extensions of EigenLisp, exported from the package EIGENLISP.
 (let ((names (list (intern "SAVE-IMAGE") (intern "SAVE-IMAGE-AND-QUIT") (intern "*EVALUATOR-MODE*")
-                   (intern "QUIT"))))
+                   (intern "QUIT") (intern "WITH-FLOAT-TRAPS-MASKED"))))
   (import names "EIGENLISP")
   (export names "EIGENLISP"))
 

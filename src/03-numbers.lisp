@@ -259,6 +259,27 @@
 
 ;;; Doubles
 
+;;; Floating-point exceptions outside the operations of the VLM, which trap on
+;;; their own (plan decision 2.20): conversions and functions that compute
+;;; their results from the bits of doubles.
+
+(defun %float-trap-enabled-p (bit)
+  "Whether the trap of the floating-point exception of BIT is enabled: 1
+overflow, 2 underflow, 4 division by zero, 8 invalid operation."
+  (%fixnum-equal (%fixnum-logand (%float-trap-mask) bit) 0))
+
+(defun %float-exception (bit condition operation operands result)
+  "Signals the error CONDITION of OPERATION on OPERANDS when the trap of the
+exception of BIT is enabled; otherwise returns RESULT, the result of IEEE 754
+for it."
+  (if (%float-trap-enabled-p bit)
+      (error condition :operation operation :operands operands)
+      result))
+
+(defun %infinite-double-p (x)
+  "Whether the double X is an infinity or a NaN."
+  (%fixnum-equal (%fixnum-logand (%fixnum-shift (%double-high-bits x) -20) 2047) 2047))
+
 (defun %double (n)
   (cond ((double-float-p n) n)
         ((fixnump n) (%double-from-fixnum n))
@@ -266,6 +287,8 @@
         ;; A bignum is rounded to the nearest double, ties to even.
         ((bignump n)
          (let ((magnitude (%integer-to-double (abs n) 0)))
+           (when (%infinite-double-p magnitude)
+             (setq magnitude (%float-exception 1 'floating-point-overflow 'float (list n) magnitude)))
            (if (%fixnum-less (%integer-sign n) 0)
                (%double-sub (%double-from-fixnum 0) magnitude)
                magnitude)))
@@ -343,6 +366,11 @@ integer when the denominator divides the numerator."
             (truncate numerator (ash denominator (- shift)))
             (truncate (ash numerator shift) denominator))
       (let ((magnitude (%integer-to-double (+ (* 2 quotient) (if (zerop remainder) 0 1)) (- (+ shift 1)))))
+        ;; A ratio is not zero, so a zero is an underflow.
+        (cond ((%infinite-double-p magnitude)
+               (setq magnitude (%float-exception 1 'floating-point-overflow 'float (list r) magnitude)))
+              ((zerop magnitude)
+               (setq magnitude (%float-exception 2 'floating-point-underflow 'float (list r) magnitude))))
         (if (minusp (numerator r)) (%double-sub (%double-from-fixnum 0) magnitude) magnitude)))))
 
 ;;; Complex numbers
@@ -634,7 +662,20 @@ even, and the remainder."
 (defun expt (base power)
   "BASE raised to POWER."
   (cond ((not (integerp power)) (%expt-general base power))
-        ((minusp power) (/ 1 (expt base (- power))))
+        ;; A float whose positive power overflows has a negative power that
+        ;; may still be finite or subnormal: it is computed from the
+        ;; reciprocal, whose powers underflow only when the result does.
+        ((minusp power)
+         (if (double-float-p base)
+             (let ((positive (let ((mask (%float-trap-mask)))
+                               (unwind-protect
+                                    (progn (%set-float-trap-mask (%fixnum-logior mask 1))
+                                           (expt base (- power)))
+                                 (%set-float-trap-mask mask)))))
+               (if (%infinite-double-p positive)
+                   (expt (/ 1 base) (- power))
+                   (/ 1 positive)))
+             (/ 1 (expt base (- power)))))
         ((zerop power) (cond ((double-float-p base) (%double 1))
                              ((and (complexp base) (double-float-p (realpart base))) (complex (%double 1) (%double 0)))
                              (t 1)))

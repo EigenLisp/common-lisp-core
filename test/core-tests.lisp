@@ -2089,6 +2089,10 @@
        (coerce (map '(or (vector t 10) (vector t 5)) #'identity '(1 2 3 4 5)) 'list))
 (check 'map-or-mixed-vector-types 'type-error
        (handler-case (map '(or (vector bit) (vector t)) #'identity '(1 0 1)) (type-error () 'type-error)))
+(check 'format-e-exact-rounding "0.165981208606709e+120"
+       (format nil "~,15,,0e" 1.659812086067095d119))
+(check 'format-f-exact-rounding "2.67"
+       (format nil "~,2f" 2.675d0))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

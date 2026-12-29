@@ -172,10 +172,12 @@ stay ASCII: a character from 0 to O stands for U+2580 plus its offset from 0
       character))
 
 (defun %print-banner ()
-  "Prints the banner, and the type and version of the implementation."
+  "Prints the banner, the type and version of the implementation, and what it
+is."
   (dolist (line *%banner-lines*)
     (write-line (map 'string #'%banner-character line)))
-  (format t "~%~A ~A~%~%" (lisp-implementation-type) (lisp-implementation-version))
+  (format t "~%~A ~A~%Common Lisp for Scientific Computing~%~%"
+          (lisp-implementation-type) (lisp-implementation-version))
   (finish-output))
 
 ;;; The read-eval-print loop

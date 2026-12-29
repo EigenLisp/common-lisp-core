@@ -26,9 +26,10 @@
 (defun record-set (record index value) (%object-set record (+ index 1) value))
 
 ;;; A variable: 0 name, 1 owning function, 2 special, 3 captured, 4 assigned,
-;;; 5 local index.
+;;; 5 local index, 6 declarations (a property list of :TYPE, :IGNORE,
+;;; :IGNORABLE and :DYNAMIC-EXTENT).
 (defun make-variable (name function special)
-  (let ((variable (make-record 6)))
+  (let ((variable (make-record 7)))
     (record-set variable 0 name)
     (record-set variable 1 function)
     (record-set variable 2 special)
@@ -39,15 +40,34 @@
 (defun variable-captured-p (variable) (record-ref variable 3))
 (defun variable-assigned-p (variable) (record-ref variable 4))
 (defun variable-local (variable) (record-ref variable 5))
+(defun variable-declarations (variable)
+  "The declarations bound to VARIABLE: a property list of :TYPE, :IGNORE,
+:IGNORABLE and :DYNAMIC-EXTENT."
+  (record-ref variable 6))
+(defun variable-declare (variable key value)
+  "Records the declaration KEY of VARIABLE with VALUE. Two type declarations
+combine as their intersection (CLHS 3.3.4)."
+  (let ((old (variable-declared variable key)))
+    (record-set variable 6 (cons key (cons (if (and old (eq key :type)) (list 'and old value) value)
+                                           (variable-declarations variable))))))
+(defun variable-declared (variable key)
+  "The value of the declaration KEY of VARIABLE, or NIL."
+  (%property-of (variable-declarations variable) key))
+(defun %property-of (plist key)
+  "The value of KEY in the property list PLIST, or NIL."
+  (cond ((null plist) nil)
+        ((eq (car plist) key) (cadr plist))
+        (t (%property-of (cddr plist) key))))
 (defun variable-boxed-p (variable)
   (and (variable-captured-p variable) (variable-assigned-p variable)))
 
 ;;; A function being compiled: 0 parent, 1 parameters, 2 body, 3 free
 ;;; variables, 4 name, 5 instructions (most recent first), 6 constants, 7
 ;;; number of locals, 8 stack depth, 9 dynamic entries (innermost first), 10
-;;; minimum and maximum argument counts.
+;;; minimum and maximum argument counts, 11 the declarations in effect in its
+;;; body, as entries of an environment.
 (defun make-function-record (parent name)
-  (let ((function (make-record 11)))
+  (let ((function (make-record 12)))
     (record-set function 0 parent)
     (record-set function 4 name)
     (record-set function 7 0)
@@ -55,6 +75,10 @@
     function))
 (defun function-parent (function) (record-ref function 0))
 (defun function-free (function) (record-ref function 3))
+(defun function-declarations (function)
+  "The declarations in effect in the body of FUNCTION: entries of an
+environment, innermost first, as WITH-FUNCTION-DECLARATIONS makes them."
+  (record-ref function 11))
 
 ;;; A block: 0 name, 1 owning function, 2 non-local, 3 tag variable, 4
 ;;; barriers, 5 end label, 6 context, 7 stack depth, 8 dynamic entries.
@@ -72,48 +96,72 @@
     (record-set tagbody 3 barriers)
     tagbody))
 
-;;; Environments: (variables functions blocks tags function barriers). An
-;;; entry of variables is (name . variable), (name :special) or (name
-;;; :symbol-macro expansion); of functions, (name . variable) for a local
-;;; function or (name :macro expander).
+;;; Environments: (variables functions blocks tags function barriers
+;;; declarations). An entry of variables is (name . variable), (name :special)
+;;; or (name :symbol-macro expansion); of functions, (name . variable) for a
+;;; local function or (name :macro expander); of declarations, the free
+;;; declarations in effect, innermost first: (:inline name), (:notinline
+;;; name), (:ftype type name), (:optimize quality value), or (:type type name
+;;; binding), where BINDING is the entry of variables for NAME where the
+;;; declaration is made, or NIL.
 
-(defun make-environment (variables functions blocks tags function barriers)
-  (list variables functions blocks tags function barriers))
+(defun make-environment (variables functions blocks tags function barriers declarations)
+  "An environment of the given fields."
+  (list variables functions blocks tags function barriers declarations))
 (defun environment-variables (environment) (first environment))
 (defun environment-functions (environment) (second environment))
 (defun environment-blocks (environment) (third environment))
 (defun environment-tags (environment) (nth 3 environment))
 (defun environment-function (environment) (nth 4 environment))
 (defun environment-barriers (environment) (nth 5 environment))
+(defun environment-declarations (environment)
+  "The free declarations in effect in ENVIRONMENT, innermost first."
+  (nth 6 environment))
 (defun extend-variables (environment entries)
+  "ENVIRONMENT with ENTRIES before its variables."
   (make-environment (append entries (environment-variables environment))
                     (environment-functions environment) (environment-blocks environment)
                     (environment-tags environment) (environment-function environment)
-                    (environment-barriers environment)))
+                    (environment-barriers environment) (environment-declarations environment)))
 (defun extend-functions (environment entries)
+  "ENVIRONMENT with ENTRIES before its functions."
   (make-environment (environment-variables environment)
                     (append entries (environment-functions environment))
                     (environment-blocks environment) (environment-tags environment)
-                    (environment-function environment) (environment-barriers environment)))
+                    (environment-function environment) (environment-barriers environment)
+                    (environment-declarations environment)))
 (defun extend-blocks (environment entries)
+  "ENVIRONMENT with ENTRIES before its blocks."
   (make-environment (environment-variables environment) (environment-functions environment)
                     (append entries (environment-blocks environment))
                     (environment-tags environment) (environment-function environment)
-                    (environment-barriers environment)))
+                    (environment-barriers environment) (environment-declarations environment)))
 (defun extend-tags (environment entries)
+  "ENVIRONMENT with ENTRIES before its tags."
   (make-environment (environment-variables environment) (environment-functions environment)
                     (environment-blocks environment)
                     (append entries (environment-tags environment))
-                    (environment-function environment) (environment-barriers environment)))
-(defun with-function (environment function)
+                    (environment-function environment) (environment-barriers environment)
+                    (environment-declarations environment)))
+(defun extend-declarations (environment entries)
+  "ENVIRONMENT with ENTRIES before its declarations."
   (make-environment (environment-variables environment) (environment-functions environment)
                     (environment-blocks environment) (environment-tags environment)
-                    function (environment-barriers environment)))
+                    (environment-function environment) (environment-barriers environment)
+                    (append entries (environment-declarations environment))))
+(defun with-function (environment function)
+  "ENVIRONMENT in which FUNCTION is the function being compiled."
+  (make-environment (environment-variables environment) (environment-functions environment)
+                    (environment-blocks environment) (environment-tags environment)
+                    function (environment-barriers environment)
+                    (environment-declarations environment)))
 (defun with-barrier (environment)
+  "ENVIRONMENT with a barrier before its barriers."
   (make-environment (environment-variables environment) (environment-functions environment)
                     (environment-blocks environment) (environment-tags environment)
                     (environment-function environment)
-                    (cons (list :barrier) (environment-barriers environment))))
+                    (cons (list :barrier) (environment-barriers environment))
+                    (environment-declarations environment)))
 
 ;;; Records the reference to VARIABLE from the function of ENVIRONMENT: a
 ;;; variable of an outer function is captured, and is free in every function
@@ -150,6 +198,165 @@
         ((and allow-documentation (stringp (car body)) (cdr body))
          (body-forms (cdr body) nil))
         (t body)))
+
+;;; Declarations kept for the optimizing compiler (design-specification,
+;;; specification/compiler-ir-v0.md, section 2). The current compiler obeys
+;;; only SPECIAL; the others are recorded: bound declarations on variable
+;;; records, free ones in the environment.
+
+(defun body-declarations (body allow-documentation)
+  "The declaration specifiers at the head of BODY, in order, past a
+documentation string when ALLOW-DOCUMENTATION is true and more forms follow it."
+  (cond ((and (consp (car body)) (eq (car (car body)) 'declare))
+         (append (cdr (car body)) (body-declarations (cdr body) allow-documentation)))
+        ((and allow-documentation (stringp (car body)) (cdr body))
+         (body-declarations (cdr body) nil))
+        (t nil)))
+
+(defun %type-declaration (specifier)
+  "When the declaration SPECIFIER declares the types of variables, (type .
+names), from TYPE or from its abbreviation (CLHS 3.3.3.1); otherwise NIL."
+  (let ((identifier (car specifier)))
+    (cond ((eq identifier 'type) (cons (cadr specifier) (cddr specifier)))
+          ((memq identifier '(special ftype inline notinline ignore ignorable dynamic-extent
+                              optimize declaration))
+           nil)
+          ((and (symbolp identifier) (get identifier '%declaration-identifier)) nil)
+          (t (cons identifier (cdr specifier))))))
+
+(defun %declaration-key (identifier)
+  "The key under which a variable records the declaration IDENTIFIER."
+  (case identifier
+    ((ignore) :ignore)
+    ((ignorable) :ignorable)
+    (t :dynamic-extent)))
+
+(defun declare-variables (bound specifiers)
+  "Records on the variables of BOUND, an alist from the names of the variables
+that a form binds to their records, the declarations of SPECIFIERS bound to
+them: TYPE, IGNORE, IGNORABLE and DYNAMIC-EXTENT. A local function is named as
+(FUNCTION name)."
+  (dolist (specifier specifiers)
+    (let ((types (%type-declaration specifier)))
+      (cond (types
+             (dolist (name (cdr types))
+               (let ((entry (assoc-equal name bound)))
+                 (when entry (variable-declare (cdr entry) :type (car types))))))
+            ((memq (car specifier) '(ignore ignorable dynamic-extent))
+             (dolist (name (cdr specifier))
+               (let ((entry (assoc-equal name bound)))
+                 (when entry (variable-declare (cdr entry) (%declaration-key (car specifier)) t)))))))))
+
+(defun with-function-declarations (environment specifiers)
+  "ENVIRONMENT with the free declarations of SPECIFIERS about functions and
+compilation in effect: FTYPE, INLINE, NOTINLINE and OPTIMIZE."
+  (let ((entries nil))
+    (dolist (specifier specifiers)
+      (case (car specifier)
+        ((inline notinline)
+         (dolist (name (cdr specifier))
+           (setq entries (cons (list (if (eq (car specifier) 'inline) :inline :notinline) name) entries))))
+        ((ftype)
+         (dolist (name (cddr specifier))
+           (setq entries (cons (list :ftype (cadr specifier) name) entries))))
+        ((optimize)
+         (dolist (quality (cdr specifier))
+           (setq entries (cons (if (consp quality)
+                                   (list :optimize (car quality) (cadr quality))
+                                   (list :optimize quality 3))
+                               entries))))))
+    (if entries (extend-declarations environment entries) environment)))
+
+(defun with-type-declarations (environment specifiers bound)
+  "ENVIRONMENT with the free type declarations of SPECIFIERS in effect: those
+of the variables not in BOUND, the alist of the variables the form binds. Each
+names the binding visible in ENVIRONMENT, so that it applies to no other."
+  (let ((entries nil))
+    (dolist (specifier specifiers)
+      (let ((types (%type-declaration specifier)))
+        (when types
+          (dolist (name (cdr types))
+            (unless (or (consp name) (assoc-equal name bound))
+              (setq entries (cons (list :type (car types) name
+                                        (assq name (environment-variables environment)))
+                                  entries)))))))
+    (if entries (extend-declarations environment entries) environment)))
+
+(defun declared-types (symbol environment)
+  "The types declared free in ENVIRONMENT for the binding of SYMBOL visible
+there."
+  (let ((binding (assq symbol (environment-variables environment)))
+        (types nil))
+    (dolist (entry (environment-declarations environment))
+      (when (and (eq (car entry) :type) (eq (caddr entry) symbol) (eq (cadddr entry) binding))
+        (setq types (cons (cadr entry) types))))
+    types))
+
+(defun with-declared-types (node symbol environment)
+  "NODE, a reference to or a value stored in the variable SYMBOL, within a
+:THE node of the types declared free for its binding in ENVIRONMENT, if any
+(CLHS 3.3.4: such a declaration affects the references in its scope)."
+  (let ((types (declared-types symbol environment)))
+    (cond ((null types) node)
+          ((null (cdr types)) (list :the (car types) node))
+          (t (list :the (cons 'and types) node)))))
+
+(defun strip-the (node)
+  "NODE without the :THE nodes around it."
+  (if (eq (car node) :the) (strip-the (caddr node)) node))
+
+;;; Calls of global functions (compiler-ir-v0, section 2, item 3).
+
+(%put '*%file-functions* '%special t)
+;;; The names of the functions defined so far in the file COMPILE-FILE
+;;; compiles, while it runs.
+(setq *%file-functions* nil)
+
+(defun standard-name-p (symbol)
+  "True when SYMBOL is in the package COMMON-LISP, which is the home package of
+CAR; the conversion runs before that package can be found by name."
+  (let ((package (%object-ref symbol 4)))
+    (and package (eq package (%object-ref 'car 4)))))
+
+(defun declared-inlining (name environment)
+  "The INLINE or NOTINLINE declaration in effect for the global function NAME in
+ENVIRONMENT, as :INLINE or :NOTINLINE, or NIL: a local declaration, else a
+proclamation."
+  (let ((local (%find-declaration (environment-declarations environment) name)))
+    (cond (local (car local))
+          ((eq (get name '%inline) 'inline) :inline)
+          ((eq (get name '%inline) 'notinline) :notinline)
+          (t nil))))
+(defun %find-declaration (entries name)
+  "The first entry of ENTRIES that declares NAME INLINE or NOTINLINE."
+  (cond ((null entries) nil)
+        ((and (memq (car (car entries)) '(:inline :notinline)) (eq (cadr (car entries)) name))
+         (car entries))
+        (t (%find-declaration (cdr entries) name))))
+
+(defun declared-ftype (name environment)
+  "The FTYPE declared for the global function NAME in ENVIRONMENT, or
+proclaimed for it, or NIL."
+  (let ((type nil))
+    (dolist (entry (environment-declarations environment))
+      (when (and (null type) (eq (car entry) :ftype) (eq (caddr entry) name))
+        (setq type (cadr entry))))
+    (or type (get name '%ftype))))
+
+(defun call-assumptions (name environment)
+  "What may be assumed of the global function NAME at a call in ENVIRONMENT, by
+the standard: a list of :STANDARD (CLHS 11.1.2.1.2, item 2), :SAME-FILE and
+:INLINE (CLHS 3.2.2.3), and :DECLARED, for an FTYPE; or (:GLOBAL) when none
+holds."
+  (let ((inlining (declared-inlining name environment))
+        (assumptions nil))
+    (when (declared-ftype name environment) (setq assumptions (cons :declared assumptions)))
+    (when (and (eq inlining :inline) (get name '%inline-lambda))
+      (setq assumptions (cons :inline assumptions)))
+    (when (and (not (eq inlining :notinline)) (memq name *%file-functions*))
+      (setq assumptions (cons :same-file assumptions)))
+    (when (standard-name-p name) (setq assumptions (cons :standard assumptions)))
+    (or assumptions (list :global))))
 
 ;;; Macros
 
@@ -193,9 +400,14 @@
         (t (list :progn (convert-list forms environment)))))
 
 (defun convert-symbol (symbol environment)
+  "The node of a reference to the variable or symbol macro SYMBOL."
   (cond ((or (null symbol) (eq symbol t)) (list :constant symbol))
         ((%keywordp symbol) (list :constant symbol))
-        (t (let ((entry (assq symbol (environment-variables environment))))
+        (t (with-declared-types (%convert-variable symbol environment) symbol environment))))
+(defun %convert-variable (symbol environment)
+  "The node of a reference to the variable or symbol macro SYMBOL, without the
+types declared free for it."
+  (cond (t (let ((entry (assq symbol (environment-variables environment))))
              (cond ((and (null entry) (get symbol '%symbol-macro))
                     ;; A global symbol macro of DEFINE-SYMBOL-MACRO.
                     (convert (car (get symbol '%symbol-macro)) environment))
@@ -222,7 +434,8 @@
           ((assq head *inline-primitives*)
            (convert-primitive form environment))
           (t (list :call (list :global-function head)
-                   (convert-list (cdr form) environment))))))
+                   (convert-list (cdr form) environment)
+                   (call-assumptions head environment))))))
 
 (defun convert-function-name (name environment)
   (let ((entry (assq name (environment-functions environment))))
@@ -291,9 +504,11 @@
     (unless (= (length arguments) (cadr entry))
       (%program-error "Wrong number of arguments:" form))
     (if (and (memq (car form) *foldable-primitives*)
-             (every (lambda (node) (and (eq (car node) :constant) (fixnump (cadr node))))
+             (every (lambda (node) (and (eq (car (strip-the node)) :constant)
+                                        (fixnump (cadr (strip-the node)))))
                     arguments))
-        (list :constant (apply (symbol-function-of (car form)) (mapcar #'cadr arguments)))
+        (list :constant (apply (symbol-function-of (car form))
+                               (mapcar (lambda (node) (cadr (strip-the node))) arguments)))
         (list :primitive (caddr entry) arguments))))
 (defun symbol-function-of (symbol) (%object-ref symbol 2))
 
@@ -342,7 +557,7 @@
      (let ((inner (with-barrier environment)))
        (list :progv (convert (cadr form) environment) (convert (caddr form) environment)
              (convert-body (cdddr form) inner))))
-    ((the) (convert (caddr form) environment))
+    ((the) (list :the (cadr form) (convert (caddr form) environment)))
     ((eval-when)
      (if (or (memq :execute (cadr form)) (memq 'eval (cadr form)))
          (convert-body (cddr form) environment)
@@ -385,8 +600,9 @@
       (cons (convert-assignment (car pairs) (cadr pairs) environment)
             (%convert-assignments (cddr pairs) environment))))
 (defun convert-assignment (symbol form environment)
+  "The node of the assignment of FORM to the variable or symbol macro SYMBOL."
   (let ((entry (assq symbol (environment-variables environment)))
-        (value (convert form environment)))
+        (value (with-declared-types (convert form environment) symbol environment)))
     (cond ((and entry (consp (cdr entry)) (eq (cadr entry) :symbol-macro))
            (convert (list 'setf (caddr entry) form) environment))
           ((and (null entry) (get symbol '%symbol-macro))
@@ -404,7 +620,10 @@
 
 ;;; LET: the initial values are converted in the outer environment.
 (defun convert-let (bindings body environment)
+  "The node of LET. The declarations of BODY are recorded: bound ones on the
+variables, free ones in the environment of BODY only (CLHS 3.3.4)."
   (let* ((specials (body-specials body))
+         (specifiers (body-declarations body nil))
          (pairs (mapcar (lambda (binding)
                           (let ((name (if (consp binding) (car binding) binding))
                                 (init (if (consp binding) (cadr binding) nil)))
@@ -415,8 +634,13 @@
                  environment
                  (append (mapcar (lambda (pair) (cons (variable-name (car pair)) (car pair)))
                                  pairs)
-                         (mapcar (lambda (symbol) (list symbol :special)) specials)))))
-    (list :let pairs (convert-body (body-forms body nil) inner))))
+                         (mapcar (lambda (symbol) (list symbol :special)) specials))))
+         (bound (mapcar (lambda (pair) (cons (variable-name (car pair)) (car pair))) pairs)))
+    (declare-variables bound specifiers)
+    (list :let pairs
+          (convert-body (body-forms body nil)
+                        (with-type-declarations (with-function-declarations inner specifiers)
+                                                specifiers bound)))))
 
 (defun convert-let* (bindings body environment)
   "Converts LET* as nested LETs. The declarations of BODY apply to the binding
@@ -437,10 +661,16 @@ forms of later variables (CLHS 3.3.4)."
       nil))
 
 (defun convert-locally (body environment)
-  (convert-body (body-forms body nil)
-                (extend-variables environment
-                                  (mapcar (lambda (symbol) (list symbol :special))
-                                          (body-specials body)))))
+  "The node of LOCALLY, or of a body whose declarations are all free."
+  (let ((specifiers (body-declarations body nil)))
+    (convert-body (body-forms body nil)
+                  (with-type-declarations
+                   (with-function-declarations
+                    (extend-variables environment
+                                      (mapcar (lambda (symbol) (list symbol :special))
+                                              (body-specials body)))
+                    specifiers)
+                   specifiers nil))))
 
 ;;; Lambda lists: returns (required optional rest keys allow-other-keys aux
 ;;; key-p) of the lambda list LIST, where optional is a list of (name default
@@ -503,15 +733,21 @@ forms of later variables (CLHS 3.3.4)."
 ;;; A lambda becomes a :FUNCTION node over a function record whose parameters
 ;;; are (kind variable default supplied keyword) for each parameter, in order.
 (defun convert-lambda (form environment name)
+  "The :FUNCTION node of the lambda expression FORM. The declarations of its
+body about functions and compilation apply to the whole of it, the default
+forms of the parameters included; its other free declarations to the body."
   (let* ((function (make-function-record (environment-function environment) name))
          (parsed (parse-lambda-list (cadr form)))
          (body (cddr form))
          (specials (body-specials body))
-         (inner (make-environment (environment-variables environment)
+         (specifiers (body-declarations body t))
+         (inner (with-function-declarations
+                 (make-environment (environment-variables environment)
                                   (environment-functions environment)
                                   (environment-blocks environment)
                                   (environment-tags environment)
-                                  function nil))
+                                  function nil (environment-declarations environment))
+                 specifiers))
          (parameters nil))
     (dolist (symbol (first parsed))
       (let ((variable (binding-variable symbol inner specials)))
@@ -548,6 +784,10 @@ forms of later variables (CLHS 3.3.4)."
         (setq inner (extend-variables inner (list (cons (first item) variable))))
         (setq parameters (append parameters (list (list :aux variable value))))))
     (setq inner (extend-variables inner (mapcar (lambda (symbol) (list symbol :special)) specials)))
+    (let ((bound (lambda-bound-variables parameters)))
+      (declare-variables bound specifiers)
+      (setq inner (with-type-declarations inner specifiers bound)))
+    (record-set function 11 (environment-declarations inner))
     (record-set function 1 parameters)
     (record-set function 10 (list (length (first parsed))
                                   (if (or (third parsed) (seventh-of parsed))
@@ -555,6 +795,20 @@ forms of later variables (CLHS 3.3.4)."
                                       (+ (length (first parsed)) (length (second parsed))))))
     (record-set function 2 (convert-body (body-forms body t) inner))
     (list :function function)))
+(defun lambda-bound-variables (parameters)
+  "An alist from the names of the variables that the PARAMETERS of a lambda
+list bind, supplied-p variables included, to their records."
+  (let ((bound nil))
+    (dolist (parameter parameters)
+      (let ((variables (case (car parameter)
+                         ((:required :rest :aux) (list (cadr parameter)))
+                         ((:optional :key) (if (cadddr parameter)
+                                               (list (cadr parameter) (cadddr parameter))
+                                               (list (cadr parameter))))
+                         (t nil))))
+        (dolist (variable variables)
+          (setq bound (cons (cons (variable-name variable) variable) bound)))))
+    bound))
 (defun fourth-of (list) (nth 3 list))
 (defun fifth-of (list) (nth 4 list))
 (defun sixth-of (list) (nth 5 list))
@@ -573,7 +827,14 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
   "The declarations and documentation of BODY that come before its FORMS."
   (if (eq body forms) nil (cons (car body) (%body-head (cdr body) forms))))
 
+(defun function-bound-variables (variables)
+  "An alist from (FUNCTION name), as a declaration names a local function, to
+the VARIABLES that hold the local functions."
+  (mapcar (lambda (variable) (cons (list 'function (variable-name variable)) variable)) variables))
+
 (defun convert-flet (definitions body environment)
+  "The node of FLET. Declarations of BODY that name its functions are bound
+to them."
   (let* ((pairs (mapcar (lambda (definition)
                           (cons (make-variable (car definition) (environment-function environment) nil)
                                 (convert-lambda (local-function-lambda definition) environment
@@ -582,9 +843,12 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
          (inner (extend-functions environment
                                   (mapcar (lambda (pair) (cons (variable-name (car pair)) (car pair)))
                                           pairs))))
+    (declare-variables (function-bound-variables (mapcar #'car pairs)) (body-declarations body nil))
     (list :let pairs (convert-locally body inner))))
 
 (defun convert-labels (definitions body environment)
+  "The node of LABELS. Declarations of BODY that name its functions are bound
+to them."
   (let* ((variables (mapcar (lambda (definition)
                               (make-variable (car definition) (environment-function environment) nil))
                             definitions))
@@ -596,6 +860,7 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
                             definitions)))
     ;; The functions refer to each other through boxes.
     (dolist (variable variables) (record-set variable 4 t) (record-set variable 3 t))
+    (declare-variables (function-bound-variables variables) (body-declarations body nil))
     (list :labels (%pair-lists variables functions) (convert-locally body inner))))
 (defun %pair-lists (a b) (if (null a) nil (cons (cons (car a) (car b)) (%pair-lists (cdr a) (cdr b)))))
 
@@ -757,6 +1022,7 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
     ((:labels) (generate-labels (cadr node) (caddr node) function context))
     ((:function) (generate-closure (cadr node) function) (finish-single function context))
     ((:call) (generate-call (cadr node) (caddr node) function context))
+    ((:the) (generate (caddr node) function context))
     ((:primitive) (dolist (argument (caddr node)) (generate argument function :value))
                   (generate-primitive-instructions (cadr node) (length (caddr node)) function)
                   (if (memq (cadr node) *multiple-value-instructions*)
@@ -1273,7 +1539,7 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
 
 ;;; Entry points
 
-(defun null-environment () (make-environment nil nil nil nil nil nil))
+(defun null-environment () (make-environment nil nil nil nil nil nil nil))
 
 ;;; Compiles the lambda expression FORM and returns a function.
 (defun compile-lambda (form)

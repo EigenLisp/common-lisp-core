@@ -11,7 +11,9 @@
 # chapter begins with the banner of the kernel under test.
 #
 # It runs when a pull request is given the label ansi-test, on every chapter,
-# and when started by hand, on the chapters named, or on every chapter.
+# and when started by hand, on the chapters named, or on every chapter. On a
+# pull request, the merged summary and the tests that did not pass are posted
+# as a comment.
 #
 # Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
@@ -100,6 +102,10 @@ jobs:
     needs: chapter
     if: always() && needs.chapter.result != 'skipped'
     runs-on: ubuntu-latest
+    # To comment the merged summary on the pull request that the run tests.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Clone this repository
         env:
@@ -127,3 +133,30 @@ jobs:
           name: ansi-test-results
           path: ${{ runner.temp }}/results
           retention-days: 90
+      - name: Comment the results on the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          results="$RUNNER_TEMP/results"
+          {
+            echo "ansi-test on EigenLisp Core at $HEAD ([run]($RUN_URL))."
+            echo
+            echo '```'
+            cat "$results/summary.txt"
+            echo '```'
+            echo
+            echo '<details><summary>Tests that did not pass, by chapter</summary>'
+            echo
+            echo '```'
+            for file in "$results"/*.txt; do
+              case "$(basename "$file")" in summary.txt) continue ;; esac
+              if [ -s "$file" ]; then echo "## $(basename "$file" .txt)"; cat "$file"; fi
+            done | head -c 60000
+            echo '```'
+            echo '</details>'
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"

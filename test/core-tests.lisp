@@ -2093,6 +2093,52 @@
        (format nil "~,15,,0e" 1.659812086067095d119))
 (check 'format-f-exact-rounding "2.67"
        (format nil "~,2f" 2.675d0))
+;;; The SSA form (compiler-ir-v0, sections 3, 5 and 6)
+(defparameter *test-ssa-sum*
+  '(function sum (%1)
+    (block entry () (%2 (constant 0)) (jump head))
+    (block head ((%3 (phi (entry %2) (body %6))) (%4 (phi (entry %1) (body %7))))
+     (%5 (fixnum-eq %4 0))
+     (branch %5 done body))
+    (block body () (%6 (fixnum-add %3 %4)) (%7 (fixnum-sub %4 1)) (jump head))
+    (block done () (return %3))))
+(check 'ssa-text-round-trip *test-ssa-sum* (%ssa-print (%ssa-read *test-ssa-sum*)))
+(check 'ssa-check-loop nil (%ssa-check (%ssa-read *test-ssa-sum*)))
+(check 'ssa-predecessors '(entry body)
+       (mapcar #'%ssa-block-label
+               (%ssa-block-predecessors (%ssa-find-block 'head (%ssa-function-blocks (%ssa-read *test-ssa-sum*))))))
+(check 'ssa-quoted-constant '(function f () (block entry () (%1 (constant 'x)) (%2 (cons %1 :key)) (return %2)))
+       (%ssa-print (%ssa-read '(function f () (block entry () (%1 (constant 'x)) (%2 (cons %1 :key)) (return %2))))))
+(let* ((diamond (%ssa-read '(function f (%1)
+                             (block entry () (branch %1 left right))
+                             (block left () (%2 (constant 1)) (jump join))
+                             (block right () (%3 (constant 2)) (jump join))
+                             (block join ((%4 (phi (left %2) (right %3)))) (return %4)))))
+       (blocks (%ssa-function-blocks diamond))
+       (idom (%ssa-dominators diamond)))
+  (check 'ssa-check-diamond nil (%ssa-check diamond))
+  (check 'ssa-entry-dominates-join t (%ssa-dominates-p (first blocks) (%ssa-find-block 'join blocks) idom))
+  (check 'ssa-left-does-not-dominate-join nil
+         (%ssa-dominates-p (%ssa-find-block 'left blocks) (%ssa-find-block 'join blocks) idom)))
+(flet ((problems (form) (length (%ssa-check (%ssa-read form)))))
+  (check 'ssa-check-use-before-definition 1
+         (problems '(function f () (block entry () (%2 (car %1)) (%1 (constant 1)) (return %2)))))
+  (check 'ssa-check-double-definition 1
+         (problems '(function f () (block entry () (%1 (constant 1)) (%1 (constant 2)) (return %1)))))
+  (check 'ssa-check-undominated-use 1
+         (problems '(function f (%1)
+                     (block entry () (branch %1 left right))
+                     (block left () (%2 (constant 1)) (jump join))
+                     (block right () (jump join))
+                     (block join () (return %2)))))
+  (check 'ssa-check-phi-arguments 1
+         (problems '(function f (%1)
+                     (block entry () (branch %1 left right))
+                     (block left () (%2 (constant 1)) (jump join))
+                     (block right () (jump join))
+                     (block join ((%3 (phi (left %2)))) (return %3)))))
+  (check 'ssa-check-terminator 1
+         (problems '(function f () (block entry () (%1 (constant 1)) (jump-somewhere))))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

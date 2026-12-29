@@ -172,11 +172,12 @@ stay ASCII: a character from 0 to O stands for U+2580 plus its offset from 0
       character))
 
 (defun %print-banner ()
-  "Prints the banner, the type and version of the implementation, and what it
-is."
+  "Prints the banner; the type and version of the implementation, and what it
+is; and its copyright and license, as the headers of its sources state them."
   (dolist (line *%banner-lines*)
     (write-line (map 'string #'%banner-character line)))
-  (format t "~%~A ~A~%Common Lisp for Scientific Computing~%~%"
+  (format t "~%~A ~A: Common Lisp for Scientific Computing~%~
+             Copyright (c) 2026 The EigenLisp Contributors. MIT License.~%~%"
           (lisp-implementation-type) (lisp-implementation-version))
   (finish-output))
 

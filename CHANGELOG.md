@@ -8,7 +8,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 ### Added
 
-- The REPL prints a banner, `(λv): EigenLisp`, with the type and version of the implementation and the line "Common Lisp for Scientific Computing", when it starts, unless the command line has `--noinform`.
+- The REPL prints a banner, `(λv): EigenLisp`, with the type and version of the implementation, "Common Lisp for Scientific Computing", and its copyright and license, when it starts, unless the command line has `--noinform`.
 - The ansi-test harness gives each test, and the loading of each file, a time limit of its own, and prints the banner of the kernel under test.
 - A workflow runs ansi-test on GitHub Actions, one job for each chapter, and merges the results.
 

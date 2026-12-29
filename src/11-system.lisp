@@ -165,8 +165,13 @@ nanoseconds."
   (%os-clock clock))
 
 (defconstant internal-time-units-per-second 1000000)
-(defun get-internal-real-time () (floor (%clock 1) 1000))
-(defun get-internal-run-time () (floor (%clock 1) 1000))
+(defun get-internal-real-time ()
+  "The real time in internal time units, from an arbitrary start."
+  (values (floor (%clock 1) 1000)))
+(defun get-internal-run-time ()
+  "The run time in internal time units, from an arbitrary start; Core gives
+the real time."
+  (values (floor (%clock 1) 1000)))
 ;;; Universal time counts seconds from 1900; the host's real time from 1970.
 (defun get-universal-time () (+ (floor (%clock 0) 1000000000) 2208988800))
 

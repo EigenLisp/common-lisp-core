@@ -815,7 +815,10 @@ all the remaining arguments with @."
            (left-only (= gaps 0))
            (gaps (max gaps 1))
            (total (apply #'+ (mapcar #'length segments)))
-           (width (let ((w (max mincol (+ total (* gaps minpad)))))
+           ;; MINPAD applies to the gaps between segments and around them; a
+           ;; single segment padded on the left has none, as SBCL 2.2.9 pads it
+           ;; and ansi-test expects.
+           (width (let ((w (max mincol (+ total (* (if left-only 0 gaps) minpad)))))
                     (if (> w mincol) (+ mincol (* colinc (ceiling (- w mincol) (max colinc 1)))) w)))
            (padding (- width total)))
       (when overflow

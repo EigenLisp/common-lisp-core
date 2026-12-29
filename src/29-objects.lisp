@@ -287,7 +287,7 @@ same qualifiers and specializers."
                            (lambda (,arguments ,next)
                              (flet ((call-next-method (&rest arguments)
                                       (if ,next
-                                          (%call-next-method (or arguments ,arguments) ,next)
+                                          (%call-next-method arguments ,arguments ,next)
                                           (apply #'no-next-method (%method-generic-function ,method) ,method
                                                  (or arguments ,arguments))))
                                     (next-method-p () (not (null ,next))))

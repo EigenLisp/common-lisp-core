@@ -761,6 +761,9 @@ rational is returned as it is (CLHS, RATIONALIZE)."
          (if (zerop number)
              0
              (multiple-value-bind (mantissa exponent) (%double-integer-and-exponent number)
+               ;; A float whose value is an integer is that integer, as
+               ;; SBCL 2.2.9 returns, and so EQUALP to it.
+               (when (>= exponent 0) (return-from rationalize (ash mantissa exponent)))
                (let* ((magnitude (abs mantissa))
                       (unit (if (minusp exponent) (%make-rational 1 (ash 1 (- exponent))) (ash 1 exponent)))
                       (value (* magnitude unit))

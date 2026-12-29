@@ -353,9 +353,12 @@ NIL when it was made."
   (let* ((parts (%parse-body body nil))
          (declarations (first parts))
          (package (gensym "PACKAGE")))
+    ;; MAPC, not DOLIST, so that RETURN in BODY leaves this block, not that of
+    ;; DOLIST.
     `(block nil
-       (dolist (,package ,packages)
-         (%do-symbols-function (lambda (,variable) ,@declarations (tagbody ,@(third parts))) ,package ,kind))
+       (mapc (lambda (,package)
+               (%do-symbols-function (lambda (,variable) ,@declarations (tagbody ,@(third parts))) ,package ,kind))
+             ,packages)
        (let ((,variable nil))
          ,@declarations
          ,result))))

@@ -24,7 +24,7 @@
 ;;;; instances by the forms of MAKE-LOAD-FORM. The form of a LOAD-TIME-VALUE
 ;;;; is compiled and called when the file is loaded.
 
-(defconstant +fasl-version+ 3 "The version of the format of FASL files.")
+(defconstant +fasl-version+ 4 "The version of the format of FASL files.")
 (defvar *fasl-type* "fasl" "The type of the pathnames of compiled files.")
 
 ;;; The operations of a FASL.
@@ -117,6 +117,10 @@ by SLOT-NAMES, by default all, to their values in OBJECT."
 (defvar *%fasl-table* nil "The objects written, by EQ, to their numbers.")
 (defvar *%fasl-count* 0 "The number of the next object.")
 (defvar *%fasl-in-progress* nil "The objects whose creation forms are being written.")
+(defvar *%fasl-deferred* nil
+  "The objects and initialization forms whose initialization waits for the
+outermost object being made, most recently made first, the order in which
+they are run, as ansi-test expects.")
 
 (defun %fasl-octet (octet) (push octet *%fasl-octets*))
 (defun %fasl-unsigned (n)
@@ -232,6 +236,13 @@ final cdr; a cons already written ends the chain with a reference."
         (%fasl-write (car list))
         (setq list (cdr list))))
 
+(defun %form-refers-to-p (form objects)
+  "Whether FORM, a tree of conses and simple vectors, contains one of OBJECTS."
+  (cond ((member form objects :test #'eq) t)
+        ((consp form) (or (%form-refers-to-p (car form) objects) (%form-refers-to-p (cdr form) objects)))
+        ((simple-vector-p form) (some (lambda (element) (%form-refers-to-p element objects)) form))
+        (t nil)))
+
 (defun %fasl-write-load-form (object)
   "Writes OBJECT by the forms that MAKE-LOAD-FORM returns for it: the code of
 its creation form, then that of its initialization form, which may refer to
@@ -243,7 +254,23 @@ OBJECT itself."
     (let ((*%fasl-in-progress* (cons object *%fasl-in-progress*)))
       (%fasl-write (%compile-to-code creation)))
     (%fasl-register object)
-    (%fasl-write (if initialization (%compile-to-code initialization) nil))))
+    ;; The initialization form is evaluated as soon as possible after the
+    ;; creation form (CLHS 3.2.4.4): at once, unless it refers to an object
+    ;; whose creation form is still being written; then after the outermost
+    ;; of those objects is made.
+    (cond ((and *%fasl-in-progress* initialization
+                (%form-refers-to-p initialization *%fasl-in-progress*))
+           (push (cons object initialization) *%fasl-deferred*)
+           (%fasl-write nil)
+           (%fasl-unsigned 0))
+          (t
+           (%fasl-write (if initialization (%compile-to-code initialization) nil))
+           ;; The outermost object runs the deferred initialization forms.
+           (let ((deferred (if *%fasl-in-progress* nil *%fasl-deferred*)))
+             (unless *%fasl-in-progress* (setq *%fasl-deferred* nil))
+             (%fasl-unsigned (length deferred))
+             (dolist (entry deferred)
+               (%fasl-write (%compile-to-code (cdr entry)))))))))
 
 ;;; Reading
 
@@ -340,6 +367,10 @@ OBJECT itself."
               (%fasl-note object)
               (let ((initialization (%fasl-read)))
                 (when initialization (funcall (%make-function initialization))))
+              ;; The initialization forms deferred from objects made within
+              ;; the creation form of this one.
+              (dotimes (index (%fasl-read-unsigned))
+                (funcall (%make-function (%fasl-read))))
               object))
       ((17) (let ((table (make-hash-table :test (%fasl-read))))
               (%fasl-note table)
@@ -455,6 +486,7 @@ warnings were (CLHS, COMPILE-FILE)."
          (*%fasl-table* (make-hash-table :test 'eq))
          (*%fasl-count* 0)
          (*%fasl-in-progress* nil)
+         (*%fasl-deferred* nil)
          (*compile-file-pathname* input)
          (*compile-file-truename* truename)
          (*package* *package*))

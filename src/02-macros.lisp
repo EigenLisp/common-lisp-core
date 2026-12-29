@@ -49,7 +49,15 @@ for any other object."
 (defun boundp (symbol) (not (eq (%object-ref (%check-symbol symbol) 1) (%unbound))))
 (defun symbol-value (symbol) (%symbol-value (%check-symbol symbol)))
 (defun set (symbol value) (%set-symbol-value (%check-symbol symbol) value))
-(defun symbol-function (symbol) (%object-ref (%check-symbol symbol) 2))
+(defun symbol-function (symbol)
+  "The global function of SYMBOL; for a macro, its macro function, and for a
+special operator, NIL. A symbol that names neither signals an
+UNDEFINED-FUNCTION error (CLHS, SYMBOL-FUNCTION)."
+  (let ((function (%object-ref (%check-symbol symbol) 2)))
+    (cond ((functionp function) function)
+          ((get symbol '%macro-function))
+          ((%special-form-p symbol) nil)
+          (t (error 'undefined-function :name symbol)))))
 (defun %plist-cell (plist indicator)
   "The tail of PLIST whose car is the value of INDICATOR, or NIL."
   (cond ((null plist) nil)
@@ -77,7 +85,7 @@ for any other object."
 not NIL."
   (cond ((null tail) list)
         ((consp tail) (%check-proper-list list (cdr tail)))
-        (t (error 'type-error :datum list :expected-type 'list))))
+        (t (error 'type-error :datum list :expected-type '(and list (satisfies %proper-list-p))))))
 (defun values-list (list)
   "The elements of the proper list LIST as multiple values."
   (%values-list (%check-proper-list list list)))
@@ -127,11 +135,16 @@ not NIL."
               (%destructure-items lambda-list rest whole lambda-list :required)))))
 
 ;;; Binds PATTERN, a variable or a nested lambda list, to the value of FORM.
+;;; NIL is the empty lambda list, which matches only NIL (CLHS 3.4.4).
 (defun %destructure-pattern (pattern form)
-  (if (symbolp pattern)
-      (list (list pattern form))
-      (let ((whole (gensym "WHOLE")))
-        (cons (list whole form) (%destructuring-bindings pattern whole)))))
+  (cond ((null pattern)
+         (list (list (gensym "CHECK")
+                     `(if ,form (%destructuring-error ,form nil) nil))))
+        ((symbolp pattern)
+         (list (list pattern form)))
+        (t
+         (let ((whole (gensym "WHOLE")))
+           (cons (list whole form) (%destructuring-bindings pattern whole))))))
 
 (defun %destructure-items (items rest whole lambda-list state)
   (cond ((null items)
@@ -224,7 +237,7 @@ not NIL."
          (environment (gensym "ENVIRONMENT"))
          (arguments (gensym "ARGUMENTS")))
     `(lambda (,form ,environment)
-       (let* (,@(if (first parts) (list (list (first parts) form)) nil)
+       (let* (,@(if (first parts) (%destructure-pattern (first parts) form) nil)
               ,@(if (second parts) (list (list (second parts) environment)) nil)
               (,arguments (cdr ,form))
               ,@(%destructuring-bindings (third parts) arguments))
@@ -333,12 +346,21 @@ matches, signals a TYPE-ERROR (CLHS, ECASE)."
                    clauses)
          (t (error 'type-error :datum ,value :expected-type '(member ,@keys)))))))
 
-(defmacro psetq (&rest pairs)
-  "Assigns each variable of PAIRS its value, all values computed first."
-  (let ((temporaries (%psetq-temporaries pairs)))
-    `(let ,(%psetq-bindings pairs temporaries)
-       ,@(%psetq-assignments pairs temporaries)
-       nil)))
+(defmacro psetq (&environment environment &rest pairs)
+  "Assigns each variable of PAIRS its value, all values computed first. A
+variable that is a symbol macro is assigned as PSETF assigns its expansion
+(CLHS, PSETQ)."
+  (if (and (fboundp 'psetf) (%psetq-symbol-macro-p pairs environment))
+      `(psetf ,@pairs)
+      (let ((temporaries (%psetq-temporaries pairs)))
+        `(let ,(%psetq-bindings pairs temporaries)
+           ,@(%psetq-assignments pairs temporaries)
+           nil))))
+(defun %psetq-symbol-macro-p (pairs environment)
+  "Whether a variable of PAIRS is a symbol macro in ENVIRONMENT."
+  (cond ((null pairs) nil)
+        ((not (eq (macroexpand-1 (car pairs) environment) (car pairs))) t)
+        (t (%psetq-symbol-macro-p (cddr pairs) environment))))
 (defun %psetq-temporaries (pairs)
   (if (null pairs) nil (cons (gensym "NEW") (%psetq-temporaries (cddr pairs)))))
 (defun %psetq-bindings (pairs temporaries)
@@ -566,7 +588,15 @@ at the head of BODY, around a TAGBODY of the rest, in a block named NIL."
                  (setf (cdr previous) (cdddr previous))
                  (return t)))))))
 (%set-setf-expander 'get
-                    (lambda (arguments value) `(%put-value ,(car arguments) ,(cadr arguments) ,value)))
+                    (lambda (arguments value)
+                      ;; A default is evaluated, after the symbol and the
+                      ;; indicator, and ignored (CLHS, GET).
+                      (if (cddr arguments)
+                          (let ((symbol (gensym "SYMBOL")) (indicator (gensym "INDICATOR")))
+                            `(let* ((,symbol ,(car arguments)) (,indicator ,(cadr arguments)))
+                               ,(caddr arguments)
+                               (%put-value ,symbol ,indicator ,value)))
+                          `(%put-value ,(car arguments) ,(cadr arguments) ,value))))
 
 (defun %fset-value (symbol function) (fset (%check-symbol symbol) function) function)
 

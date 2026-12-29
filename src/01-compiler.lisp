@@ -418,14 +418,18 @@
     (list :let pairs (convert-body (body-forms body nil) inner))))
 
 (defun convert-let* (bindings body environment)
+  "Converts LET* as nested LETs. The declarations of BODY apply to the binding
+of each variable, but free declarations apply to BODY only, not to the init
+forms of later variables (CLHS 3.3.4)."
   (if (null bindings)
       (convert-locally body environment)
-      (convert-let (list (car bindings))
-                   (if (cdr bindings)
-                       (append (%declarations-of body)
-                               (list (cons 'let* (cons (cdr bindings) body))))
-                       body)
-                   environment)))
+      (let ((name (if (consp (car bindings)) (car (car bindings)) (car bindings))))
+        (convert-let (list (car bindings))
+                     (if (cdr bindings)
+                         (append (if (member name (body-specials body)) (list (list 'declare (list 'special name))) nil)
+                                 (list (cons 'let* (cons (cdr bindings) body))))
+                         body)
+                     environment))))
 (defun %declarations-of (body)
   (if (and (consp (car body)) (eq (car (car body)) 'declare))
       (cons (car body) (%declarations-of (cdr body)))
@@ -613,6 +617,13 @@ its forms within an implicit block of the function's name (CLHS, FLET)."
                             definitions))))
 
 (defun convert-symbol-macrolet (definitions body environment)
+  ;; A symbol macro may not name a constant or a special variable, nor be
+  ;; declared special in BODY (CLHS, SYMBOL-MACROLET).
+  (dolist (definition definitions)
+    (let ((name (car definition)))
+      (when (or (not (symbolp name)) (null name) (eq name t) (%keywordp name) (get name 'constant)
+                (special-declared-p name) (member name (body-specials body)))
+        (%program-error "SYMBOL-MACROLET cannot define a symbol macro named" name))))
   (convert-locally body
                    (extend-variables environment
                                      (mapcar (lambda (definition)

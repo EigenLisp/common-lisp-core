@@ -9,6 +9,26 @@
 ;;;; them, DEFMACRO and DEFUN are those of the bootstrap layer: their lambda
 ;;;; lists are ordinary, and DEFUN makes no block.
 
+;;; Documentation strings. From here on, each defining macro records the
+;;; documentation strings of its definitions, so that every documented
+;;; definition of Core keeps its documentation (CLHS, DOCUMENTATION). Until
+;;; 24-documentation.lisp makes the table of documentation, the strings are
+;;; kept in a list, most recent first; that file moves them into the table.
+(%put '*%pending-documentation* '%special t)
+(setq *%pending-documentation* nil)
+(defun %record-documentation (object doc-type string)
+  (if (stringp string)
+      (setq *%pending-documentation* (cons (list object doc-type string) *%pending-documentation*)))
+  string)
+;; The DEFUN of the bootstrap layer, recording the documentation string of a
+;; body that begins with one.
+(defmacro defun (name parameters &body body)
+  `(progn (fset ',name (lambda ,parameters ,@body))
+          ,@(if (if (stringp (car body)) (cdr body) nil)
+                (list (list '%record-documentation (list 'quote name) ''function (car body)))
+                nil)
+          ',name))
+
 ;;; Calls
 
 ;;; The arguments of APPLY as one list: the last argument is a list of
@@ -230,6 +250,43 @@ not NIL."
   (if (= count 0) nil (cons (car list) (%list-prefix (cdr list) (- count 1)))))
 
 ;;; The expander of a macro: a function of the form and the environment.
+;;; The defining macros record their documentation strings: each is wrapped
+;;; by %WRAP-DEFINER where it is defined.
+
+(defun %record-form (name doc-type string)
+  "The forms that record STRING, when it is a string, as the documentation of
+NAME of DOC-TYPE."
+  (if (stringp string)
+      (list (list '%record-documentation (list 'quote name) (list 'quote doc-type) string))
+      nil))
+
+(defun %body-documentation (body)
+  "The documentation string at the head of BODY, or NIL."
+  (second (%parse-body body t)))
+
+(defun %option-documentation (options)
+  "The documentation string of the option :DOCUMENTATION among OPTIONS."
+  (cond ((null options) nil)
+        ((if (consp (car options)) (eq (car (car options)) :documentation) nil)
+         (second (car options)))
+        (t (%option-documentation (cdr options)))))
+
+(defun %skip-options (items keys)
+  "ITEMS without the conses at its head whose cars are among KEYS."
+  (if (if (consp (car items)) (member (car (car items)) keys) nil)
+      (%skip-options (cdr items) keys)
+      items))
+
+(defun %wrap-definer (name recorder)
+  "Redefines the macro NAME so that its expansion first evaluates the forms
+that RECORDER, a function of the macro form, returns."
+  (let ((expander (get name '%macro-function)))
+    (%define-macro name
+                   (lambda (form environment)
+                     (let ((records (funcall recorder form))
+                           (expansion (funcall expander form environment)))
+                       (if records (append (list 'progn) records (list expansion)) expansion))))))
+
 (defun %macro-expander (name lambda-list body)
   (let* ((parts (%macro-lambda-list-parts lambda-list))
          (parsed (%parse-body body t))
@@ -251,6 +308,7 @@ not NIL."
                     (%define-macro ',(cadr form)
                                    ,(%macro-expander (cadr form) (caddr form) (cdddr form)))
                     ',(cadr form))))
+(%wrap-definer 'defmacro (lambda (form) (%record-form (second form) 'function (%body-documentation (cdddr form)))))
 
 ;;; Backquote with nesting (CLHS 2.4.6): an inner backquote raises the level,
 ;;; and a comma is evaluated only at the level of the outermost backquote.
@@ -298,6 +356,7 @@ and evaluates BODY."
     (if (consp name)
         `(progn (%set-setf-function ',(cadr name) ,function) ',name)
         `(progn (fset ',name ,function) ',name))))
+(%wrap-definer 'defun (lambda (form) (%record-form (second form) 'function (%body-documentation (cdddr form)))))
 
 ;;; Global variables
 
@@ -318,6 +377,9 @@ is bound."
   "Defines NAME as a constant with VALUE, known at compile time too."
   `(progn (eval-when (:compile-toplevel) (%put ',name 'constant t) (setq ,name ,value))
           (%put ',name 'constant t) (setq ,name ,value) ',name))
+(%wrap-definer 'defvar (lambda (form) (%record-form (second form) 'variable (fourth form))))
+(%wrap-definer 'defparameter (lambda (form) (%record-form (second form) 'variable (fourth form))))
+(%wrap-definer 'defconstant (lambda (form) (%record-form (second form) 'variable (fourth form))))
 
 (defconstant lambda-list-keywords
   '(&optional &rest &body &key &allow-other-keys &aux &whole &environment)

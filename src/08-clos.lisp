@@ -372,6 +372,7 @@ that has none (CLHS, DEFTYPE)."
      (setf (get ',name '%type-expander)
            ,(%macro-expander name (%deftype-lambda-list lambda-list) body))
      ',name))
+(%wrap-definer 'deftype (lambda (form) (%record-form (second form) 'type (%body-documentation (cdddr form)))))
 
 (defun typep (object type &optional environment)
   "True when OBJECT is of TYPE, a type specifier or a class."
@@ -803,6 +804,7 @@ CALL-NEXT-METHOD)."
           ,@(mapcar (lambda (option) `(defmethod ,name ,@(cdr option)))
                     (remove-if-not (lambda (option) (eq (car option) :method)) options))
           (%fdefinition ',name)))
+(%wrap-definer 'defgeneric (lambda (form) (%record-form (second form) 'function (%option-documentation (cdddr form)))))
 
 ;;; Method combination (CLHS 7.6.6). A generic function whose record names a
 ;;; method combination other than STANDARD, in slot 3, is called through its
@@ -901,6 +903,13 @@ DEFINE-METHOD-COMBINATION)."
   (if (or (null arguments) (keywordp (car arguments)))
       (%short-method-combination name arguments)
       (%long-method-combination name (first arguments) (second arguments) (cddr arguments))))
+(%wrap-definer 'define-method-combination
+               (lambda (form)
+                 (%record-form (second form) 'method-combination
+                               (if (or (null (cddr form)) (keywordp (third form)))
+                                   (getf (cddr form) :documentation)
+                                   (%body-documentation
+                                    (%skip-options (cdr (cdddr form)) '(:arguments :generic-function)))))))
 
 (defun %short-method-combination (name options)
   `(%define-method-combination
@@ -1127,6 +1136,7 @@ expansion is evaluated."
                           (list ,@(%default-initarg-forms default-initargs))))
          ,@methods
          (find-class ',name)))))
+(%wrap-definer 'defclass (lambda (form) (%record-form (second form) 'type (%option-documentation (cdr (cdddr form))))))
 (defun %default-initarg-forms (initargs)
   (if (null initargs)
       nil
@@ -1621,3 +1631,7 @@ their SETF expanders unless a slot is read-only."
                     (funcall (function ,(second print-object)) object stream)
                     object)))
        ',name)))
+(%wrap-definer 'defstruct
+               (lambda (form)
+                 (let ((name (if (consp (second form)) (car (second form)) (second form))))
+                   (append (%record-form name 'structure (third form)) (%record-form name 'type (third form))))))

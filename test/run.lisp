@@ -122,16 +122,18 @@ output shows the values and the report of an error it expects."
 
 (defun core-boot-parts (table)
   "Return the parts of the input of the kernel that boot Core, as boot.lisp
-describes, with the instruction table TABLE, and the native code of the
-instructions before 99-image.lisp. The input that follows is read and compiled
-by Core."
+describes, with the instruction table TABLE, the native code of the
+instructions before 99-image.lisp, and a form that gives Core's own code
+native code. The input that follows is read and compiled by Core."
   (let ((bootstrap (source-file "src/00-bootstrap.lisp"))
         (compiler (source-file "src/01-compiler.lisp")))
     (append (list bootstrap table compiler (source-file "src/boot.lisp")
                   "(%compile-forms)" bootstrap compiler ":end-of-source"
                   "(%compile-forms)")
             (mapcar #'source-file (butlast *core-files*))
-            (list (native-table) (source-file (car (last *core-files*)))))))
+            (list (native-table) (source-file (car (last *core-files*)))
+                  ;; Core's own code is given native code before the image is saved.
+                  "(%nativize-image)"))))
 
 (defun write-native-inputs (directory kernel table)
   "Write to DIRECTORY what a host of the kernel needs to boot Core and run its

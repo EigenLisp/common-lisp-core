@@ -245,7 +245,7 @@
         (%raw-ref8 2 raw-ref8) (%raw-set8 3 raw-set8) (%raw-ref32 2 raw-ref32)
         (%raw-set32 3 raw-set32) (%make-character 1 make-character)
         (%character-code 1 character-code) (%make-code 2 make-code)
-        (%install-code 3 install-code)
+        (%install-code 3 install-code) (%copy-octets 5 copy-octets) (%code-objects 1 code-objects)
         (%symbol-value 1 symbol-value) (%set-symbol-value 2 set-symbol-value)
         (%write-octets 4 write-octets) (%read-octets 4 read-octets)
         (%open-file 2 open-file) (%close-file 1 close-file)

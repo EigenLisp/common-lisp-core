@@ -34,7 +34,11 @@ on first use.")
       (and *%native-templates*
            (let ((table (make-array 256 :initial-element nil)))
              (dolist (entry *%native-templates*)
-               (setf (svref table (first entry)) entry))
+               ;; The native code as an octet vector, for COPY-OCTETS.
+               (setf (svref table (first entry))
+                     (list* (first entry) (second entry) (third entry)
+                            (coerce (fourth entry) '(vector (unsigned-byte 8)))
+                            (nthcdr 4 entry))))
              (setq *%native-table* table)))))
 
 (defun %decode-native-operands (octets position instruction names)
@@ -91,7 +95,7 @@ them."
           (destructuring-bind (opcode length names template holes jumps entry-relocations) entry
             (declare (ignore opcode names))
             (let ((start (gethash position starts)))
-              (replace native template :start1 start)
+              (%copy-octets template 0 native start (length template))
               (dolist (hole holes)
                 (%store-native-word native (+ start (second hole))
                                     (if (string= (first hole) "%position")
@@ -118,3 +122,18 @@ native code can be installed; its bytecode is kept, and serves when it cannot
     (multiple-value-bind (native relocations) (%translate-to-native code)
       (%install-code code native relocations)))
   code)
+
+(defun %nativize-image ()
+  "Gives native code to every live code object that has none, so that an image
+saved afterwards keeps it, and returns their number. Code objects whose native
+code cannot be made or installed keep running their bytecode."
+  (if (null (%native-table))
+      0
+      (let ((vector (make-array 262144 :initial-element nil))
+            (installed 0))
+        (%collect-garbage)
+        (dotimes (index (%code-objects vector) installed)
+          (let ((code (svref vector index)))
+            (multiple-value-bind (native relocations) (ignore-errors (%translate-to-native code))
+              (when (and native (%install-code code native relocations))
+                (incf installed))))))))

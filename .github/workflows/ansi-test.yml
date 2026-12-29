@@ -1,0 +1,123 @@
+# Runs the community ansi-test suite on EigenLisp Core, on SBCL on x86-64
+# Linux, one job for each chapter, so that the chapters run in parallel, each
+# within the six hours that a job may take. A last job merges the results of
+# the chapters into one summary. ansi-test is cloned from its own repository
+# at a fixed revision; nothing of it is kept in this repository.
+#
+# It runs when a pull request is given the label ansi-test, on every chapter,
+# and when started by hand, on the chapters named, or on every chapter.
+#
+# Copyright (c) 2026 The EigenLisp Contributors. MIT License.
+
+name: ansi-test
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      chapters:
+        description: The chapters to run, separated by spaces; empty for every chapter
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  METAMACHINE_REF: main
+  VLM_REF: main
+  # The revision of ansi-test that the recorded runs use.
+  ANSI_TEST_URL: https://gitlab.common-lisp.net/ansi-test/ansi-test.git
+  ANSI_TEST_REF: 941290a6151b1c0e5ede819739fe5f46d4b3d6b6
+  ALL_CHAPTERS: >-
+    symbols eval-and-compile data-and-control-flow iteration objects conditions cons
+    arrays hash-tables packages numbers sequences structures types-and-classes strings
+    characters pathnames files streams printer reader system-construction environment
+    misc
+
+jobs:
+  chapters:
+    name: The chapters to run
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ansi-test'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - id: list
+        env:
+          REQUESTED: ${{ github.event.inputs.chapters }}
+        run: |
+          chapters="${REQUESTED:-$ALL_CHAPTERS}"
+          echo "matrix=$(printf '%s\n' $chapters | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  chapter:
+    name: Chapter ${{ matrix.chapter }}
+    needs: chapters
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        chapter: ${{ fromJSON(needs.chapters.outputs.matrix) }}
+    steps:
+      - name: Clone the repositories
+        env:
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git clone -q "$SERVER/$REPOSITORY.git" common-lisp-core
+          git -C common-lisp-core checkout -q "$HEAD"
+          git clone -q -b "$METAMACHINE_REF" "$SERVER/EigenLisp/metamachine.git" metamachine
+          git clone -q -b "$VLM_REF" "$SERVER/EigenLisp/virtual-lisp-machine.git" virtual-lisp-machine
+          git clone -q "$ANSI_TEST_URL" ansi-test
+          git -C ansi-test checkout -q "$ANSI_TEST_REF"
+      - name: Install SBCL
+        run: sudo apt-get update -q && sudo apt-get install -y -q sbcl
+      - name: Build Core
+        working-directory: common-lisp-core
+        run: sbcl --script test/run.lisp
+      - name: Run the chapter
+        working-directory: common-lisp-core
+        run: sbcl --script test/ansi-test/run.lisp ../ansi-test "$RUNNER_TEMP/results" "${{ matrix.chapter }}"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ansi-test-${{ matrix.chapter }}
+          path: ${{ runner.temp }}/results
+          retention-days: 30
+
+  summary:
+    name: Summary
+    needs: chapter
+    if: always() && needs.chapter.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone this repository
+        env:
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          git clone -q "$SERVER/$REPOSITORY.git" common-lisp-core
+          git -C common-lisp-core checkout -q "$HEAD"
+      - name: Install SBCL
+        run: sudo apt-get update -q && sudo apt-get install -y -q sbcl
+      - name: Fetch the results of the chapters
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ansi-test-*
+          path: ${{ runner.temp }}/chapters
+      - name: Merge the results
+        working-directory: common-lisp-core
+        run: |
+          sbcl --script test/ansi-test/merge.lisp "$RUNNER_TEMP/results" "$RUNNER_TEMP"/chapters/*/
+          { echo '```'; cat "$RUNNER_TEMP/results/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the merged results
+        uses: actions/upload-artifact@v4
+        with:
+          name: ansi-test-results
+          path: ${{ runner.temp }}/results
+          retention-days: 90

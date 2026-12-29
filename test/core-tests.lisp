@@ -2085,6 +2085,10 @@
              (pprint-logical-block (os (car val) :prefix "(" :suffix ")") (write (caar val) :stream os))
              (write-char #\Space os)
              (pprint-logical-block (os (cadr val) :prefix "(" :suffix ")") (write (caadr val) :stream os))))))
+(check 'map-or-vector-type '(1 2 3 4 5)
+       (coerce (map '(or (vector t 10) (vector t 5)) #'identity '(1 2 3 4 5)) 'list))
+(check 'map-or-mixed-vector-types 'type-error
+       (handler-case (map '(or (vector bit) (vector t)) #'identity '(1 0 1)) (type-error () 'type-error)))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

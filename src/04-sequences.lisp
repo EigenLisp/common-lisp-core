@@ -825,7 +825,25 @@ or NIL."
 (defun %make-sequence-of-type (list type)
   "A sequence of the sequence type TYPE holding the elements of LIST; a
 TYPE-ERROR when TYPE denotes no sequence, or when its size or kind does not
-admit LIST (CLHS 17.1)."
+admit LIST (CLHS 17.1). Of a type (OR ...) whose alternatives denote sequences
+of one kind, the lists counting as one, the first alternative that admits LIST
+gives the sequence; when they denote different kinds, no single element type
+is determined, and a TYPE-ERROR is signaled."
+  (let ((expanded (%expand-type type)))
+    (when (and (consp expanded) (eq (car expanded) 'or))
+      (let ((kinds (mapcar (lambda (alternative)
+                             (let ((kind (%sequence-type alternative)))
+                               (if (member kind '(:cons :null)) :list kind)))
+                           (cdr expanded))))
+        (when (or (member nil kinds) (some (lambda (kind) (not (eq kind (car kinds)))) kinds))
+          (error 'type-error :datum list :expected-type type)))
+      (dolist (alternative (cdr expanded) (error 'type-error :datum list :expected-type type))
+        (multiple-value-bind (kind size) (%sequence-type alternative)
+          (when (and kind
+                     (or (null size) (= size (length list)))
+                     (not (and (eq kind :cons) (null list)))
+                     (not (and (eq kind :null) list)))
+            (return-from %make-sequence-of-type (%make-sequence-of-type list alternative)))))))
   (multiple-value-bind (kind size) (%sequence-type type)
     (when (or (null kind)
               (and size (/= size (length list)))

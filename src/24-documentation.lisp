@@ -5,11 +5,11 @@
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 ;;;;
 ;;;; A documentation string is kept in an EQUAL hash table under the cons of
-;;;; its object and its documentation type. The defining macros of the earlier
-;;;; files discard their documentation strings; this file wraps each of them so
-;;;; that its expansion first records the string. A compiler macro is kept, and
-;;;; returned by COMPILER-MACRO-FUNCTION, but the compiler does not call it,
-;;;; which the standard permits (CLHS 3.2.2.1.3).
+;;;; its object and its documentation type. The defining macros record their
+;;;; strings from 02-macros.lisp on, where %RECORD-DOCUMENTATION keeps them in
+;;;; a list until this file makes the table and moves them into it. A compiler
+;;;; macro is kept, and returned by COMPILER-MACRO-FUNCTION, but the compiler
+;;;; does not call it, which the standard permits (CLHS 3.2.2.1.3).
 
 (defvar *documentation* (make-hash-table :test 'equal)
   "The documentation strings, under the cons of the object and the
@@ -38,6 +38,12 @@ when STRING is NIL; returns STRING."
       (remhash (%documentation-key object doc-type) *documentation*))
   string)
 
+;; The strings recorded before this file, oldest first, so that a later
+;; definition's string replaces an earlier one's.
+(dolist (entry (reverse *%pending-documentation*))
+  (apply #'%record-documentation entry))
+(setq *%pending-documentation* nil)
+
 (defgeneric documentation (x doc-type)
   (:documentation "The documentation string of X of DOC-TYPE, or NIL."))
 (defmethod documentation ((x t) doc-type) (%documentation x doc-type))
@@ -45,75 +51,6 @@ when STRING is NIL; returns STRING."
 (defgeneric (setf documentation) (new-value x doc-type)
   (:documentation "Sets the documentation string of X of DOC-TYPE to NEW-VALUE."))
 (defmethod (setf documentation) (new-value (x t) doc-type) (%record-documentation x doc-type new-value))
-
-;;; The defining macros record their documentation strings.
-
-(defun %wrap-definer (name recorder)
-  "Redefines the macro NAME so that its expansion first evaluates the forms
-that RECORDER, a function of the macro form, returns."
-  (let ((expander (macro-function name)))
-    (%define-macro name
-                   (lambda (form environment)
-                     (let ((records (funcall recorder form))
-                           (expansion (funcall expander form environment)))
-                       (if records (append (list 'progn) records (list expansion)) expansion))))))
-
-(defun %record-form (name doc-type string)
-  "The forms that record STRING, when it is a string, as the documentation of
-NAME of DOC-TYPE."
-  (if (stringp string)
-      (list (list '%record-documentation (list 'quote name) (list 'quote doc-type) string))
-      nil))
-
-(defun %body-documentation (body)
-  "The documentation string at the head of BODY, or NIL."
-  (second (%parse-body body t)))
-
-(defun %option-documentation (options)
-  "The documentation string of the option :DOCUMENTATION among OPTIONS."
-  (second (assoc :documentation (remove-if-not #'consp options))))
-
-(%wrap-definer 'defun (lambda (form) (%record-form (second form) 'function (%body-documentation (cdddr form)))))
-(%wrap-definer 'defmacro (lambda (form) (%record-form (second form) 'function (%body-documentation (cdddr form)))))
-(%wrap-definer 'defvar (lambda (form) (%record-form (second form) 'variable (fourth form))))
-(%wrap-definer 'defparameter (lambda (form) (%record-form (second form) 'variable (fourth form))))
-(%wrap-definer 'defconstant (lambda (form) (%record-form (second form) 'variable (fourth form))))
-(%wrap-definer 'defgeneric (lambda (form) (%record-form (second form) 'function (%option-documentation (cdddr form)))))
-(%wrap-definer 'defclass (lambda (form) (%record-form (second form) 'type (%option-documentation (cddddr form)))))
-(%wrap-definer 'define-condition
-               (lambda (form) (%record-form (second form) 'type (%option-documentation (cddddr form)))))
-(%wrap-definer 'deftype (lambda (form) (%record-form (second form) 'type (%body-documentation (cdddr form)))))
-(%wrap-definer 'defstruct
-               (lambda (form)
-                 (let ((name (if (consp (second form)) (car (second form)) (second form))))
-                   (append (%record-form name 'structure (third form)) (%record-form name 'type (third form))))))
-;; The documentation of a package is that of the package object, which a
-;; package of the same name made later does not share.
-(let ((expander (macro-function 'defpackage)))
-  (%define-macro 'defpackage
-                 (lambda (form environment)
-                   (let ((string (%option-documentation (cddr form))) (name (string (second form))))
-                     (if (stringp string)
-                         `(progn ,(funcall expander form environment)
-                                 (eval-when (:compile-toplevel :load-toplevel :execute)
-                                   (%record-documentation (find-package ,name) t ,string)
-                                   (find-package ,name)))
-                         (funcall expander form environment))))))
-(%wrap-definer 'define-modify-macro (lambda (form) (%record-form (second form) 'function (fifth form))))
-(%wrap-definer 'define-setf-expander (lambda (form) (%record-form (second form) 'setf (%body-documentation (cdddr form)))))
-(%wrap-definer 'defsetf
-               (lambda (form)
-                 (%record-form (second form) 'setf
-                               (if (listp (third form)) (%body-documentation (cddddr form)) (fourth form)))))
-(%wrap-definer 'define-method-combination
-               (lambda (form)
-                 (%record-form (second form) 'method-combination
-                               (if (or (null (cddr form)) (keywordp (third form)))
-                                   (getf (cddr form) :documentation)
-                                   (%body-documentation
-                                    (member-if-not (lambda (item)
-                                                     (and (consp item) (member (car item) '(:arguments :generic-function))))
-                                                   (cddddr form)))))))
 
 ;;; Compiler macros
 

@@ -126,6 +126,104 @@ output shows the values and the report of an error it expects."
   "The pathname of the native code of the instructions, written by MAIN."
   (merge-pathnames "vlm-native.lisp" *build-directory*))
 
+(defun run-banner-test (kernel image)
+  "Starts the REPL from IMAGE on KERNEL without arguments, with --nologo and
+with --noinform, and returns true when each prints the parts of the banner
+that it should: the art and the lines after it, only the lines, and nothing."
+  (format t "~&Banner and its flags, from the image~%")
+  (flet ((parts (arguments)
+           (let ((output (run-kernel kernel (cons image arguments) (program-octets "(+ 1 2)"))))
+             (list (and (search "\\_\\ /_/\\_\\" output) t)
+                   (and (search ": Common Lisp for Scientific Computing" output) t)
+                   (and (search "Copyright (c)" output) t)
+                   (and (search (format nil "* 3~%") output) t)))))
+    (let* ((cases (list (list '() '(t t t t))
+                        (list '("--nologo") '(nil t t t))
+                        (list '("--noinform") '(nil nil nil t))))
+           (failures (loop for (arguments expected) in cases
+                           for found = (parts arguments)
+                           unless (equal found expected)
+                             collect (list arguments found expected))))
+      (format t "~:[failed: ~{~S~^, ~}~%~;passed~%~]" (null failures) failures)
+      (null failures))))
+
+(defun %symbol-name-in-cl (name)
+  "The name of NAME when it is a symbol of the package COMMON-LISP, or NIL."
+  (and (symbolp name)
+       (nth-value 1 (find-symbol (symbol-name name) "COMMON-LISP"))
+       (symbol-name name)))
+
+(defun %body-documentation (body)
+  "The documentation string at the head of BODY, after its declarations, or NIL."
+  (loop for (item . rest) on body
+        do (cond ((and (consp item) (symbolp (car item)) (string= (symbol-name (car item)) "DECLARE")))
+                 ((and (stringp item) rest) (return item))
+                 (t (return nil)))))
+
+(defun %option-documentation (options)
+  "The documentation string of the option :DOCUMENTATION among OPTIONS, or NIL."
+  (second (find-if (lambda (option) (and (consp option) (eq (car option) :documentation))) options)))
+
+(defun note-documented-definition (form table)
+  "Records in TABLE, under the name and documentation type, the documentation
+string of FORM when it is a top-level definition of a symbol of COMMON-LISP."
+  (when (and (consp form) (symbolp (car form)))
+    (flet ((note (name type string)
+             (let ((symbol-name (%symbol-name-in-cl name)))
+               (when (and symbol-name (stringp string))
+                 (setf (gethash (list symbol-name type) table) string)))))
+      (let ((head (symbol-name (car form))))
+        (cond ((member head '("PROGN" "LOCALLY") :test #'string=)
+               (dolist (subform (cdr form)) (note-documented-definition subform table)))
+              ((string= head "EVAL-WHEN")
+               (dolist (subform (cddr form)) (note-documented-definition subform table)))
+              ((member head '("DEFUN" "DEFMACRO") :test #'string=)
+               (note (second form) "FUNCTION" (%body-documentation (cdddr form))))
+              ((member head '("DEFVAR" "DEFPARAMETER" "DEFCONSTANT") :test #'string=)
+               (note (second form) "VARIABLE" (fourth form)))
+              ((string= head "DEFGENERIC")
+               (note (second form) "FUNCTION" (%option-documentation (cdddr form))))
+              ((member head '("DEFCLASS" "DEFINE-CONDITION") :test #'string=)
+               (note (second form) "TYPE" (%option-documentation (nthcdr 4 form))))
+              ((string= head "DEFTYPE")
+               (note (second form) "TYPE" (%body-documentation (cdddr form)))))))))
+
+(defun documented-standard-definitions ()
+  "The documentation strings that the sources of Core give symbols of
+COMMON-LISP, as a list of (name documentation-type string), the last
+definition of each name in the order of the boot. The sources are read by the
+reader of the host, form by form; a form it cannot read is skipped."
+  (let ((table (make-hash-table :test 'equal))
+        (package (or (find-package "EIGL-CORE-SOURCES") (make-package "EIGL-CORE-SOURCES" :use '("COMMON-LISP")))))
+    (dolist (file (butlast *core-files*))
+      (with-open-file (stream (source-file file))
+        (let ((*package* package) (*read-eval* nil))
+          (loop (let ((form (handler-case (read stream nil stream)
+                              (error () (read-line stream nil) :unreadable))))
+                  (when (eq form stream) (return))
+                  (note-documented-definition form table))))))
+    (loop for (name type) being the hash-keys of table using (hash-value string)
+          collect (list name type string))))
+
+(defun run-documentation-test (kernel image)
+  "Asks Core, from IMAGE on KERNEL, for the documentation of every symbol of
+COMMON-LISP that its sources document, and returns true when each is the
+string of its definition."
+  (format t "~&Documentation of the standard symbols, from the image~%")
+  (let* ((entries (documented-standard-definitions))
+         (program (with-output-to-string (out)
+                    (let ((*package* (find-package "KEYWORD")))
+                      (format out "(let ((missing 0))~%  (dolist (entry '~S)~%" entries))
+                    (format out "    (unless (equal (documentation (find-symbol (first entry) \"COMMON-LISP\") (intern (second entry) \"COMMON-LISP\")) (third entry))~%")
+                    (format out "      (incf missing) (format t \"MISSING ~~A ~~A~~%\" (first entry) (second entry))))~%")
+                    (format out "  (format t \"DOCUMENTED ~~D MISSING ~~D~~%\" ~D missing))" (length entries)))))
+    (multiple-value-bind (output error status)
+        (run-kernel kernel (list image "--noinform") (program-octets program))
+      (let ((passed (and (zerop status) (search " MISSING 0" output))))
+        (format t "~:[failed~%~A~A~;~D documented, passed~%~]" passed
+                (if passed (length entries) output) error)
+        passed))))
+
 (defun core-boot-parts (table)
   "Return the parts of the input of the kernel that boot Core, as boot.lisp
 describes, with the instruction table TABLE, the native code of the
@@ -190,7 +288,9 @@ RUN-REPL-TEST."
                                                 image))))
                    (run-test "Core tests, from the image" kernel (list image)
                              (source-file "test/core-tests.lisp"))
-                   (run-repl-test kernel image))))
+                   (run-repl-test kernel image)
+                   (run-banner-test kernel image)
+                   (run-documentation-test kernel image))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 
 (main)

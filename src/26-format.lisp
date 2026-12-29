@@ -326,8 +326,8 @@ commachar and comma-interval."
 
 ;;; Floats. A float is taken in the shortest decimal that reads back as it,
 ;;; as the printer writes it: a string of digits and the position of the
-;;; decimal point in them. Rounding to fewer digits rounds that decimal, half
-;;; away from zero.
+;;; decimal point in them. Rounding to fewer digits rounds the exact value of
+;;; the float, half away from zero.
 
 (defun %float-digits (x)
   "The digits of the shortest decimal of the non-negative float X, as a
@@ -338,11 +338,20 @@ string, and the position of its decimal point."
         (let ((text (princ-to-string digits)))
           (values text (+ (length text) exponent))))))
 
-(defun %round-digits (digits point count)
+(defun %round-digits (digits point count &optional value (shift 0))
   "DIGITS, whose decimal point is at POINT, rounded to COUNT digits after the
-point, half away from zero: the digits and the new position of the point."
+point, half away from zero: the digits and the new position of the point.
+When digits are dropped and VALUE is given, the non-negative number that the
+digits stand for multiplied by 10 to the power SHIFT, the exact VALUE is
+rounded, not the digits, so that a number is not rounded twice."
   (let ((keep (+ point count)))
     (cond ((>= keep (length digits)) (values digits point))
+          (value
+           (let ((scaled (floor (+ (* (rational value) (expt 10 (- count shift))) 1/2))))
+             (if (zerop scaled)
+                 (values "0" 1)
+                 (let ((text (princ-to-string scaled)))
+                   (values text (- (length text) count))))))
           ((< keep 0) (values "0" 1))
           ((= keep 0) (if (char< (char digits 0) #\5) (values "0" 1) (values "1" (+ point 1))))
           ((char< (char digits keep) #\5) (values (subseq digits 0 keep) point))
@@ -376,7 +385,7 @@ cannot be written in W columns."
         ;; As many digits after the point as the width allows.
         (let ((integer-length (max point 0)))
           (setq count (max 0 (- w (length sign) 1 integer-length)))))
-      (multiple-value-bind (digits point) (if count (%round-digits digits point count) (values digits point))
+      (multiple-value-bind (digits point) (if count (%round-digits digits point count (abs x) (- (or k 0))) (values digits point))
         (multiple-value-bind (integer fraction) (%fixed-parts digits point (and d count))
           (when (and (null d) (> (length fraction) 0))
             ;; Without trailing zeros.
@@ -441,7 +450,7 @@ the default, and the digits of its exponent."
                                 (t (max (length digits) (if (> k 0) (+ k 1) 1)))))
              (rounded-digits digits) (exponent 0))
         ;; Round to SIGNIFICANT digits, which may carry into one more.
-        (multiple-value-bind (r p) (%round-digits digits 0 (max significant 0))
+        (multiple-value-bind (r p) (%round-digits digits 0 (max significant 0) (abs x) point)
           (setq rounded-digits r)
           (setq exponent (- (+ point p) k)))
         (when (zerop x) (setq exponent 0))
@@ -487,7 +496,7 @@ the default, and the digits of its exponent."
         (let* ((x (if (floatp x) x (float x 1d0)))
                (sign (cond ((minusp (float-sign x)) "-") (at "+") (t ""))))
           (multiple-value-bind (digits point) (%float-digits (abs x))
-            (multiple-value-bind (digits point) (%round-digits digits point d)
+            (multiple-value-bind (digits point) (%round-digits digits point d (abs x))
               (multiple-value-bind (integer fraction) (%fixed-parts digits point d)
                 (when (< (length integer) n)
                   (setq integer (concatenate 'string (make-string (- n (length integer)) :initial-element #\0)

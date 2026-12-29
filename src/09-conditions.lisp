@@ -27,6 +27,8 @@
                         `(lambda (condition stream) (write-string ,report stream))
                         `(function ,report)))))
        ',name)))
+(%wrap-definer 'define-condition
+               (lambda (form) (%record-form (second form) 'type (%option-documentation (cdr (cdddr form))))))
 
 (defmethod print-object ((condition condition) stream)
   (if *print-escape*

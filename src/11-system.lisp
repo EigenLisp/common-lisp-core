@@ -218,6 +218,8 @@ length of the string, copies to the vector."
     (%octets-string buffer 0 length)))
 
 (defun %command-line ()
+  "The arguments of the command line of the process, as strings, the name of
+the program first."
   (let ((arguments nil))
     (dotimes (i (%os-argument-count) (nreverse arguments))
       (push (%host-string (lambda (buffer) (%os-argument i buffer))) arguments))))

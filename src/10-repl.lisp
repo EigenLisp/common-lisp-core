@@ -133,10 +133,45 @@ returns a function that signals an error when called."
   (%collect-garbage)
   (format t "~&The heap holds ~D octets of ~D.~%" (%heap-in-use) 67108864)
   (values))
-(defun lisp-implementation-type () "EigenLisp")
-(defun lisp-implementation-version () "0.1.0 (proof of concept)")
-(defun software-type () (if (%host-windows-p) "Windows" "Linux"))
-(defun machine-type () "X86-64")
+(defun lisp-implementation-type ()
+  "The name of the implementation (CLHS, LISP-IMPLEMENTATION-TYPE)."
+  "EigenLisp")
+(defun lisp-implementation-version ()
+  "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
+LISP-IMPLEMENTATION-VERSION)."
+  "0.16.0")
+(defun software-type ()
+  "The operating system of the host (CLHS, SOFTWARE-TYPE)."
+  (if (%host-windows-p) "Windows" "Linux"))
+(defun machine-type ()
+  "The instruction-set architecture of the host (CLHS, MACHINE-TYPE)."
+  "X86-64")
+
+;;; The banner
+
+(defparameter *%banner-lines*
+  '("  /  \\      \\ \\   _)   __| _)                     |    _)"
+    " |    \\ \\ \\ /  |       _|   |   _` |   -_)    \\   |     | (_-<  _ \\"
+    " |   / \\ \\_/   |  _)  ___| _| \\__, | \\___| _| _| ____| _| ___/ .__/"
+    "\\_\\ /_/\\_\\   _/               ____/                           _|")
+  "The lines of the banner that the REPL prints when it starts: (LAMBDA V):
+EigenLisp, in the FIGlet font Small Shadow, by Glenn Chappell (1993), based on
+the font Small. The font has no lambda; it is drawn in the style of the font.
+The glyphs are set closer than FIGlet sets them, with the space between each
+pair counted where the two come closest.")
+
+(defun %print-banner (&key (logo t))
+  "Prints the banner, when LOGO is true; the type and version of the
+implementation, and what it is; and its copyright and license, as the headers
+of its sources state them."
+  (when logo
+    (dolist (line *%banner-lines*)
+      (write-line line))
+    (terpri))
+  (format t "~A ~A: Common Lisp for Scientific Computing~%~
+             Copyright (c) 2026 The EigenLisp Contributors. MIT License.~%~%"
+          (lisp-implementation-type) (lisp-implementation-version))
+  (finish-output))
 
 ;;; The read-eval-print loop
 
@@ -162,10 +197,16 @@ handler resolves ends the program with status 1: the REPL runs a script.")
 
 (defun %repl ()
   "Discards the input buffered when the image was saved, and takes the current
-directory as *DEFAULT-PATHNAME-DEFAULTS*; then reads, evaluates and prints
-forms from the standard input until its end, and exits with status 0."
+directory as *DEFAULT-PATHNAME-DEFAULTS*; prints the banner and the lines that
+follow it, unless the command line has the argument --noinform, as SBCL's
+does, or only those lines, with the argument --nologo; then reads, evaluates
+and prints forms from the standard input until its end, and exits with status
+0."
   (%reset-standard-input)
   (%reset-default-pathname-defaults)
+  (let ((arguments (%command-line)))
+    (unless (member "--noinform" arguments :test #'string=)
+      (%print-banner :logo (not (member "--nologo" arguments :test #'string=)))))
   (setq *package* (find-package "COMMON-LISP-USER"))
   (loop
     ;; A request of SAVE-IMAGE-AND-QUIT is carried out here, where no special

@@ -459,7 +459,9 @@ printing stream and OBJECT."
   (when (and prefix per-line-prefix) (error "Both :PREFIX and :PER-LINE-PREFIX are given."))
   (dolist (string (list prefix per-line-prefix suffix))
     (unless (or (null string) (stringp string)) (error 'type-error :datum string :expected-type 'string)))
-  (let ((stream (%output-stream designator)))
+  ;; The object that this block makes current is current only within it, so
+  ;; that a later block for the same object finds it shared.
+  (let ((stream (%output-stream designator)) (*%circle-current* *%circle-current*))
     (cond ((not (listp object)) (write object :stream stream))
           ((and *print-circle* (null *%circle-table*) object)
            ;; Not within a printing function that checks circularity: the two

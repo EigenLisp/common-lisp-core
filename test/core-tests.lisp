@@ -2078,6 +2078,13 @@
        (list (handler-case (write-to-string (make-array '(0 2)) :readably t) (print-not-readable () :not-readable))
              (write-to-string (make-array '(0 0)) :readably t)
              (format nil "~3,,2<~A~>" "xxxxx") (format nil "~3,,2<~A~;~A~>" "xx" "yy")))
+(check 'pprint-logical-block-sharing "(#1=(8) #1#)"
+       (let* ((*print-circle* t) (*print-pretty* t) (*print-right-margin* 100) (v1 (list 8)) (val (list v1 v1)))
+         (with-output-to-string (os)
+           (pprint-logical-block (os val :prefix "(" :suffix ")")
+             (pprint-logical-block (os (car val) :prefix "(" :suffix ")") (write (caar val) :stream os))
+             (write-char #\Space os)
+             (pprint-logical-block (os (cadr val) :prefix "(" :suffix ")") (write (caadr val) :stream os))))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

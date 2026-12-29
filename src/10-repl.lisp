@@ -133,10 +133,19 @@ returns a function that signals an error when called."
   (%collect-garbage)
   (format t "~&The heap holds ~D octets of ~D.~%" (%heap-in-use) 67108864)
   (values))
-(defun lisp-implementation-type () "EigenLisp")
-(defun lisp-implementation-version () "0.1.0 (proof of concept)")
-(defun software-type () (if (%host-windows-p) "Windows" "Linux"))
-(defun machine-type () "X86-64")
+(defun lisp-implementation-type ()
+  "The name of the implementation (CLHS, LISP-IMPLEMENTATION-TYPE)."
+  "EigenLisp")
+(defun lisp-implementation-version ()
+  "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
+LISP-IMPLEMENTATION-VERSION)."
+  "0.16.0")
+(defun software-type ()
+  "The operating system of the host (CLHS, SOFTWARE-TYPE)."
+  (if (%host-windows-p) "Windows" "Linux"))
+(defun machine-type ()
+  "The instruction-set architecture of the host (CLHS, MACHINE-TYPE)."
+  "X86-64")
 
 ;;; The banner
 

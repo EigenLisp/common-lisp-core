@@ -1,0 +1,276 @@
+# Changelog
+
+The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
+
+## [0.16.0] - 2026-12-29
+
+[#28](https://github.com/EigenLisp/common-lisp-core/pull/28)
+
+### Added
+
+- The REPL prints a banner, `(λv): EigenLisp`, with the type and version of the implementation, when it starts, unless the command line has `--noinform`.
+- The ansi-test harness gives each test, and the loading of each file, a time limit of its own, and prints the banner of the kernel under test.
+- A workflow runs ansi-test on GitHub Actions, one job for each chapter, and merges the results.
+
+### Fixed
+
+- `~F`, `~E` and `~$` round the exact value of a float when they write fewer digits than its shortest decimal (`FORMAT.E.26`).
+
+## [0.15.1] - 2026-12-29
+
+[#27](https://github.com/EigenLisp/common-lisp-core/pull/27)
+
+### Fixed
+
+- `pprint-logical-block` makes its object current only within its block (`PPRINT-LOGICAL-BLOCK.17`).
+- `map`, `concatenate` and `make-sequence` accept result types `(or ...)` whose alternatives denote sequences of one kind (decision 2.21).
+
+## [0.15.0] - 2026-12-29
+
+[#26](https://github.com/EigenLisp/common-lisp-core/pull/26)
+
+### Added
+
+- Forward-referenced classes: a class may name a superclass not yet defined.
+
+### Fixed
+
+- `call-next-method` checks that its arguments give the same applicable methods; the long form of `define-method-combination`, and the other failures of the twentieth ansi-test run.
+
+## [0.14.0] - 2026-12-28
+
+[#25](https://github.com/EigenLisp/common-lisp-core/pull/25)
+
+### Added
+
+- Floating-point exceptions signal their conditions, with a `use-value` restart, and `eigl:with-float-traps-masked` masks them within its body (decision 2.20).
+
+## [0.13.1] - 2026-12-28
+
+[#24](https://github.com/EigenLisp/common-lisp-core/pull/24)
+
+### Fixed
+
+- Initialization of instances (CLHS 7.1), `find-method`, pathnames, and the other failures of the eighteenth ansi-test run.
+
+## [0.13.0] - 2026-12-28
+
+[#23](https://github.com/EigenLisp/common-lisp-core/pull/23)
+
+### Added
+
+- Weak pointers, and tables of EQ keys held weakly.
+
+### Changed
+
+- `print-unreadable-object` writes the identity of an object as a serial number, `{N}`, for as long as it lives (decision 2.18).
+- Symbols printed readably follow the case of the standard readtable, and names are escaped against `*print-base*` (decision 2.19).
+
+## [0.12.3] - 2026-12-27
+
+[#22](https://github.com/EigenLisp/common-lisp-core/pull/22)
+
+### Fixed
+
+- `~:@>`, `~{~}`, `~(...~)` with `~^`, a negative MINPAD, and the printing of `#\Space`.
+
+## [0.12.2] - 2026-12-27
+
+[#21](https://github.com/EigenLisp/common-lisp-core/pull/21)
+
+### Fixed
+
+- `gcd`, `lcm`, `psetf`, `setf` of `ldb` and `mask-field`, local setf functions, `ccase`, `multiple-value-setq` and packages.
+
+## [0.12.1] - 2026-12-27
+
+[#20](https://github.com/EigenLisp/common-lisp-core/pull/20)
+
+### Fixed
+
+- Bounding indices, `:from-end`, stream designators, broadcast streams and `ensure-generic-function`.
+
+## [0.12.0] - 2026-12-27
+
+[#19](https://github.com/EigenLisp/common-lisp-core/pull/19)
+
+### Changed
+
+- Control characters are named by their standard or semi-standard names, or by their Unicode abbreviations (decision 2.16).
+- `ensure-generic-function`, `defgeneric` and `defmethod` signal an error for the name of an ordinary function of the standard (decision 2.17).
+
+### Added
+
+- The places of `fourth`, `fifth`, `the` and `apply`, and `&whole` at any level of a destructuring lambda list.
+
+## [0.11.1] - 2026-12-27
+
+[#18](https://github.com/EigenLisp/common-lisp-core/pull/18)
+
+### Fixed
+
+- `map-into` with a fill pointer, `~F`, `~E` and `~:T`, justification with pretty-printing directives, and the names of non-graphic characters.
+
+## [0.11.0] - 2026-12-27
+
+[#17](https://github.com/EigenLisp/common-lisp-core/pull/17)
+
+### Changed
+
+- `standard-object` is above `class` and `method` (decision 2.14), and the standard generic functions are generic functions (decision 2.15).
+
+### Fixed
+
+- `loop`, `dolist`, `dotimes`, `ecase`, `etypecase`, `parse-integer`, `make-sequence` and the bounds of the case functions of strings.
+
+## [0.10.0] - 2026-12-26
+
+[#16](https://github.com/EigenLisp/common-lisp-core/pull/16)
+
+### Added
+
+- Vectors of element type `nil`, which are strings (decision 2.13).
+
+## [0.9.3] - 2026-12-26
+
+[#15](https://github.com/EigenLisp/common-lisp-core/pull/15)
+
+### Fixed
+
+- String designators, implicit blocks of local functions, declarations in the bodies of the stream macros and `handler-case`, `~B`, `~O`, `~X`, `loop`, `defstruct`, and the other most frequent failures of the ninth ansi-test run.
+
+## [0.9.2] - 2026-12-26
+
+[#14](https://github.com/EigenLisp/common-lisp-core/pull/14)
+
+### Fixed
+
+- An image takes the current directory of its process as `*default-pathname-defaults*`; errors of files, and the chapter *types-and-classes*.
+
+## [0.9.1] - 2026-12-25
+
+[#13](https://github.com/EigenLisp/common-lisp-core/pull/13)
+
+### Fixed
+
+- The reader: the end of file, `end-of-file` and `reader-error` where the standard requires them, and the chapter *reader*.
+
+## [0.9.0] - 2026-12-25
+
+[#12](https://github.com/EigenLisp/common-lisp-core/pull/12)
+
+### Added
+
+- Places in their lexical environment, `(setf values)` and `(setf getf)`, and slots with `:allocation :class`.
+
+## [0.8.0] - 2026-12-25
+
+[#11](https://github.com/EigenLisp/common-lisp-core/pull/11)
+
+### Added
+
+- Redefinition of classes, with versions of their layouts, `change-class`, and the local time zone (decisions 2.11 and 2.12).
+
+## [0.7.0] - 2026-12-25
+
+[#10](https://github.com/EigenLisp/common-lisp-core/pull/10)
+
+### Added
+
+- Restarts associated with conditions, interactive restarts, `ccase` and `ctypecase`; the remaining functions of hash tables and of time, and the other operators that the fourth ansi-test run found undefined.
+
+## [0.6.1] - 2026-12-25
+
+[#9](https://github.com/EigenLisp/common-lisp-core/pull/9)
+
+### Fixed
+
+- Floats of the default format print without an exponent marker (CLHS 22.1.3.1.3).
+
+## [0.6.0] - 2026-12-24
+
+[#8](https://github.com/EigenLisp/common-lisp-core/pull/8)
+
+### Added
+
+- The pretty printer (CLHS 22.2), `*print-circle*`, and the remaining directives of `format`.
+
+## [0.5.1] - 2026-12-24
+
+[#7](https://github.com/EigenLisp/common-lisp-core/pull/7)
+
+### Fixed
+
+- Core keeps macro functions and special proclamations under internal property indicators, not under symbols of the package `COMMON-LISP`.
+
+## [0.5.0] - 2026-12-24
+
+[#6](https://github.com/EigenLisp/common-lisp-core/pull/6)
+
+### Added
+
+- Logical and byte functions on all integers, float functions and constants, `define-modify-macro`, `defsetf`, `define-setf-expander`, and broadcast, concatenated, echo and synonym streams.
+
+### Fixed
+
+- `program-error` for mismatches of arguments and keywords, and printing under the readtable case and `*print-case*`.
+
+## [0.4.0] - 2026-12-23
+
+[#5](https://github.com/EigenLisp/common-lisp-core/pull/5)
+
+### Added
+
+- `with-standard-io-syntax`, and the functions of conses, sequences, strings and characters with the lambda lists of the standard.
+
+## [0.3.0] - 2026-12-23
+
+[#4](https://github.com/EigenLisp/common-lisp-core/pull/4)
+
+### Added
+
+- Complex numbers, the irrational and transcendental functions, bit vectors, array headers, and what the support files of ansi-test need to load.
+
+## [0.2.0] - 2026-12-23
+
+[#3](https://github.com/EigenLisp/common-lisp-core/pull/3)
+
+### Added
+
+- The operating-system interface on the system instructions of the VLM: files, directories, time, the environment, processes and sockets, with streams, pathnames and `load`.
+
+## [0.1.0] - 2026-12-22
+
+[#2](https://github.com/EigenLisp/common-lisp-core/pull/2)
+
+### Added
+
+- The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
+
+[0.16.0]: https://github.com/EigenLisp/common-lisp-core/pull/28
+[0.15.1]: https://github.com/EigenLisp/common-lisp-core/pull/27
+[0.15.0]: https://github.com/EigenLisp/common-lisp-core/pull/26
+[0.14.0]: https://github.com/EigenLisp/common-lisp-core/pull/25
+[0.13.1]: https://github.com/EigenLisp/common-lisp-core/pull/24
+[0.13.0]: https://github.com/EigenLisp/common-lisp-core/pull/23
+[0.12.3]: https://github.com/EigenLisp/common-lisp-core/pull/22
+[0.12.2]: https://github.com/EigenLisp/common-lisp-core/pull/21
+[0.12.1]: https://github.com/EigenLisp/common-lisp-core/pull/20
+[0.12.0]: https://github.com/EigenLisp/common-lisp-core/pull/19
+[0.11.1]: https://github.com/EigenLisp/common-lisp-core/pull/18
+[0.11.0]: https://github.com/EigenLisp/common-lisp-core/pull/17
+[0.10.0]: https://github.com/EigenLisp/common-lisp-core/pull/16
+[0.9.3]: https://github.com/EigenLisp/common-lisp-core/pull/15
+[0.9.2]: https://github.com/EigenLisp/common-lisp-core/pull/14
+[0.9.1]: https://github.com/EigenLisp/common-lisp-core/pull/13
+[0.9.0]: https://github.com/EigenLisp/common-lisp-core/pull/12
+[0.8.0]: https://github.com/EigenLisp/common-lisp-core/pull/11
+[0.7.0]: https://github.com/EigenLisp/common-lisp-core/pull/10
+[0.6.1]: https://github.com/EigenLisp/common-lisp-core/pull/9
+[0.6.0]: https://github.com/EigenLisp/common-lisp-core/pull/8
+[0.5.1]: https://github.com/EigenLisp/common-lisp-core/pull/7
+[0.5.0]: https://github.com/EigenLisp/common-lisp-core/pull/6
+[0.4.0]: https://github.com/EigenLisp/common-lisp-core/pull/5
+[0.3.0]: https://github.com/EigenLisp/common-lisp-core/pull/4
+[0.2.0]: https://github.com/EigenLisp/common-lisp-core/pull/3
+[0.1.0]: https://github.com/EigenLisp/common-lisp-core/pull/2

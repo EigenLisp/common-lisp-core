@@ -15,6 +15,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 ### Fixed
 
 - `~F`, `~E` and `~$` round the exact value of a float when they write fewer digits than its shortest decimal (`FORMAT.E.26`).
+- Every documented definition of Core keeps its documentation string, which `documentation` returns: the defining macros record their strings from `02-macros.lisp` on, where those defined before `24-documentation.lisp` discarded them. A test of the build checks the documentation of every symbol of `COMMON-LISP` that the sources document (375).
 
 ## [0.15.1] - 2026-12-29
 

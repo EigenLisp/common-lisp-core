@@ -63,6 +63,7 @@ of its setf expansion."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (%put ',access-fn 'setf-expansion ,(%macro-expander access-fn lambda-list body))
      ',access-fn))
+(%wrap-definer 'define-setf-expander (lambda (form) (%record-form (second form) 'setf (%body-documentation (cdddr form)))))
 
 (defun %defsetf-expansion (place environment store-count function)
   "The setf expansion of PLACE for the long form of DEFSETF: FUNCTION, of the
@@ -108,6 +109,10 @@ ACCESS-FN LAMBDA-LIST (STORE-VARIABLE*) BODY), BODY returns the store form."
                                        (lambda (store &rest arguments)
                                          (append (list ',update-fn) arguments (list store))))))
            ',access-fn))))
+(%wrap-definer 'defsetf
+               (lambda (form)
+                 (%record-form (second form) 'setf
+                               (if (listp (third form)) (%body-documentation (cdr (cdddr form))) (fourth form)))))
 
 (defun %lambda-list-call-arguments (lambda-list)
   "The forms that pass the parameters of the ordinary LAMBDA-LIST, required and
@@ -128,6 +133,7 @@ the value of FUNCTION applied to the old value and the arguments."
        ,@(if documentation (list documentation) nil)
        (%modify-call ,place ',function (list* ,@(%lambda-list-call-arguments lambda-list))
                      ,environment))))
+(%wrap-definer 'define-modify-macro (lambda (form) (%record-form (second form) 'function (fifth form))))
 
 (defun %modify-call (place function arguments environment)
   "The form that stores in PLACE the value of FUNCTION of its old value and the

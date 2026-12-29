@@ -585,6 +585,18 @@ such symbol signals a correctable PACKAGE-ERROR; continuing leaves it out
        ,@(nreverse imports)
        ,@(nreverse exports)
        (find-package ,name))))
+;; The documentation of a package is that of the package object, which a
+;; package of the same name made later does not share.
+(let ((expander (get 'defpackage '%macro-function)))
+  (%define-macro 'defpackage
+                 (lambda (form environment)
+                   (let ((string (%option-documentation (cddr form))) (name (string (second form))))
+                     (if (stringp string)
+                         `(progn ,(funcall expander form environment)
+                                 (eval-when (:compile-toplevel :load-toplevel :execute)
+                                   (%record-documentation (find-package ,name) t ,string)
+                                   (find-package ,name)))
+                         (funcall expander form environment))))))
 
 
 ;;; Initialization: the packages of the symbols of the seed.

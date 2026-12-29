@@ -141,37 +141,26 @@ returns a function that signals an error when called."
 ;;; The banner
 
 (defparameter *%banner-lines*
-  '(" BB7 BB7      BB7   BB7BB7"
-    "BBrj LBB7     BB|   BB|LBB7"
-    "BB|   LBB7    BB|   BB| BB|"
-    "BB|   BBrBB7  LBB7 BBrj BB|"
-    "LBB7 BBrjLBB7  LBBBBrj BBrj"
-    " L=j L=j  L=j   L===j  L=j"
-    ""
-    "BBBBBBB7BB7 BBBBBB7 BBBBBBB7BBB7   BB7BB7     BB7BBBBBBB7BBBBBB7"
-    "BBr====jBB|BBr====j BBr====jBBBB7  BB|BB|     BB|BBr====jBBr==BB7"
-    "BBBBB7  BB|BB|  BBB7BBBBB7  BBrBB7 BB|BB|     BB|BBBBBBB7BBBBBBrj"
-    "BBr==j  BB|BB|   BB|BBr==j  BB|LBB7BB|BB|     BB|L====BB|BBr===j"
-    "BBBBBBB7BB|LBBBBBBrjBBBBBBB7BB| LBBBB|BBBBBBB7BB|BBBBBBB|BB|"
-    "L======jL=j L=====j L======jL=j  L===jL======jL=jL======jL=j")
-  "The lines of the banner that the REPL prints when it starts: the logo (LAMBDA
-V) in parentheses, and the name EigenLisp, in the FIGlet font ANSI Shadow
-(converted from a TheDraw font; its author is not recorded). The lambda is
-drawn in the style of the font, which has none. The box-drawing characters
-are written in ASCII and decoded by %BANNER-CHARACTER, so that the sources of
-Core stay ASCII.")
+  '(" GF G4         4             G444F  8                 GF     8"
+    " 8  MLI        @<            @K00H  0                 @<     0"
+    "GK    8  @I O< MI    4       @<    88   O8O< O8I @I88F@<    88  GO88F@I8I"
+    "@<   @8<  8 8   8    8       @888   8  @K L<@I4O<@K @<@<     8  @I4FH@K L<"
+    "@<   8LI  L4K   8            @<     8  @< @<@K00H@< @<@<     8   008F@< @<"
+    "MI  G8 8F @8<  GK    8       @I44FG484FM848<M844<@< @<@I44FG484F@44O<@848H"
+    " 8  MH MH  0   @<    0       M000HM000H N0@< M00 MH MHM000HM000H 000 @<0H"
+    " MH            0                        L8KH                         @<")
+  "The lines of the banner that the REPL prints when it starts: (LAMBDA V):
+EigenLisp, in the FIGlet font Small Mono 12, which caca2tlf of libcaca made
+from a monospace bold typeface. Its characters are the block elements of
+Unicode, U+2580 to U+259F, written here in ASCII so that the sources of Core
+stay ASCII: a character from 0 to O stands for U+2580 plus its offset from 0
+(see %BANNER-CHARACTER).")
 
 (defun %banner-character (character)
   "The character of the banner that CHARACTER of *%BANNER-LINES* stands for."
-  (case character
-    (#\B (code-char #x2588))
-    (#\7 (code-char #x2557))
-    (#\r (code-char #x2554))
-    (#\= (code-char #x2550))
-    (#\| (code-char #x2551))
-    (#\j (code-char #x255D))
-    (#\L (code-char #x255A))
-    (t character)))
+  (if (char<= #\0 character #\O)
+      (code-char (+ #x2580 (- (char-code character) (char-code #\0))))
+      character))
 
 (defun %print-banner ()
   "Prints the banner, and the type and version of the implementation."

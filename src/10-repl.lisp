@@ -150,32 +150,21 @@ LISP-IMPLEMENTATION-VERSION)."
 ;;; The banner
 
 (defparameter *%banner-lines*
-  '(" GF G4         4             G444F  8                 GF     8"
-    " 8  MLI        @<            @K00H  0                 @<     0"
-    "GK    8  @I O< MI    4       @<    88   O8O< O8I @I88F@<    88  GO88F@I8I"
-    "@<   @8<  8 8   8    8       @888   8  @K L<@I4O<@K @<@<     8  @I4FH@K L<"
-    "@<   8LI  L4K   8            @<     8  @< @<@K00H@< @<@<     8   008F@< @<"
-    "MI  G8 8F @8<  GK    8       @I44FG484FM848<M844<@< @<@I44FG484F@44O<@848H"
-    " 8  MH MH  0   @<    0       M000HM000H N0@< M00 MH MHM000HM000H 000 @<0H"
-    " MH            0                        L8KH                         @<")
+  '("  /  \\      \\ \\   _)   __| _)                     |    _)"
+    " |    \\ \\ \\ /  |       _|   |   _` |   -_)    \\   |     | (_-<  _ \\"
+    " |   / \\ \\_/   |  _)  ___| _| \\__, | \\___| _| _| ____| _| ___/ .__/"
+    "\\_\\ /_/\\_\\   _/               ____/                           _|")
   "The lines of the banner that the REPL prints when it starts: (LAMBDA V):
-EigenLisp, in the FIGlet font Small Mono 12, which caca2tlf of libcaca made
-from a monospace bold typeface. Its characters are the block elements of
-Unicode, U+2580 to U+259F, written here in ASCII so that the sources of Core
-stay ASCII: a character from 0 to O stands for U+2580 plus its offset from 0
-(see %BANNER-CHARACTER).")
-
-(defun %banner-character (character)
-  "The character of the banner that CHARACTER of *%BANNER-LINES* stands for."
-  (if (char<= #\0 character #\O)
-      (code-char (+ #x2580 (- (char-code character) (char-code #\0))))
-      character))
+EigenLisp, in the FIGlet font Small Shadow, by Glenn Chappell (1993), based on
+the font Small. The font has no lambda; it is drawn in the style of the font.
+The glyphs are set closer than FIGlet sets them, with the space between each
+pair counted where the two come closest.")
 
 (defun %print-banner ()
   "Prints the banner; the type and version of the implementation, and what it
 is; and its copyright and license, as the headers of its sources state them."
   (dolist (line *%banner-lines*)
-    (write-line (map 'string #'%banner-character line)))
+    (write-line line))
   (format t "~%~A ~A: Common Lisp for Scientific Computing~%~
              Copyright (c) 2026 The EigenLisp Contributors. MIT License.~%~%"
           (lisp-implementation-type) (lisp-implementation-version))

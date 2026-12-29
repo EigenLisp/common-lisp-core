@@ -6,10 +6,12 @@
 ;;;;   sbcl --script test/ansi-test/run.lisp ANSI-TEST-DIRECTORY RESULTS-DIRECTORY [CHAPTER ...]
 ;;;;
 ;;;; It makes an image with the support files of ansi-test (suite.lisp), then
-;;;; runs each chapter in a kernel of its own (chapter.lisp) under a time limit.
-;;;; When a kernel stops during a test, by the limit or otherwise, that test is
-;;;; recorded as having stopped the kernel, and the chapter is run again from
-;;;; the test after it. The results are written to RESULTS-DIRECTORY as
+;;;; runs each chapter in a kernel of its own (chapter.lisp). Each test, and the
+;;;; loading of each file, has a time limit of its own, from the line that
+;;;; reports its start: a kernel that reports no progress within the limit is
+;;;; stopped. When a kernel stops during a test, by the limit or otherwise, that
+;;;; test is recorded as having stopped the kernel, and the chapter is run again
+;;;; from the test after it. The results are written to RESULTS-DIRECTORY as
 ;;;; summary.txt and one file of failing tests for each chapter.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
@@ -23,7 +25,13 @@
     "misc")
   "The chapters of ansi-test, in the order of gclload2.lsp.")
 
-(defparameter *time-limit* 600 "The seconds a kernel may run before it is stopped.")
+(defparameter *time-limit* 600
+  "The seconds that one test, or the loading of one file, may take: a kernel
+that reports no progress for this long is stopped.")
+(defparameter *suite-time-limit* 3600
+  "The seconds that the kernel that makes the image of the suite may run.")
+(defparameter *progress-words* '("START" "PASS" "FAIL" "LOADING" "LOADED" "TESTS" "DONE")
+  "The first words of the lines by which a kernel reports progress.")
 (defparameter *attempts* 200 "The most kernels run for one chapter.")
 
 (defparameter *core-directory* (uiop:getcwd))
@@ -38,23 +46,50 @@
   "The text of the file NAME of this directory."
   (uiop:read-file-string (merge-pathnames name *here*)))
 
-(defun run-kernel (image input)
-  "Runs the kernel from IMAGE with INPUT as its standard input, under the time
-limit; returns the lines of its output and its exit status."
+(defun output-lines (path)
+  "The lines of the file PATH, written by a kernel."
+  ;; A test may print a code point that is not a character of UTF-8, such as a
+  ;; surrogate.
+  (uiop:split-string (uiop:read-file-string path :external-format '(:utf-8 :replacement #\?))
+                     :separator '(#\Newline)))
+
+(defun progress-count (path)
+  "The number of lines of the file PATH that report progress."
+  (count-if (lambda (line) (member (line-word line) *progress-words* :test #'string=))
+            (output-lines path)))
+
+(defun run-kernel (image input &key (limit *time-limit*) progress)
+  "Runs the kernel from IMAGE with INPUT as its standard input; returns the
+lines of its output and its exit status, or :TIME-LIMIT when it was stopped by
+the limit. With PROGRESS true, the kernel is stopped when it reports no
+progress for LIMIT seconds, so that each test has a limit of its own;
+otherwise when it runs for LIMIT seconds in all."
   (uiop:with-temporary-file (:pathname path :stream stream :direction :output)
     (write-string input stream)
     (finish-output stream)
     (close stream)
-    (multiple-value-bind (output error-output status)
-        ;; The tests make and delete files, in a directory of their own.
-        (uiop:run-program (list "timeout" (princ-to-string *time-limit*) *kernel* image)
-                          :directory (ensure-directories-exist *scratch-directory*)
-                          :input path :output :string :error-output :string :ignore-error-status t
-                          ;; A test may print a code point that is not a
-                          ;; character of UTF-8, such as a surrogate.
-                          :external-format '(:utf-8 :replacement #\?))
-      (declare (ignore error-output))
-      (values (uiop:split-string output :separator '(#\Newline)) status))))
+    (uiop:with-temporary-file (:pathname output-path)
+      ;; The tests make and delete files, in a directory of their own.
+      (let ((process (uiop:launch-program (list *kernel* image)
+                                          :directory (ensure-directories-exist *scratch-directory*)
+                                          :input path :output output-path :if-output-exists :supersede
+                                          :error-output nil))
+            (mark (get-universal-time))
+            (seen 0)
+            (stopped nil))
+        (loop while (uiop:process-alive-p process)
+              do (sleep 1)
+                 (when progress
+                   (let ((count (progress-count output-path)))
+                     (when (/= count seen)
+                       (setq seen count
+                             mark (get-universal-time)))))
+                 (when (> (- (get-universal-time) mark) limit)
+                   (setq stopped t)
+                   (uiop:terminate-process process :urgent t)
+                   (return)))
+        (let ((status (uiop:wait-process process)))
+          (values (output-lines output-path) (if stopped :time-limit status)))))))
 
 (defun prelude (root &optional testing)
   "Forms that set up the loader in a kernel. A kernel TESTING, unlike the one
@@ -71,7 +106,8 @@ suite's own doit2.lsp sets it once the suite is loaded."
 (defun build-suite (root results)
   "Makes the image of the suite; writes the forms of the support files that
 failed to load to RESULTS."
-  (multiple-value-bind (lines status) (run-kernel *core-image* (concatenate 'string (prelude root) (file-text "suite.lisp")))
+  (multiple-value-bind (lines status) (run-kernel *core-image* (concatenate 'string (prelude root) (file-text "suite.lisp"))
+                                                  :limit *suite-time-limit*)
     (with-open-file (out (merge-pathnames "suite-load-failures.txt" results)
                          :direction :output :if-exists :supersede)
       (dolist (line lines)
@@ -107,7 +143,8 @@ failures."
                         (concatenate 'string (prelude root t)
                                      (format nil "(defvar *ansi-chapter* ~S)~%(defvar *ansi-skip* '~S)~%(defvar *ansi-skip-files* '~S)~%"
                                              chapter skip skipped-files)
-                                     (file-text "chapter.lisp")))
+                                     (file-text "chapter.lisp"))
+                        :progress t)
           (dolist (line lines)
             (multiple-value-bind (word rest) (line-word line)
               (cond ((string= word "START") (setq current rest))
@@ -123,6 +160,9 @@ failures."
                     ((string= word "DONE") (setq done t)))))
           (cond (done (return))
                 (current (push (cons current :stopped) results)
+                         (when (eq status :time-limit)
+                           (setf (gethash current reasons)
+                                 (format nil "exceeded the time limit of ~D seconds" *time-limit*)))
                          (format t "~&  ~A: the kernel stopped in ~A (status ~A)~%" chapter current status))
                 ;; A file during whose loading the kernel stopped is not loaded
                 ;; again; the forms of other files that failed to load are

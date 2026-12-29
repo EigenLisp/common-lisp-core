@@ -160,12 +160,15 @@ the font Small. The font has no lambda; it is drawn in the style of the font.
 The glyphs are set closer than FIGlet sets them, with the space between each
 pair counted where the two come closest.")
 
-(defun %print-banner ()
-  "Prints the banner; the type and version of the implementation, and what it
-is; and its copyright and license, as the headers of its sources state them."
-  (dolist (line *%banner-lines*)
-    (write-line line))
-  (format t "~%~A ~A: Common Lisp for Scientific Computing~%~
+(defun %print-banner (&key (logo t))
+  "Prints the banner, when LOGO is true; the type and version of the
+implementation, and what it is; and its copyright and license, as the headers
+of its sources state them."
+  (when logo
+    (dolist (line *%banner-lines*)
+      (write-line line))
+    (terpri))
+  (format t "~A ~A: Common Lisp for Scientific Computing~%~
              Copyright (c) 2026 The EigenLisp Contributors. MIT License.~%~%"
           (lisp-implementation-type) (lisp-implementation-version))
   (finish-output))
@@ -194,13 +197,16 @@ handler resolves ends the program with status 1: the REPL runs a script.")
 
 (defun %repl ()
   "Discards the input buffered when the image was saved, and takes the current
-directory as *DEFAULT-PATHNAME-DEFAULTS*; prints the banner, unless the command
-line has the argument --noinform, as SBCL's does; then reads, evaluates and
-prints forms from the standard input until its end, and exits with status 0."
+directory as *DEFAULT-PATHNAME-DEFAULTS*; prints the banner and the lines that
+follow it, unless the command line has the argument --noinform, as SBCL's
+does, or only those lines, with the argument --nologo; then reads, evaluates
+and prints forms from the standard input until its end, and exits with status
+0."
   (%reset-standard-input)
   (%reset-default-pathname-defaults)
-  (unless (member "--noinform" (%command-line) :test #'string=)
-    (%print-banner))
+  (let ((arguments (%command-line)))
+    (unless (member "--noinform" arguments :test #'string=)
+      (%print-banner :logo (not (member "--nologo" arguments :test #'string=)))))
   (setq *package* (find-package "COMMON-LISP-USER"))
   (loop
     ;; A request of SAVE-IMAGE-AND-QUIT is carried out here, where no special

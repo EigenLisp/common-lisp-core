@@ -116,6 +116,27 @@ output shows the values and the report of an error it expects."
         "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
+(defun run-banner-test (kernel image)
+  "Starts the REPL from IMAGE on KERNEL without arguments, with --nologo and
+with --noinform, and returns true when each prints the parts of the banner
+that it should: the art and the lines after it, only the lines, and nothing."
+  (format t "~&Banner and its flags, from the image~%")
+  (flet ((parts (arguments)
+           (let ((output (run-kernel kernel (cons image arguments) (program-octets "(+ 1 2)"))))
+             (list (and (search "\\_\\ /_/\\_\\" output) t)
+                   (and (search ": Common Lisp for Scientific Computing" output) t)
+                   (and (search "Copyright (c)" output) t)
+                   (and (search (format nil "* 3~%") output) t)))))
+    (let* ((cases (list (list '() '(t t t t))
+                        (list '("--nologo") '(nil t t t))
+                        (list '("--noinform") '(nil nil nil t))))
+           (failures (loop for (arguments expected) in cases
+                           for found = (parts arguments)
+                           unless (equal found expected)
+                             collect (list arguments found expected))))
+      (format t "~:[failed: ~{~S~^, ~}~%~;passed~%~]" (null failures) failures)
+      (null failures))))
+
 (defun %symbol-name-in-cl (name)
   "The name of NAME when it is a symbol of the package COMMON-LISP, or NIL."
   (and (symbolp name)
@@ -250,6 +271,7 @@ RUN-REPL-TEST."
                    (run-test "Core tests, from the image" kernel (list image)
                              (source-file "test/core-tests.lisp"))
                    (run-repl-test kernel image)
+                   (run-banner-test kernel image)
                    (run-documentation-test kernel image))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 

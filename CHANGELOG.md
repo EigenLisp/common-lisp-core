@@ -2,6 +2,17 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.17.0] - 2026-12-29
+
+[#29](https://github.com/EigenLisp/common-lisp-core/pull/29)
+
+### Added
+
+- Native code (decision 2.22): Core translates the bytecode of each function it compiles into native code, by the templates of the instructions that the VLM gives (`31-native.lisp`), and installs it with `%install-code`, keeping the bytecode. Native code calls native code directly (VLM draft 0, 5.4).
+- Core's own functions are given native code before the image is saved, and images keep native code.
+- A build with bytecode only: with the environment variable `EIGL_CODE` set to `bytecode`, Core and the code it compiles run bytecode, as on the hosts that permit no native code.
+- The benchmark workloads, `bench/workloads.lisp`, measured natively and with bytecode only (design-specification, `results/benchmarks`).
+
 ## [0.16.0] - 2026-12-29
 
 [#28](https://github.com/EigenLisp/common-lisp-core/pull/28)
@@ -248,6 +259,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.17.0]: https://github.com/EigenLisp/common-lisp-core/pull/29
 [0.16.0]: https://github.com/EigenLisp/common-lisp-core/pull/28
 [0.15.1]: https://github.com/EigenLisp/common-lisp-core/pull/27
 [0.15.0]: https://github.com/EigenLisp/common-lisp-core/pull/26

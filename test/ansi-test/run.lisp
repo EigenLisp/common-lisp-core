@@ -186,6 +186,10 @@ failures."
     (let ((root (namestring (uiop:ensure-directory-pathname (truename root))))
           (results (uiop:ensure-directory-pathname results)))
       (ensure-directories-exist results)
+      ;; The banner of the kernel under test, which runs every test.
+      (format t "~&The Lisp under test, ~A ~A:~%" *kernel* *core-image*)
+      (dolist (line (run-kernel *core-image* ""))
+        (write-line line))
       ;; Compiled files that an earlier image wrote do not load in this one.
       (dolist (fasl (directory (merge-pathnames "**/*.fasl" root)))
         (delete-file fasl))

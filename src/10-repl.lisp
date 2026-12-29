@@ -138,6 +138,48 @@ returns a function that signals an error when called."
 (defun software-type () (if (%host-windows-p) "Windows" "Linux"))
 (defun machine-type () "X86-64")
 
+;;; The banner
+
+(defparameter *%banner-lines*
+  '(" BB7 BB7      BB7   BB7BB7"
+    "BBrj LBB7     BB|   BB|LBB7"
+    "BB|   LBB7    BB|   BB| BB|"
+    "BB|   BBrBB7  LBB7 BBrj BB|"
+    "LBB7 BBrjLBB7  LBBBBrj BBrj"
+    " L=j L=j  L=j   L===j  L=j"
+    ""
+    "BBBBBBB7BB7 BBBBBB7 BBBBBBB7BBB7   BB7BB7     BB7BBBBBBB7BBBBBB7"
+    "BBr====jBB|BBr====j BBr====jBBBB7  BB|BB|     BB|BBr====jBBr==BB7"
+    "BBBBB7  BB|BB|  BBB7BBBBB7  BBrBB7 BB|BB|     BB|BBBBBBB7BBBBBBrj"
+    "BBr==j  BB|BB|   BB|BBr==j  BB|LBB7BB|BB|     BB|L====BB|BBr===j"
+    "BBBBBBB7BB|LBBBBBBrjBBBBBBB7BB| LBBBB|BBBBBBB7BB|BBBBBBB|BB|"
+    "L======jL=j L=====j L======jL=j  L===jL======jL=jL======jL=j")
+  "The lines of the banner that the REPL prints when it starts: the logo (LAMBDA
+V) in parentheses, and the name EigenLisp, in the FIGlet font ANSI Shadow
+(converted from a TheDraw font; its author is not recorded). The lambda is
+drawn in the style of the font, which has none. The box-drawing characters
+are written in ASCII and decoded by %BANNER-CHARACTER, so that the sources of
+Core stay ASCII.")
+
+(defun %banner-character (character)
+  "The character of the banner that CHARACTER of *%BANNER-LINES* stands for."
+  (case character
+    (#\B (code-char #x2588))
+    (#\7 (code-char #x2557))
+    (#\r (code-char #x2554))
+    (#\= (code-char #x2550))
+    (#\| (code-char #x2551))
+    (#\j (code-char #x255D))
+    (#\L (code-char #x255A))
+    (t character)))
+
+(defun %print-banner ()
+  "Prints the banner, and the type and version of the implementation."
+  (dolist (line *%banner-lines*)
+    (write-line (map 'string #'%banner-character line)))
+  (format t "~%~A ~A~%~%" (lisp-implementation-type) (lisp-implementation-version))
+  (finish-output))
+
 ;;; The read-eval-print loop
 
 (defvar * nil)
@@ -162,10 +204,13 @@ handler resolves ends the program with status 1: the REPL runs a script.")
 
 (defun %repl ()
   "Discards the input buffered when the image was saved, and takes the current
-directory as *DEFAULT-PATHNAME-DEFAULTS*; then reads, evaluates and prints
-forms from the standard input until its end, and exits with status 0."
+directory as *DEFAULT-PATHNAME-DEFAULTS*; prints the banner, unless the command
+line has the argument --noinform, as SBCL's does; then reads, evaluates and
+prints forms from the standard input until its end, and exits with status 0."
   (%reset-standard-input)
   (%reset-default-pathname-defaults)
+  (unless (member "--noinform" (%command-line) :test #'string=)
+    (%print-banner))
   (setq *package* (find-package "COMMON-LISP-USER"))
   (loop
     ;; A request of SAVE-IMAGE-AND-QUIT is carried out here, where no special

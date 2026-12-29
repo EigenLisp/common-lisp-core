@@ -1,8 +1,14 @@
-# Runs the community ansi-test suite on EigenLisp Core, on SBCL on x86-64
-# Linux, one job for each chapter, so that the chapters run in parallel, each
-# within the six hours that a job may take. A last job merges the results of
-# the chapters into one summary. ansi-test is cloned from its own repository
-# at a fixed revision; nothing of it is kept in this repository.
+# Runs the community ansi-test suite on EigenLisp Core, on x86-64 Linux, one job
+# for each chapter, so that the chapters run in parallel, each within the six
+# hours that a job may take. A last job merges the results of the chapters into
+# one summary. ansi-test is cloned from its own repository at a fixed revision;
+# nothing of it is kept in this repository.
+#
+# Every test runs on EigenLisp: the VLM kernel, from the image of Core. SBCL
+# runs no test. It hosts the Metamachine, which generates the kernel before
+# Core is booted on it, and it runs the harness, which starts the kernel for
+# each chapter and reads the progress that the kernel reports. The log of each
+# chapter begins with the banner of the kernel under test.
 #
 # It runs when a pull request is given the label ansi-test, on every chapter,
 # and when started by hand, on the chapters named, or on every chapter.
@@ -73,12 +79,12 @@ jobs:
           git clone -q -b "$VLM_REF" "$SERVER/EigenLisp/virtual-lisp-machine.git" virtual-lisp-machine
           git clone -q "$ANSI_TEST_URL" ansi-test
           git -C ansi-test checkout -q "$ANSI_TEST_REF"
-      - name: Install SBCL
+      - name: Install SBCL, the host of the Metamachine and of the harness
         run: sudo apt-get update -q && sudo apt-get install -y -q sbcl
-      - name: Build Core
+      - name: Generate the EigenLisp kernel and boot Core on it
         working-directory: common-lisp-core
         run: sbcl --script test/run.lisp
-      - name: Run the chapter
+      - name: Run the chapter on EigenLisp
         working-directory: common-lisp-core
         run: sbcl --script test/ansi-test/run.lisp ../ansi-test "$RUNNER_TEMP/results" "${{ matrix.chapter }}"
       - name: Keep the results
@@ -103,7 +109,7 @@ jobs:
         run: |
           git clone -q "$SERVER/$REPOSITORY.git" common-lisp-core
           git -C common-lisp-core checkout -q "$HEAD"
-      - name: Install SBCL
+      - name: Install SBCL, which runs the merge
         run: sudo apt-get update -q && sudo apt-get install -y -q sbcl
       - name: Fetch the results of the chapters
         uses: actions/download-artifact@v4

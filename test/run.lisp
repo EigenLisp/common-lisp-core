@@ -112,20 +112,26 @@ output shows the values and the report of an error it expects."
         "src/06-reader.lisp" "src/07-printer.lisp" "src/08-clos.lisp" "src/09-conditions.lisp"
         "src/10-repl.lisp" "src/11-system.lisp" "src/12-streams.lisp" "src/13-files.lisp"
         "src/14-loop.lisp" "src/15-compile-file.lisp" "src/16-irrational.lisp" "src/17-random.lisp"
-        "src/18-sequences.lisp" "src/19-types.lisp" "src/20-numbers.lisp" "src/21-places.lisp" "src/22-streams.lisp" "src/23-printer.lisp" "src/24-documentation.lisp" "src/25-pretty.lisp" "src/26-format.lisp" "src/27-restarts.lisp" "src/28-environment.lisp" "src/29-objects.lisp" "src/30-pathnames.lisp"
+        "src/18-sequences.lisp" "src/19-types.lisp" "src/20-numbers.lisp" "src/21-places.lisp" "src/22-streams.lisp" "src/23-printer.lisp" "src/24-documentation.lisp" "src/25-pretty.lisp" "src/26-format.lisp" "src/27-restarts.lisp" "src/28-environment.lisp" "src/29-objects.lisp" "src/30-pathnames.lisp" "src/31-native.lisp"
         "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
+(defun native-table ()
+  "The pathname of the native code of the instructions, written by MAIN."
+  (merge-pathnames "vlm-native.lisp" *build-directory*))
+
 (defun core-boot-parts (table)
   "Return the parts of the input of the kernel that boot Core, as boot.lisp
-describes, with the instruction table TABLE. The input that follows is read
-and compiled by Core."
+describes, with the instruction table TABLE, and the native code of the
+instructions before 99-image.lisp. The input that follows is read and compiled
+by Core."
   (let ((bootstrap (source-file "src/00-bootstrap.lisp"))
         (compiler (source-file "src/01-compiler.lisp")))
     (append (list bootstrap table compiler (source-file "src/boot.lisp")
                   "(%compile-forms)" bootstrap compiler ":end-of-source"
                   "(%compile-forms)")
-            (mapcar #'source-file *core-files*))))
+            (mapcar #'source-file (butlast *core-files*))
+            (list (native-table) (source-file (car (last *core-files*)))))))
 
 (defun write-native-inputs (directory kernel table)
   "Write to DIRECTORY what a host of the kernel needs to boot Core and run its
@@ -153,6 +159,7 @@ RUN-REPL-TEST."
   (let ((kernel (eigl-vlm:build-seeded-vlm *build-directory* :os *os*))
         (table (merge-pathnames "vlm-instructions.lisp" *build-directory*)))
     (eigl-vlm:write-instruction-table table)
+    (eigl-vlm:write-native-table (native-table) :os *os*)
     (let ((native (uiop:getenv "EIGL_NATIVE_INPUTS")))
       (when (and native (plusp (length native))) (write-native-inputs native kernel table)))
     (let* ((bootstrap (source-file "src/00-bootstrap.lisp"))

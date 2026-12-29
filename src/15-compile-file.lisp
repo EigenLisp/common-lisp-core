@@ -356,7 +356,7 @@ OBJECT itself."
       ((12) (let ((octets (make-array (%fasl-read-unsigned) :element-type '(unsigned-byte 8))))
               (dotimes (index (length octets))
                 (setf (aref octets index) (%fasl-read-octet)))
-              (%fasl-note (%make-code octets (%fasl-read)))))
+              (%fasl-note (%native-hook (%make-code octets (%fasl-read))))))
       ((13) (%fasl-object (%fasl-read-unsigned)))
       ((14) (let ((name (%fasl-read-text)))
               (%fasl-note (or (find-package name) (error "No package named ~S." name)))))

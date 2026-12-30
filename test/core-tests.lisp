@@ -2319,6 +2319,81 @@ returns compiled by the current compiler, for ARGUMENTS."
 ;; and two MULTIPLE-VALUE-CALLs, each opened and called in different blocks.
 (test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) t 7)
 (test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) nil 7)
+;;; A seeded random differential test (design-specification, plan, phase 3,
+;;; compiler optimizations, section 2, item 4): integer lambdas over the forms
+;;; that the translation handles, after ansi-test's random-int-form. Wherever
+;;; the compiler of the boot's code returns, the optimizing compiler's code
+;;; must return the same values. The generator is a linear congruential one of
+;;; its own, so that the forms do not depend on RANDOM.
+(defvar *test-lcg* 0)
+(defun test-lcg-below (n)
+  "The next number below N from the generator of the test."
+  (setq *test-lcg* (mod (+ (* *test-lcg* 6364136223846793005) 1442695040888963407) (expt 2 64)))
+  (mod (ash *test-lcg* -33) n))
+(defvar *test-names* 0)
+(defun test-fresh (prefix)
+  "A new symbol named PREFIX and a number."
+  (intern (format nil "~A~D" prefix (incf *test-names*)) :eigenlisp-system))
+(defun test-random-form (depth variables blocks tags catches)
+  "An integer form of DEPTH over VARIABLES, which may exit to BLOCKS, to the
+TAGS of the enclosing tagbody, forward only, and to CATCHES."
+  (flet ((sub (&optional (vars variables) (blks blocks) (tgs tags) (cts catches))
+           (test-random-form (1- depth) vars blks tgs cts))
+         (pick (list) (nth (test-lcg-below (length list)) list)))
+    (if (or (<= depth 0) (< (test-lcg-below 10) 2))
+        (if (and variables (< (test-lcg-below 3) 2)) (pick variables) (- (test-lcg-below 41) 20))
+        (case (test-lcg-below 19)
+          (0 `(+ ,(sub) ,(sub)))
+          (1 `(- ,(sub) ,(sub)))
+          (2 `(if (< ,(sub) ,(sub)) ,(sub) ,(sub)))
+          (3 (let ((v (test-fresh "V"))) `(let ((,v ,(sub))) ,(sub (cons v variables)))))
+          (4 (let ((v (test-fresh "V")) (w (test-fresh "W")))
+               `(let* ((,v ,(sub)) (,w ,(sub (cons v variables)))) ,(sub (list* v w variables)))))
+          (5 (if variables `(setq ,(pick variables) ,(sub)) `(min ,(sub) ,(sub))))
+          (6 (let ((b (test-fresh "B"))) `(block ,b ,(sub variables (cons b blocks)))))
+          (7 (if blocks `(return-from ,(pick blocks) ,(sub)) `(max ,(sub) ,(sub))))
+          (8 (let ((r (test-fresh "R")) (t1 (test-fresh "T")) (t2 (test-fresh "T")))
+               `(let ((,r 0))
+                  (tagbody (setq ,r ,(sub (cons r variables) blocks (list t2)))
+                           (go ,t2)
+                           ,t1 (setq ,r ,(sub (cons r variables)))
+                           ,t2 (setq ,r (+ ,r ,(sub (cons r variables)))))
+                  ,r)))
+          (9 (if tags `(progn (go ,(pick tags)) ,(sub)) `(logand ,(sub) ,(sub))))
+          (10 (let ((k (test-fresh "K"))) `(catch ',k ,(sub variables blocks tags (cons k catches)))))
+          (11 (if catches `(throw ',(pick catches) ,(sub)) `(logior ,(sub) ,(sub))))
+          (12 (if variables
+                  (let ((v (pick variables))) `(unwind-protect ,(sub) (setq ,v ,(sub))))
+                  `(unwind-protect ,(sub) ,(sub))))
+          (13 `(multiple-value-call #'+ (multiple-value-prog1 (values ,(sub) ,(sub)) ,(sub)) ,(sub)))
+          (14 `(multiple-value-call #'+ (values ,(sub) ,(sub)) ,(sub)))
+          (15 (let ((f (test-fresh "F")) (x (test-fresh "X")) (y (test-fresh "Y")))
+                `(flet ((,f (,x &optional (,y ,(sub))) ,(sub (list* x y variables) nil nil nil)))
+                   (+ (,f ,(sub)) (,f ,(sub) ,(sub))))))
+          (16 (let ((f (test-fresh "F")) (x (test-fresh "X")))
+                `(labels ((,f (,x) (if (< ,x 1) ,(sub (cons x variables) nil nil nil) (,f (- ,x 1)))))
+                   (,f (mod ,(sub) 4)))))
+          (17 (if variables
+                  (let ((v (pick variables)) (g (test-fresh "G")))
+                    `(flet ((,g () (setq ,v (+ ,v ,(sub))) ,v)) (+ (,g) ,v)))
+                  `(* ,(sub) 2)))
+          (t (let ((v (test-fresh "V")))
+               `(nth-value 1 (floor ,(sub) (let ((,v ,(sub))) (if (= ,v 0) 1 ,v))))))))))
+(defun test-ssa-agree (form arguments)
+  "Checks that FORM returns the same values compiled by both compilers, when
+the compiler of the boot's code returns at all."
+  (flet ((run (optimizing)
+           (handler-case (multiple-value-list
+                          (apply (let ((eigl:*optimizing-compiler* optimizing)) (compile nil form)) arguments))
+             (error (c) (list :error (type-of c))))))
+    (let ((current (run nil)))
+      (unless (eq (car current) :error)
+        (check (list 'ssa-random form arguments) current (run t))))))
+(setq *test-lcg* 20261230)
+(dotimes (i 100)
+  (let ((*test-names* 0))
+    (test-ssa-agree `(lambda (a b c) ,(test-random-form 5 '(a b c) nil nil nil))
+                    (list (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10)))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

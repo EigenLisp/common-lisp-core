@@ -1303,11 +1303,10 @@ true."
   (when *print-readably* (error 'print-not-readable :object object))
   (let ((stream (%output-stream stream)))
     (write-string "#<" stream)
-    ;; The type is followed by a space, even when the body prints nothing,
-    ;; except that with an identity and no body, one space separates them.
-    (when type
-      (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream))
-      (unless (and identity (null function)) (write-char #\Space stream)))
+    ;; A space separates the type from the output of the body, and none
+    ;; follows the type when there is no body (plan, decision 2.18, item 3).
+    (when type (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream)))
+    (when (and type function) (write-char #\Space stream))
     (when function (funcall function))
     ;; The identity follows a space, even when nothing precedes it.
     (when identity

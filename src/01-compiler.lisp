@@ -991,7 +991,9 @@ environment."
                     environment
                     (mapcar (lambda (definition)
                               (list (car definition) :macro
-                                    (eval-compiled
+                                    ;; The expander is defined in the macros and symbol macros
+                                    ;; of ENVIRONMENT (CLHS, MACROLET).
+                                    (%eval-in-macro-environment
                                      ;; Once DEFMACRO exists, a local macro takes a full macro
                                      ;; lambda list, &whole and &environment included (CLHS 3.4.4).
                                      ;; FBOUNDP is not yet defined when the compiler is.
@@ -1000,8 +1002,35 @@ environment."
                                          `(lambda (%form %environment)
                                             (apply (lambda ,(%rest-lambda-list (cadr definition))
                                                      ,@(cddr definition))
-                                                   (cdr %form)))))))
+                                                   (cdr %form))))
+                                     environment)))
                             definitions))))
+
+(defun %innermost-entries (entries kind)
+  "Of ENTRIES, innermost first, the innermost entry of each name, when it is
+of KIND (:MACRO or :SYMBOL-MACRO)."
+  (let ((seen nil) (kept nil))
+    (dolist (entry entries (nreverse kept))
+      (unless (member (car entry) seen)
+        (push (car entry) seen)
+        (when (and (consp (cdr entry)) (eq (cadr entry) kind))
+          (push entry kept))))))
+
+(defun %macro-environment (environment)
+  "The environment of only the local macros and symbol macros of ENVIRONMENT
+that are not shadowed in it, in which the expander of a MACROLET is defined:
+the consequences of its referring to a local variable or function are
+undefined (CLHS, MACROLET)."
+  (make-environment (%innermost-entries (environment-variables environment) :symbol-macro)
+                    (%innermost-entries (environment-functions environment) :macro)
+                    nil nil nil nil nil))
+
+(defun %eval-in-macro-environment (form environment)
+  "Compiles and runs FORM, as a function of no arguments, in the local macros
+and symbol macros of ENVIRONMENT, and returns its values."
+  (funcall (%make-function
+            (%compile-record
+             (cadr (convert-lambda (list 'lambda nil form) (%macro-environment environment) nil))))))
 
 (defun convert-symbol-macrolet (definitions body environment)
   "The node of SYMBOL-MACROLET: BODY with the symbol macros of DEFINITIONS in

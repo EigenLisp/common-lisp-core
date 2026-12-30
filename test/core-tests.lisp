@@ -88,6 +88,22 @@
        (%decimal-digits (let ((r 1)) (dotimes (i 25 r) (setq r (* r (+ i 1)))))))
 (check 'bignum-cancel 0 (- (expt 2 100) (expt 2 100)))
 (check 'bignum-negative '(- -1) (list (if (minusp (- (expt 2 100))) '- '+) (signum (- (expt 3 50)))))
+;; Division by divisors of several digits, by Algorithm D, among them two
+;; dividends for which its estimate of a digit is one too large and the
+;; divisor is added back (step D6); the expected values are SBCL's.
+(check 'bignum-truncate
+       '((268435456 618970109282337115531640832)
+         (1000 618970109570566417673094120)
+         (10384593717069655257060991849398272 9987622502399)
+         (2717352160203933753533287757669343507873827624071
+          1711970739923356280)
+         (-1258993325854454805707036579204412483084534956590
+          -8933358845064304554322058499))
+       (list (multiple-value-list (truncate 166153524231915358307306853724323840 618970109570567492488658943))
+             (multiple-value-list (truncate 619589079680138058906332037120 618970109570567492488658943))
+             (multiple-value-list (truncate 1645504557321206042154969182557350504982735865633579863348609023 158456325028528675187087913017))
+             (multiple-value-list (truncate 6265787482177970379256224194341930332206694446810665274859598050801 2305843009213693951))
+             (multiple-value-list (truncate -11450477594321044359340126713545146077054004823284978858214566372120240027249 9094947017729282379150390625))))
 (check 'most-negative t (fixnump (- most-negative-fixnum 0)))
 (check 'most-negative-negate t (bignump (- most-negative-fixnum)))
 (check 'bignum-truncate 1000000000000000000 (truncate (expt 10 30) (expt 10 12)))
@@ -799,7 +815,15 @@
        (handler-case (eval '(defmethod ordinary-function-for-methods ((x t)) x)) (error () :error)))
 (defmethod print-object ((p point) stream) (format stream "#<POINT ~D ~D>" (point-x p) (point-y p)))
 (check 'print-object "#<POINT 100 0>" (prin1-to-string (make-instance 'point)))
-(check 'print-default t (let ((s (prin1-to-string (make-instance (progn (defclass plain () ()) 'plain))))) (string= s "#<PLAIN>")))
+(check 'print-default t (let ((s (prin1-to-string (make-instance (progn (defclass plain () ()) 'plain))))) (string= s "#<PLAIN >")))
+;; The type is followed by a space even when the body prints nothing, and one
+;; space separates the type from the identity when there is no body (CLHS,
+;; PRINT-UNREADABLE-OBJECT; ansi-test PRINT-UNREADABLE-OBJECT.2).
+(check 'print-unreadable-spaces '("#<CONS >" "#<CONS X>" "#<CONS {")
+       (let ((object (list 1)))
+         (list (with-output-to-string (s) (print-unreadable-object (object s :type t)))
+               (with-output-to-string (s) (print-unreadable-object (object s :type t) (write-char #\X s)))
+               (subseq (with-output-to-string (s) (print-unreadable-object (object s :type t :identity t))) 0 8))))
 (check 'with-slots 3 (let ((p (make-instance 'point :x 1 :y 2))) (with-slots (y) p (setq y 3)) (point-y p)))
 (check 'next-method-p '(nil t) (progn (defgeneric nm (x)) (defmethod nm ((x t)) (next-method-p))
                                       (defmethod nm ((x integer)) (list (call-next-method) (next-method-p))) (nm 1)))
@@ -1516,6 +1540,19 @@
        (let ((x 5)) (eval (list 'let '((c 'c)) `(list 'a `(b ,(list c ,x)))))))
 (check 'macrolet-environment t
        (macrolet ((m (&environment e) (typep 0 'bit e))) (m)))
+;; The expander of a local macro is defined in the local macros and symbol
+;; macros around it, not in its local variables (CLHS, MACROLET; ansi-test,
+;; reader/readtable-case.lsp).
+(check 'macrolet-expander-environment '(2 4 :no-x 7)
+       (list (symbol-macrolet ((table '(:a 1 :b 2)))
+               (macrolet ((get-b () (getf table :b))) (get-b)))
+             (macrolet ((two () 2))
+               (macrolet ((four () (* (two) 2))) (four)))
+             (symbol-macrolet ((x :outer))
+               (let ((x :inner))
+                 (declare (ignorable x))
+                 (macrolet ((m () (if (boundp 'x) :global-x :no-x))) (m))))
+             (funcall (compile nil '(lambda () (symbol-macrolet ((k 7)) (macrolet ((m () k)) (m))))))))
 (check 'deftype-optional-star '(t t nil)
        (progn (deftype %test-range (&optional x) `(integer 0 ,x))
               (list (typep 9 '(%test-range)) (typep 3 '(%test-range 4)) (typep 5 '(%test-range 4)))))

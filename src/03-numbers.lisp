@@ -161,26 +161,106 @@
         (setq remainder (%fixnum-remainder current digit))))
     (values (%mag-normalize quotient) remainder)))
 
-;;; Divides the magnitude A by the magnitude B, bit by bit; returns the
-;;; quotient and the remainder, as two values.
+;;; Divides the magnitude A by the magnitude B; returns the quotient and the
+;;; remainder, as two values. A divisor of more than one digit is divided by
+;;; Algorithm D of D. E. Knuth, The Art of Computer Programming, volume 2,
+;;; Seminumerical Algorithms, 3rd edition, section 4.3.1, one digit of the
+;;; quotient at a time; with digits of 30 bits, every intermediate value is a
+;;; fixnum.
 (defun %mag-divide (a b)
-  (if (null (cdr b))
-      (multiple-value-bind (quotient remainder) (%mag-divide-digit a (car b))
-        (values quotient (%fixnum-mag remainder)))
-      (let ((quotient nil) (remainder nil))
-        (dolist (d (reverse a))
-          (let ((bit 29))
-            (loop
-              (when (%fixnum-less bit 0) (return))
-              (setq remainder (%mag-add (%mag-shift-left remainder 1)
-                                        (%fixnum-mag (%fixnum-logand (%fixnum-shift d (%fixnum-sub 0 bit)) 1))
-                                        0))
-              (setq quotient (%mag-shift-left quotient 1))
-              (unless (%fixnum-less (%mag-compare remainder b) 0)
-                (setq remainder (%mag-sub remainder b))
-                (setq quotient (%mag-add quotient (list 1) 0)))
-              (setq bit (%fixnum-sub bit 1)))))
-        (values (%mag-normalize quotient) (%mag-normalize remainder)))))
+  (cond ((null (cdr b))
+         (multiple-value-bind (quotient remainder) (%mag-divide-digit a (car b))
+           (values quotient (%fixnum-mag remainder))))
+        ((%fixnum-less (%mag-compare a b) 0) (values nil a))
+        (t (%mag-divide-knuth a b))))
+
+(defun %digit-leading-zeros (digit)
+  "The number of leading zero bits of the 30-bit DIGIT, which is not zero."
+  (let ((count 0))
+    (loop
+      (when (%fixnum-less-equal 536870912 digit) (return count))
+      (setq digit (%fixnum-shift digit 1) count (%fixnum-add count 1)))))
+
+(defun %mag-to-digits (mag length)
+  "A simple vector of LENGTH digits, those of the magnitude MAG, least
+significant first, followed by zeros."
+  (let ((vector (%make-simple-vector length)) (index 1))
+    (do ((i 0 (%fixnum-add i 1))) ((%fixnum-equal i length))
+      (%object-set vector (%fixnum-add i 1) 0))
+    (dolist (digit mag vector)
+      (%object-set vector index digit)
+      (setq index (%fixnum-add index 1)))))
+
+(defun %digits-to-mag (vector start end)
+  "The magnitude of the digits of VECTOR from START below END."
+  (let ((mag nil))
+    (do ((i (%fixnum-sub end 1) (%fixnum-sub i 1))) ((%fixnum-less i start))
+      (setq mag (cons (%object-ref vector (%fixnum-add i 1)) mag)))
+    (%mag-normalize mag)))
+
+(defun %mag-divide-knuth (a b)
+  "The quotient and remainder of the magnitude A by the magnitude B, of two
+digits or more and not greater than A, by Algorithm D (Knuth, section 4.3.1)."
+  (let* ((n (%mag-length b))
+         (m (%fixnum-sub (%mag-length a) n))
+         ;; D1: shift both so that the divisor's leading digit has its top bit set.
+         (shift (%digit-leading-zeros (car (last b))))
+         (u (%mag-to-digits (%mag-shift-left a shift) (%fixnum-add (%fixnum-add m n) 1)))
+         (v (%mag-to-digits (%mag-shift-left b shift) n))
+         (v1 (%object-ref v n))
+         (v2 (%object-ref v (%fixnum-sub n 1)))
+         (quotient nil))
+    (flet ((u (i) (%object-ref u (%fixnum-add i 1)))
+           (set-u (i digit) (%object-set u (%fixnum-add i 1) digit))
+           (v (i) (%object-ref v (%fixnum-add i 1))))
+      ;; D2 to D7: one digit of the quotient for each J, from the most significant.
+      (do ((j m (%fixnum-sub j 1))) ((%fixnum-less j 0))
+        ;; D3: estimate the digit from the leading two digits, then correct it.
+        (let* ((top (%fixnum-add (%fixnum-shift (u (%fixnum-add j n)) 30) (u (%fixnum-add j (%fixnum-sub n 1)))))
+               (qhat (%fixnum-quotient top v1))
+               (rhat (%fixnum-remainder top v1)))
+          (loop
+            (if (and (%fixnum-less rhat +digit-base+)
+                     (or (%fixnum-less-equal +digit-base+ qhat)
+                         (%fixnum-less (%fixnum-add (%fixnum-shift rhat 30) (u (%fixnum-add j (%fixnum-sub n 2))))
+                                       (%fixnum-mul qhat v2))))
+                (setq qhat (%fixnum-sub qhat 1) rhat (%fixnum-add rhat v1))
+                (return)))
+          ;; D4: subtract QHAT times the divisor from the digits at J.
+          (let ((carry 0) (borrow 0))
+            (do ((i 0 (%fixnum-add i 1))) ((%fixnum-equal i n))
+              (let* ((product (%fixnum-add (%fixnum-mul qhat (v i)) carry))
+                     (difference (%fixnum-sub (%fixnum-sub (u (%fixnum-add i j)) (%fixnum-logand product +digit-mask+))
+                                              borrow)))
+                (setq carry (%fixnum-shift product -30))
+                (if (%fixnum-less difference 0)
+                    (progn (set-u (%fixnum-add i j) (%fixnum-add difference +digit-base+)) (setq borrow 1))
+                    (progn (set-u (%fixnum-add i j) difference) (setq borrow 0)))))
+            (let ((difference (%fixnum-sub (%fixnum-sub (u (%fixnum-add j n)) carry) borrow)))
+              (if (%fixnum-less difference 0)
+                  ;; D6: the estimate was one too large; add the divisor back.
+                  (let ((carry 0))
+                    (set-u (%fixnum-add j n) (%fixnum-add difference +digit-base+))
+                    (setq qhat (%fixnum-sub qhat 1))
+                    (do ((i 0 (%fixnum-add i 1))) ((%fixnum-equal i n))
+                      (let ((sum (%fixnum-add (%fixnum-add (u (%fixnum-add i j)) (v i)) carry)))
+                        (set-u (%fixnum-add i j) (%fixnum-logand sum +digit-mask+))
+                        (setq carry (%fixnum-shift sum -30))))
+                    (set-u (%fixnum-add j n)
+                           (%fixnum-logand (%fixnum-add (u (%fixnum-add j n)) carry) +digit-mask+)))
+                  (set-u (%fixnum-add j n) difference))))
+          ;; D5: the digit of the quotient.
+          (setq quotient (cons qhat quotient))))
+      ;; D8: the remainder is the low N digits, shifted back.
+      (let ((remainder nil))
+        (do ((i (%fixnum-sub n 1) (%fixnum-sub i 1))) ((%fixnum-less i 0))
+          (setq remainder
+                (cons (%fixnum-logand
+                       (%fixnum-logior (%fixnum-shift (u i) (%fixnum-sub 0 shift))
+                                       (%fixnum-shift (u (%fixnum-add i 1)) (%fixnum-sub 30 shift)))
+                       +digit-mask+)
+                      remainder)))
+        (values (%mag-normalize quotient) (%mag-normalize remainder))))))
 
 ;;; Integers as signs and magnitudes
 

@@ -1296,11 +1296,18 @@ referent was collected."
 BODY, and its identity when IDENTITY is true (CLHS, PRINT-UNREADABLE-OBJECT)."
   `(%print-unreadable ,object ,stream ,type ,identity ,(if body `(lambda () ,@body) nil)))
 (defun %print-unreadable (object stream type identity function)
+  "Writes OBJECT to STREAM as PRINT-UNREADABLE-OBJECT does: #<, its type when
+TYPE is true, the output of FUNCTION when there is one, its identity when
+IDENTITY is true, and >. Signals PRINT-NOT-READABLE when *PRINT-READABLY* is
+true."
   (when *print-readably* (error 'print-not-readable :object object))
   (let ((stream (%output-stream stream)))
     (write-string "#<" stream)
-    (when type (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream)))
-    (when (and type function) (write-char #\Space stream))
+    ;; The type is followed by a space, even when the body prints nothing,
+    ;; except that with an identity and no body, one space separates them.
+    (when type
+      (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream))
+      (unless (and identity (null function)) (write-char #\Space stream)))
     (when function (funcall function))
     ;; The identity follows a space, even when nothing precedes it.
     (when identity

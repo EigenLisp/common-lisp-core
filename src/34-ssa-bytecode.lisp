@@ -229,12 +229,33 @@ their labels."
   "Emits the VLM INSTRUCTION, whose effect on the depth of the stack is DELTA."
   (emit (%ssa-emitter-record emitter) instruction delta))
 
+(defun %ssa-remade-p (value)
+  "True when VALUE is made by CONSTANT or GLOBAL-FUNCTION, and so is made again
+at each use instead of being kept in a local."
+  (and (%ssa-instruction-p (%ssa-value-definition value))
+       (member (%ssa-instruction-operator (%ssa-value-definition value)) '(constant global-function))))
+
+(defun %ssa-parameter-index (emitter value)
+  "The index among the arguments of the required parameter VALUE of the
+function being emitted, or NIL when VALUE is not one. A parameter is read from
+the arguments at each use instead of being copied into a local."
+  (position value (%ssa-function-parameters (%ssa-emitter-function emitter))))
+
 (defun %ssa-push (emitter operand)
   "Pushes OPERAND, unless it is a value kept on the stack, which is already
-there: a constant, or the local of a value."
-  (cond ((not (%ssa-value-p operand)) (emit-constant (%ssa-emitter-record emitter) operand))
-        ((gethash operand (%ssa-emitter-stacked emitter)) nil)
-        (t (%ssa-emit-code emitter (list 'local-ref (%ssa-local emitter operand)) 1))))
+there: a constant; a value made again; a parameter, read from the arguments;
+or the local of a value."
+  (let ((index nil))
+    (cond ((not (%ssa-value-p operand)) (emit-constant (%ssa-emitter-record emitter) operand))
+          ((gethash operand (%ssa-emitter-stacked emitter)) nil)
+          ((%ssa-remade-p operand)
+           (let ((instruction (%ssa-value-definition operand)))
+             (emit-constant (%ssa-emitter-record emitter) (first (%ssa-instruction-arguments instruction)))
+             (when (eq (%ssa-instruction-operator instruction) 'global-function)
+               (%ssa-emit-code emitter '(symbol-function) 0))))
+          ((setq index (%ssa-parameter-index emitter operand))
+           (%ssa-emit-code emitter (list 'argument-ref index) 1))
+          (t (%ssa-emit-code emitter (list 'local-ref (%ssa-local emitter operand)) 1)))))
 
 (defun %ssa-push-operands (emitter operands)
   "Pushes OPERANDS in order, as %SSA-PUSH does."
@@ -256,7 +277,12 @@ stored in its local, or dropped when it is not used."
 
 (defun %ssa-emit-instruction (emitter instruction)
   "Emits INSTRUCTION: its operands, then its code; a value it defines is left
-on the stack, stored or dropped."
+on the stack, stored or dropped. A value made again at each use is emitted
+where it is used instead, unless it is kept on the stack."
+  (when (and (%ssa-instruction-result instruction)
+             (%ssa-remade-p (%ssa-instruction-result instruction))
+             (not (gethash (%ssa-instruction-result instruction) (%ssa-emitter-stacked emitter))))
+    (return-from %ssa-emit-instruction nil))
   (let ((arguments (%ssa-instruction-arguments instruction))
         (record (%ssa-emitter-record emitter)))
     (%ssa-push-operands emitter (%ssa-instruction-operands instruction))
@@ -316,7 +342,7 @@ locals of the phi-functions in reverse."
   (let ((pairs (remove-if (lambda (pair) (%ssa-token-p (%ssa-phi-result (car pair))))
                           (%ssa-phi-arguments-from block successor))))
     (dolist (pair pairs)
-      (%ssa-emit-code emitter (list 'local-ref (%ssa-local emitter (cdr pair))) 1))
+      (%ssa-push emitter (cdr pair)))
     (dolist (pair (reverse pairs))
       (%ssa-emit-code emitter (list 'local-set (%ssa-local emitter (%ssa-phi-result (car pair)))) -1))))
 
@@ -380,11 +406,8 @@ it as its closures make them."
     (record-set record 5 nil)
     (record-set record 6 nil)
     (record-set record 9 nil)
-    (loop for parameter in (%ssa-function-parameters function)
-          for index from 0
-          do (if (plusp (gethash parameter uses 0))
-                 (progn (%ssa-emit-code emitter (list 'argument-ref index) 1)
-                        (%ssa-emit-code emitter (list 'local-set (%ssa-local emitter parameter)) -1))))
+    ;; Parameters are read from the arguments where they are used, and are
+    ;; not copied into locals.
     (do ((blocks (%ssa-function-blocks function) (cdr blocks)))
         ((null blocks))
       (emit-label record (%ssa-label emitter (car blocks)))

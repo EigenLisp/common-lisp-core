@@ -1798,7 +1798,7 @@ gives it native code (plan decision 2.22)."
 (defun compile-lambda (form)
   "Compiles the lambda expression FORM and returns a function."
   (let ((node (convert-lambda form (null-environment) nil)))
-    (%make-function (compile-function-record (cadr node)))))
+    (%make-function (%compile-record (cadr node)))))
 
 ;;; Compiles and runs FORM as a function of no arguments.
 (defun eval-compiled (form)
@@ -1820,8 +1820,28 @@ next form is compiled."
            (dolist (subform (cddr form)) (compile-toplevel subform))))
         ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
               (get (car form) '%macro-function))
-         (compile-toplevel (funcall (get (car form) '%macro-function) form nil)))
+         (compile-toplevel (funcall (get (car form) '%macro-function) form nil))
+         (when (and *%recording-definitions* (eq (car form) 'defun) (symbolp (cadr form)))
+           (record-definition (cadr form) form)))
         (t (eval-compiled form))))
+
+;;; The definitions of the functions of the boot, which the optimizing
+;;; compiler compiles again before the image is saved (design-specification,
+;;; specification/compiler-ir-v0.md, section 1, item 2).
+(%put '*%recording-definitions* '%special t)
+(%put '*%core-definitions* '%special t)
+(setq *%recording-definitions* t)
+(setq *%core-definitions* nil)
+
+(defun record-definition (name form)
+  "Records the top-level DEFUN FORM of NAME, with the function it has made,
+most recent first in *%CORE-DEFINITIONS*."
+  (setq *%core-definitions* (cons (list name form (symbol-function-of name)) *%core-definitions*)))
+
+(defun %compile-record (function)
+  "The code object of the function record FUNCTION, of a function compiled at
+top level; the optimizing compiler redefines it to compile by the SSA form."
+  (compile-function-record function))
 
 ;;; Control does not continue after a transfer (THROW, GO, RETURN-FROM); the
 ;;; code that follows is unreachable, and its depth is that which CONTEXT

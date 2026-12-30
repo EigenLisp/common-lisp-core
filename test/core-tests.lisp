@@ -2251,12 +2251,16 @@
 (check 'ssa-nested-function 1 (length (%ssa-function-nested (test-ssa '(lambda (n) (lambda () n))))))
 ;;; Bytecode from the SSA form (compiler-ir-v0, section 4): each lambda gives
 ;;; the values that the current compiler's code gives.
+(check 'optimizing-compiler-switch t eigl:*optimizing-compiler*)
+(check 'compiled-by-ssa-form t
+       (let ((f (compile nil '(lambda (x) (values x 1)))))
+         (%same-code-p (%object-ref f 0) (%object-ref (%ssa-compile-lambda '(lambda (x) (values x 1))) 0))))
 (defvar *test-ssa-special* 1)
 (defun test-ssa-same (form &rest arguments)
   "Checks that FORM compiled by the optimizing compiler returns the values it
 returns compiled by the current compiler, for ARGUMENTS."
   (check (list 'ssa-bytecode form)
-         (multiple-value-list (apply (compile nil form) arguments))
+         (multiple-value-list (apply (let ((eigl:*optimizing-compiler* nil)) (compile nil form)) arguments))
          (multiple-value-list (apply (%ssa-compile-lambda form) arguments))))
 (test-ssa-same '(lambda (x) x) 5)
 (test-ssa-same '(lambda () (values)))

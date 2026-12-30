@@ -388,3 +388,80 @@ it as its closures make them."
   "Compiles the lambda expression FORM, in the null lexical environment, by
 the optimizing compiler: through the SSA form to bytecode. Returns a function."
   (%make-function (%ssa-compile-function (%ssa-translate-lambda form))))
+
+;;; The switch, and Core compiled again (compiler-ir-v0, section 1)
+
+(defvar eigenlisp::*optimizing-compiler* t
+  "True when COMPILE, COMPILE-FILE and the REPL compile by the optimizing
+compiler, through the SSA form; false when they compile by the compiler of the
+boot, so that the two can be compared on the same programs.")
+(export 'eigenlisp::*optimizing-compiler* :eigenlisp)
+
+(defun %compile-record (function)
+  "The code object of the function record FUNCTION, of a function compiled at
+top level: by the optimizing compiler when EIGL:*OPTIMIZING-COMPILER* is true,
+else by the compiler of the boot."
+  (if eigenlisp::*optimizing-compiler*
+      (%ssa-compile-function (%ssa-translate-function function))
+      (compile-function-record function)))
+
+(defun %definition-lambda (form)
+  "The lambda expression of the top-level DEFUN FORM, as DEFUN makes it."
+  (destructuring-bind (name lambda-list &rest body) (cdr form)
+    (let ((parsed (%parse-body body t)))
+      `(lambda ,lambda-list ,@(first parsed) (block ,name ,@(third parsed))))))
+
+(defun %core-definitions ()
+  "The definitions of the boot that still stand: for each name, its last
+DEFUN, if the name still has the function that it made, as (name form
+function), in the order of the boot."
+  (let ((seen (make-hash-table :test 'eq))
+        (definitions nil))
+    (dolist (definition *%core-definitions* definitions)
+      (destructuring-bind (name form function) definition
+        (declare (ignore form))
+        (unless (gethash name seen)
+          (setf (gethash name seen) t)
+          (when (and (fboundp name) (eq (symbol-function name) function))
+            (push definition definitions)))))))
+
+(defun %recompile-core ()
+  "Compiles the functions of the boot again by the optimizing compiler, before
+the image is saved, and stops recording definitions. Returns the number of
+functions compiled again and the names of those that it could not compile,
+which keep the code of the compiler of the boot."
+  (setq *%recording-definitions* nil)
+  (let ((count 0)
+        (failed nil))
+    (dolist (definition (%core-definitions))
+      (destructuring-bind (name form function) definition
+        (declare (ignore function))
+        (let ((new (ignore-errors (%ssa-compile-lambda (%definition-lambda form)))))
+          (if new
+              (progn (setf (symbol-function name) new)
+                     (setf (third definition) new)
+                     (incf count))
+              (push name failed)))))
+    (values count (nreverse failed))))
+
+(defun %same-code-p (a b)
+  "True when the code objects A and B have the same bytecode and the same
+constants, nested code objects compared alike."
+  (and (equalp (%code-octets a) (%code-octets b))
+       (let ((x (%code-constants a)) (y (%code-constants b)))
+         (and (= (length x) (length y))
+              (every (lambda (p q)
+                       (if (and (%code-p p) (%code-p q)) (%same-code-p p q) (equal p q)))
+                     x y)))))
+
+(defun %self-compilation-differences ()
+  "The names of the functions of the boot whose code, compiled again by the
+optimizing compiler that the boot compiled again, differs from the code that
+the boot gave them: none, when the optimizing compiler compiles itself to a
+fixed point."
+  (let ((different nil))
+    (dolist (definition (%core-definitions) (nreverse different))
+      (destructuring-bind (name form function) definition
+        (unless (%same-code-p (%object-ref (%ssa-compile-lambda (%definition-lambda form)) 0)
+                              (%object-ref function 0))
+          (push name different))))))

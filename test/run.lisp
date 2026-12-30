@@ -38,6 +38,12 @@ directory NAME beside the current directory."
   (not (string-equal (or (uiop:getenv "EIGL_CODE") "") "bytecode"))
   "True when Core is given native code, false when it runs bytecode only.")
 
+(defvar *optimizing-compiler*
+  (not (string-equal (or (uiop:getenv "EIGL_COMPILER") "") "current"))
+  "True when Core is compiled again by the optimizing compiler before the image
+is saved, and compiles by it; false, with EIGL_COMPILER set to current, when
+it keeps the compiler of the boot, for comparison.")
+
 (defun runner ()
   "The command that runs the kernel: Wine for Windows, or none."
   (if (eq *os* :windows) (list (or (uiop:getenv "EIGL_WINE") "wine")) '()))
@@ -147,6 +153,22 @@ that it should: the art and the lines after it, only the lines, and nothing."
       (format t "~:[failed: ~{~S~^, ~}~%~;passed~%~]" (null failures) failures)
       (null failures))))
 
+(defun run-optimizing-self-compilation-test (kernel image)
+  "Compiles the functions of the boot again, from IMAGE on KERNEL, by the
+optimizing compiler that the boot compiled by itself, and returns true when
+the code is the same as the boot's: the optimizing compiler is at a fixed
+point. With EIGL_COMPILER set to current, there is nothing to compare."
+  (format t "~&Self-compilation by the optimizing compiler, from the image~%")
+  (if (not *optimizing-compiler*)
+      (progn (format t "skipped: EIGL_COMPILER is current~%") t)
+      (let* ((output (run-kernel kernel (list image "--noinform")
+                                 (program-octets "(in-package :eigenlisp-system)"
+                                                 "(format t \"~&differ: ~S~%\" (%self-compilation-differences))")))
+             (passed (search "differ: NIL" output)))
+        (format t "~:[failed: ~A~%~;passed~%~]" passed
+                (subseq output (or (search "differ:" output) 0)))
+        passed)))
+
 (defun %symbol-name-in-cl (name)
   "The name of NAME when it is a symbol of the package COMMON-LISP, or NIL."
   (and (symbolp name)
@@ -236,6 +258,11 @@ native code; with bytecode only, a form that turns native code off before
                   "(%compile-forms)" bootstrap compiler ":end-of-source"
                   "(%compile-forms)")
             (mapcar #'source-file (butlast *core-files*))
+            (if *optimizing-compiler*
+                ;; Core's functions are compiled again by the optimizing compiler.
+                (list "(multiple-value-bind (count failed) (%recompile-core)
+                          (format t \"~&Compiled again by the optimizing compiler: ~D~@[, not: ~S~]~%\" count failed))")
+                (list "(setq eigenlisp::*optimizing-compiler* nil)"))
             (if *native-code*
                 (list (native-table) (source-file (car (last *core-files*)))
                       ;; Core's own code is given native code before the image is saved.
@@ -290,6 +317,7 @@ RUN-REPL-TEST."
                              (source-file "test/core-tests.lisp"))
                    (run-repl-test kernel image)
                    (run-banner-test kernel image)
+                   (run-optimizing-self-compilation-test kernel image)
                    (run-documentation-test kernel image))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 

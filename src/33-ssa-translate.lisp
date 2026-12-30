@@ -24,6 +24,10 @@
 (defparameter *%ssa-values-type* '(values &rest t)
   "The type of a values token: all the values of a form.")
 
+(defparameter *%ssa-call-type* '(:multiple-value-call)
+  "The type of the value that MVC-OPEN defines: a MULTIPLE-VALUE-CALL being
+made, which its MVC-PUSHes and its MVC-CALL name. It is not a Lisp object.")
+
 (defstruct (%ssa-builder (:constructor %make-ssa-builder (record function)))
   "The state of the translation of the function record RECORD into the SSA
 function FUNCTION: the CURRENT block, or NIL when control does not reach the
@@ -134,9 +138,14 @@ predecessor, or a phi-function of the values in its predecessors."
                        (let ((phi (%ssa-new-phi builder block)))
                          (push (cons variable phi) (gethash block (%ssa-builder-incomplete builder)))
                          (%ssa-phi-result phi)))
-                      ((null predecessors)
-                       (error "The variable ~S has no value in the block ~S."
-                              (variable-name variable) (%ssa-block-label block)))
+                      ((and (null predecessors)
+                            (eq block (car (last (%ssa-builder-blocks builder)))))
+                       (error "The variable ~S has no value in the entry of ~S."
+                              (variable-name variable) (%ssa-function-name (%ssa-builder-function builder))))
+                      ;; A block that control cannot reach, such as a tag after a GO:
+                      ;; an empty phi-function stands for the value, and goes with the
+                      ;; block when the unreachable blocks are removed.
+                      ((null predecessors) (%ssa-phi-result (%ssa-new-phi builder block)))
                       ((null (cdr predecessors))
                        (%ssa-read-variable builder variable (first predecessors)))
                       (t (let ((phi (%ssa-new-phi builder block)))
@@ -279,11 +288,13 @@ position, all its values, which are returned after the entry ends."
 (defun %ssa-merge (builder join arrivals want)
   "Starts the block JOIN, at which control arrives from ARRIVALS, a list of
 (block . result) of what WANT wants, and returns the joined result: a
-phi-function of the results when they differ."
+phi-function of the results when they differ, and always for values tokens,
+which go from block to block on the stack only through a phi-function."
   (%ssa-start builder join)
   (cond ((null arrivals) (setf (%ssa-builder-current builder) nil) :dead)
         ((eq want :effect) nil)
-        ((every (lambda (arrival) (eq (cdr arrival) (cdr (first arrivals)))) arrivals)
+        ((and (every (lambda (arrival) (eq (cdr arrival) (cdr (first arrivals)))) arrivals)
+              (not (%ssa-token-p (cdr (first arrivals)))))
          (cdr (first arrivals)))
         (t (let ((phi (%ssa-new-phi builder join)))
              (setf (%ssa-phi-arguments phi) arrivals)
@@ -372,17 +383,13 @@ result: NIL for :EFFECT, a value for :VALUE, a value or values token for
            (unless (%ssa-dead-p tag)
              (let ((values (%ssa-translate builder (caddr node) :multiple)))
                (unless (%ssa-dead-p values)
-                 (%ssa-terminate builder (list 'throw tag values)))))
+                 ;; A single value is made a token, so that the count of values is one.
+                 (%ssa-terminate builder (list 'throw tag (%ssa-as-token builder values))))))
            :dead))
         ((:unwind-protect)
          (%ssa-translate-unwind-protect builder (cadr node) (caddr node) want))
         ((:multiple-value-call) (%ssa-translate-multiple-value-call builder node want))
-        ((:multiple-value-prog1)
-         (let ((first (%ssa-translate builder (cadr node) (if (eq want :effect) :effect (%ssa-inner-want want)))))
-           (if (%ssa-dead-p first)
-               :dead
-               (let ((rest (%ssa-translate builder (caddr node) :effect)))
-                 (if (%ssa-dead-p rest) :dead (%ssa-finish builder first want))))))
+        ((:multiple-value-prog1) (%ssa-translate-multiple-value-prog1 builder node want))
         ((:values) (%ssa-translate-values builder (cadr node) want))
         ((:progv) (%ssa-translate-progv builder node want))
         ((:the) (%ssa-translate builder (caddr node) want))
@@ -506,20 +513,34 @@ value the first, or NIL."
           (t (%ssa-finish builder (%ssa-emit builder 'values values :type *%ssa-values-type*) want)))))
 
 (defun %ssa-translate-multiple-value-call (builder node want)
-  "Translates a :MULTIPLE-VALUE-CALL: the callee, then a values token of each
-argument form."
+  "Translates a :MULTIPLE-VALUE-CALL: MVC-OPEN of the callee, which defines the
+call being made, then MVC-PUSH of the values token of each argument form, as
+soon as it is made, then MVC-CALL, which calls the callee with all the values
+pushed. MVC-PUSH and MVC-CALL name the call they belong to, which may be
+opened in another block."
   (let ((callee (%ssa-translate builder (cadr node) :value)))
     (if (%ssa-dead-p callee)
         :dead
-        (let ((tokens nil))
+        (let ((call (%ssa-emit builder 'mvc-open (list callee) :type *%ssa-call-type*)))
           (dolist (argument (caddr node))
             (let ((result (%ssa-translate builder argument :multiple)))
               (when (%ssa-dead-p result) (return-from %ssa-translate-multiple-value-call :dead))
-              (push (%ssa-as-token builder result) tokens)))
-          (%ssa-finish builder
-                       (%ssa-emit builder 'multiple-value-call (cons callee (nreverse tokens))
-                                  :type *%ssa-values-type*)
-                       want)))))
+              (%ssa-emit builder 'mvc-push (list call (%ssa-as-token builder result)) :result nil)))
+          (%ssa-finish builder (%ssa-emit builder 'mvc-call (list call) :type *%ssa-values-type*) want)))))
+
+(defun %ssa-translate-multiple-value-prog1 (builder node want)
+  "Translates a :MULTIPLE-VALUE-PROG1: the values of the first form are saved
+while the others run, unless only one value or none is wanted."
+  (let ((first (%ssa-translate builder (cadr node) (if (eq want :effect) :effect (%ssa-inner-want want)))))
+    (cond ((%ssa-dead-p first) :dead)
+          ((%ssa-token-p first)
+           (%ssa-emit builder 'save-values (list first) :result nil)
+           (if (%ssa-dead-p (%ssa-translate builder (caddr node) :effect))
+               :dead
+               (%ssa-finish builder (%ssa-emit builder 'restore-values nil :type *%ssa-values-type*) want)))
+          (t (if (%ssa-dead-p (%ssa-translate builder (caddr node) :effect))
+                 :dead
+                 (%ssa-finish builder first want))))))
 
 (defun %ssa-translate-progv (builder node want)
   "Translates a :PROGV, as the current compiler does, through %PROGV-BIND and
@@ -536,12 +557,19 @@ argument form."
           (push (list :progv) (%ssa-builder-dynamic builder))
           (let ((result (%ssa-translate builder (cadddr node) (if (eq want :effect) :effect :multiple))))
             (pop (%ssa-builder-dynamic builder))
-            (if (%ssa-dead-p result)
-                :dead
-                (progn (%ssa-emit builder 'call
-                                  (list '(:global) (%ssa-emit builder 'global-function '(%unbind)) count)
-                                  :type *%ssa-values-type*)
-                       (%ssa-finish builder result want))))))))
+            (cond ((%ssa-dead-p result) :dead)
+                  ((%ssa-token-p result)
+                   ;; The call of %UNBIND would overwrite the values.
+                   (%ssa-emit builder 'save-values (list result) :result nil)
+                   (%ssa-unbind-progv builder count)
+                   (%ssa-finish builder (%ssa-emit builder 'restore-values nil :type *%ssa-values-type*) want))
+                  (t (%ssa-unbind-progv builder count)
+                     (%ssa-finish builder result want))))))))
+
+(defun %ssa-unbind-progv (builder count)
+  "Emits the call of %UNBIND that undoes the COUNT bindings of a PROGV."
+  (%ssa-emit builder 'call (list '(:global) (%ssa-emit builder 'global-function '(%unbind)) count)
+             :type *%ssa-values-type*))
 
 ;;; Exits and frames
 
@@ -593,7 +621,8 @@ exited non-locally, or a jump to the join of its block."
         (let ((tag (%ssa-read-lexical builder (record-ref record 3))))
           (let ((values (%ssa-translate builder value :multiple)))
             (unless (%ssa-dead-p values)
-              (%ssa-terminate builder (list 'exit-to tag values)))))
+              ;; A single value is made a token, so that the count of values is one.
+              (%ssa-terminate builder (list 'exit-to tag (%ssa-as-token builder values))))))
         (destructuring-bind (record join want arrivals entries) target
           (declare (ignore record arrivals))
           (let ((result (%ssa-translate builder value want)))
@@ -698,42 +727,36 @@ at a join."
 
 (defun %ssa-translate-unwind-protect (builder protected cleanup want)
   "Translates an :UNWIND-PROTECT: a frame whose landing block is the cleanup,
-which the protected form also reaches when it ends normally, bringing its
-values; the cleanup ends with CONTINUE-UNWIND, which goes on with an unwinding
-in progress or continues after the form."
+which the protected form also reaches when it ends normally, its values saved;
+the cleanup ends with CONTINUE-UNWIND, which goes on with an unwinding in
+progress, or continues after the form, where the values are restored."
   (let* ((inner (if (eq want :effect) :effect :multiple))
-         (none (%ssa-emit builder 'constant '(nil)))
-         (start (%ssa-builder-current builder))
          (body-block (%ssa-new-sealed-block builder))
          (cleanup-block (%ssa-new-block builder))
          (after (%ssa-new-sealed-block builder))
-         (arrivals nil))
+         (normal nil))
     (%ssa-terminate builder (list 'cleanup-open (%ssa-block-label body-block) (%ssa-block-label cleanup-block))
                     body-block cleanup-block)
     (%ssa-start builder body-block)
     (push (list :unwind-protect) (%ssa-builder-dynamic builder))
     (let ((result (%ssa-translate builder protected inner)))
-      (unless (%ssa-dead-p result) (%ssa-emit builder 'cleanup-close nil :result nil))
       (pop (%ssa-builder-dynamic builder))
-      (let ((arrival (%ssa-arrive builder cleanup-block result inner)))
-        (when arrival (push arrival arrivals))))
+      (unless (%ssa-dead-p result)
+        (when (eq inner :multiple)
+          (%ssa-emit builder 'save-values (list (%ssa-as-token builder result)) :result nil))
+        (%ssa-emit builder 'cleanup-close nil :result nil)
+        (setq normal t)
+        (%ssa-jump builder cleanup-block)))
     (%ssa-seal builder cleanup-block)
-    (let ((values (if (and arrivals (not (eq inner :effect)))
-                      (let ((merged (%ssa-merge builder cleanup-block (cons (cons start none) arrivals) inner)))
-                        ;; The landing brings no values: the unwinding goes on after the cleanup.
-                        (setf (%ssa-value-type merged) *%ssa-values-type*)
-                        merged)
-                      (progn (%ssa-start builder cleanup-block) nil))))
-      (let ((done (%ssa-translate builder cleanup :effect)))
-        (if (%ssa-dead-p done)
-            :dead
-            (progn (%ssa-terminate builder (list 'continue-unwind (%ssa-block-label after)) after)
-                   (if arrivals
-                       (progn (%ssa-start builder after)
-                              (%ssa-finish builder (if (eq inner :effect) nil values) want))
-                       (progn (%ssa-start builder after)
-                              (%ssa-terminate builder (list 'unreachable))
-                              :dead))))))))
+    (%ssa-start builder cleanup-block)
+    (if (%ssa-dead-p (%ssa-translate builder cleanup :effect))
+        :dead
+        (progn (%ssa-terminate builder (list 'continue-unwind (%ssa-block-label after)) after)
+               (%ssa-start builder after)
+               (cond ((not normal) (%ssa-terminate builder (list 'unreachable)) :dead)
+                     ((eq inner :effect) (%ssa-finish builder nil want))
+                     (t (%ssa-finish builder (%ssa-emit builder 'restore-values nil :type *%ssa-values-type*)
+                                     want)))))))
 
 ;;; Functions
 
@@ -871,9 +894,12 @@ value, until none is left (Braun et al., sections 3.1 and 3.2)."
                (dolist (block (%ssa-function-blocks function))
                  (dolist (phi (%ssa-block-phis block))
                    (let* ((result (%ssa-phi-result phi))
-                          (others (remove-duplicates
-                                   (remove result (mapcar (lambda (argument) (resolve (cdr argument)))
-                                                          (%ssa-phi-arguments phi))))))
+                          ;; A phi-function of values tokens carries them on the stack.
+                          (others (if (%ssa-token-p result)
+                                      (list result result)
+                                      (remove-duplicates
+                                       (remove result (mapcar (lambda (argument) (resolve (cdr argument)))
+                                                              (%ssa-phi-arguments phi)))))))
                      (when (and (null (cdr others)) (not (gethash result replacements)) others)
                        (setf (gethash result replacements) (first others)
                              changed t))))))

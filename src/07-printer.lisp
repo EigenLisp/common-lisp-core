@@ -146,8 +146,30 @@
                (scaled-numerator (* numerator (if (> scale 0) (expt 10 scale) 1)))
                (scaled-denominator (* denominator (if (< scale 0) (expt 10 (- scale)) 1)))
                (digits (round scaled-numerator scaled-denominator)))
-          (when (eql (%decimal-to-double digits (- scale)) x)
+          (when (%reads-back-p digits scale significand exponent)
             (return (values digits (- scale)))))))))
+
+(defun %reads-back-p (digits scale significand exponent)
+  "Whether DIGITS times ten to the power of minus SCALE reads back as the
+positive double of SIGNIFICAND and EXPONENT: whether it lies within half a
+unit in the last place of the double, or on that bound when SIGNIFICAND is
+even, since reading rounds to the nearest double, ties to even. The bound
+below is half as far when the double is the least of its binade."
+  (let* ((denominator (if (>= exponent 0) 1 (ash 1 (- exponent))))
+         (numerator (if (>= exponent 0) (ash significand exponent) significand))
+         ;; Each quantity is multiplied by four times DENOMINATOR, so that the
+         ;; half units are integers.
+         (up (if (>= exponent 0) (ash 1 (+ exponent 1)) 2))
+         (down (if (and (= significand 4503599627370496) (> exponent -1074)) (ash up -1) up))
+         (power (expt 10 (abs scale)))
+         (value (* 4 denominator digits (if (< scale 0) power 1)))
+         (x (* 4 numerator (if (> scale 0) power 1)))
+         (up (* up (if (> scale 0) power 1)))
+         (down (* down (if (> scale 0) power 1)))
+         (even (evenp significand)))
+    (if (>= value x)
+        (if even (<= (- value x) up) (< (- value x) up))
+        (if even (<= (- x value) down) (< (- x value) down)))))
 
 ;;; The exponent marker of a printed float (CLHS 22.1.3.1.3): none in fixed
 ;;; notation, and E in scientific notation, when the format of the float is

@@ -1296,9 +1296,15 @@ referent was collected."
 BODY, and its identity when IDENTITY is true (CLHS, PRINT-UNREADABLE-OBJECT)."
   `(%print-unreadable ,object ,stream ,type ,identity ,(if body `(lambda () ,@body) nil)))
 (defun %print-unreadable (object stream type identity function)
+  "Writes OBJECT to STREAM as PRINT-UNREADABLE-OBJECT does: #<, its type when
+TYPE is true, the output of FUNCTION when there is one, its identity when
+IDENTITY is true, and >. Signals PRINT-NOT-READABLE when *PRINT-READABLY* is
+true."
   (when *print-readably* (error 'print-not-readable :object object))
   (let ((stream (%output-stream stream)))
     (write-string "#<" stream)
+    ;; A space separates the type from the output of the body, and none
+    ;; follows the type when there is no body (plan, decision 2.18, item 3).
     (when type (let ((*print-escape* t)) (prin1 (%class-name (class-of object)) stream)))
     (when (and type function) (write-char #\Space stream))
     (when function (funcall function))
@@ -1312,7 +1318,11 @@ BODY, and its identity when IDENTITY is true (CLHS, PRINT-UNREADABLE-OBJECT)."
 
 (defgeneric print-object (object stream))
 (defmethod print-object ((object t) stream)
-  (print-unreadable-object (object stream :type t :identity nil))
+  "Writes OBJECT, for which no more specific method is defined, as #<, the
+name of its class and its identity, and >, so that two objects of the same
+class are told apart; the standard leaves the form to the implementation
+(CLHS, PRINT-OBJECT)."
+  (print-unreadable-object (object stream :type t :identity t))
   object)
 
 

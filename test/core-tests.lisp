@@ -88,6 +88,22 @@
        (%decimal-digits (let ((r 1)) (dotimes (i 25 r) (setq r (* r (+ i 1)))))))
 (check 'bignum-cancel 0 (- (expt 2 100) (expt 2 100)))
 (check 'bignum-negative '(- -1) (list (if (minusp (- (expt 2 100))) '- '+) (signum (- (expt 3 50)))))
+;; Division by divisors of several digits, by Algorithm D, among them two
+;; dividends for which its estimate of a digit is one too large and the
+;; divisor is added back (step D6); the expected values are SBCL's.
+(check 'bignum-truncate
+       '((268435456 618970109282337115531640832)
+         (1000 618970109570566417673094120)
+         (10384593717069655257060991849398272 9987622502399)
+         (2717352160203933753533287757669343507873827624071
+          1711970739923356280)
+         (-1258993325854454805707036579204412483084534956590
+          -8933358845064304554322058499))
+       (list (multiple-value-list (truncate 166153524231915358307306853724323840 618970109570567492488658943))
+             (multiple-value-list (truncate 619589079680138058906332037120 618970109570567492488658943))
+             (multiple-value-list (truncate 1645504557321206042154969182557350504982735865633579863348609023 158456325028528675187087913017))
+             (multiple-value-list (truncate 6265787482177970379256224194341930332206694446810665274859598050801 2305843009213693951))
+             (multiple-value-list (truncate -11450477594321044359340126713545146077054004823284978858214566372120240027249 9094947017729282379150390625))))
 (check 'most-negative t (fixnump (- most-negative-fixnum 0)))
 (check 'most-negative-negate t (bignump (- most-negative-fixnum)))
 (check 'bignum-truncate 1000000000000000000 (truncate (expt 10 30) (expt 10 12)))
@@ -799,7 +815,15 @@
        (handler-case (eval '(defmethod ordinary-function-for-methods ((x t)) x)) (error () :error)))
 (defmethod print-object ((p point) stream) (format stream "#<POINT ~D ~D>" (point-x p) (point-y p)))
 (check 'print-object "#<POINT 100 0>" (prin1-to-string (make-instance 'point)))
-(check 'print-default t (let ((s (prin1-to-string (make-instance (progn (defclass plain () ()) 'plain))))) (string= s "#<PLAIN>")))
+(check 'print-default t (let ((s (prin1-to-string (make-instance (progn (defclass plain () ()) 'plain))))) (and (string= s "#<PLAIN {" :end1 (min 9 (length s))) (char= (char s (- (length s) 1)) #\>))))
+;; A space separates the type from the output of the body, none follows the
+;; type when there is no body, and one precedes the identity (plan, decision
+;; 2.18, item 3; ansi-test PRINT-UNREADABLE-OBJECT.2 is an expected failure).
+(check 'print-unreadable-spaces '("#<CONS>" "#<CONS X>" "#<CONS {")
+       (let ((object (list 1)))
+         (list (with-output-to-string (s) (print-unreadable-object (object s :type t)))
+               (with-output-to-string (s) (print-unreadable-object (object s :type t) (write-char #\X s)))
+               (subseq (with-output-to-string (s) (print-unreadable-object (object s :type t :identity t))) 0 8))))
 (check 'with-slots 3 (let ((p (make-instance 'point :x 1 :y 2))) (with-slots (y) p (setq y 3)) (point-y p)))
 (check 'next-method-p '(nil t) (progn (defgeneric nm (x)) (defmethod nm ((x t)) (next-method-p))
                                       (defmethod nm ((x integer)) (list (call-next-method) (next-method-p))) (nm 1)))
@@ -1516,6 +1540,19 @@
        (let ((x 5)) (eval (list 'let '((c 'c)) `(list 'a `(b ,(list c ,x)))))))
 (check 'macrolet-environment t
        (macrolet ((m (&environment e) (typep 0 'bit e))) (m)))
+;; The expander of a local macro is defined in the local macros and symbol
+;; macros around it, not in its local variables (CLHS, MACROLET; ansi-test,
+;; reader/readtable-case.lsp).
+(check 'macrolet-expander-environment '(2 4 :no-x 7)
+       (list (symbol-macrolet ((table '(:a 1 :b 2)))
+               (macrolet ((get-b () (getf table :b))) (get-b)))
+             (macrolet ((two () 2))
+               (macrolet ((four () (* (two) 2))) (four)))
+             (symbol-macrolet ((x :outer))
+               (let ((x :inner))
+                 (declare (ignorable x))
+                 (macrolet ((m () (if (boundp 'x) :global-x :no-x))) (m))))
+             (funcall (compile nil '(lambda () (symbol-macrolet ((k 7)) (macrolet ((m () k)) (m))))))))
 (check 'deftype-optional-star '(t t nil)
        (progn (deftype %test-range (&optional x) `(integer 0 ,x))
               (list (typep 9 '(%test-range)) (typep 3 '(%test-range 4)) (typep 5 '(%test-range 4)))))
@@ -2091,6 +2128,8 @@
        (handler-case (map '(or (vector bit) (vector t)) #'identity '(1 0 1)) (type-error () 'type-error)))
 (check 'format-e-exact-rounding "0.165981208606709e+120"
        (format nil "~,15,,0e" 1.659812086067095d119))
+(check 'format-e-carry "0.1e-97" (format nil "~,1,,0e" 9.717901137907437d-99))
+(check 'format-e-carry-k1 "1.0e+1" (format nil "~,1,,1e" 9.96d0))
 (check 'format-f-exact-rounding "2.67"
        (format nil "~,2f" 2.675d0))
 (defun test-read-special-x () (declare (special x)) x)
@@ -2223,7 +2262,9 @@
     (check (list 'ssa-translation form) nil (%ssa-check function))
     (check (list 'ssa-translation-round-trip form) (%ssa-print function) (%ssa-print (%ssa-read (%ssa-print function))))))
 (check 'ssa-loop-phis 2
-       (reduce #'+ (mapcar (lambda (block) (length (%ssa-block-phis block)))
+       (reduce #'+ (mapcar (lambda (block)
+                             (count-if-not (lambda (phi) (%ssa-token-p (%ssa-phi-result phi)))
+                                           (%ssa-block-phis block)))
                  (%ssa-function-blocks (test-ssa '(lambda (list) (let ((sum 0)) (dolist (x list sum) (setq sum (+ sum x))))))))))
 (check 'ssa-no-trivial-phi nil
        (some #'%ssa-block-phis (%ssa-function-blocks (test-ssa '(lambda (x) (if x (car x) (cdr x)) x)))))
@@ -2247,6 +2288,227 @@
                append (let ((terminator (%ssa-block-terminator block)))
                         (and (eq (car terminator) 'tail-call) (list (second terminator)))))))
 (check 'ssa-nested-function 1 (length (%ssa-function-nested (test-ssa '(lambda (n) (lambda () n))))))
+;;; Bytecode from the SSA form (compiler-ir-v0, section 4): each lambda gives
+;;; the values that the current compiler's code gives.
+(check 'compile-by-optimizing-compiler t
+       (let ((f (let ((eigl:*optimizing-compiler* t)) (compile nil '(lambda (x) (values x 1))))))
+         (%same-code-p (%object-ref f 0) (%object-ref (%ssa-compile-lambda '(lambda (x) (values x 1))) 0))))
+(check 'compile-by-compiler-of-boot t
+       (let ((f (let ((eigl:*optimizing-compiler* nil)) (compile nil '(lambda (x) (values x 1))))))
+         (%same-code-p (%object-ref f 0)
+                       (compile-function-record
+                        (cadr (convert-lambda '(lambda (x) (values x 1)) (null-environment) nil))))))
+(defvar *test-ssa-special* 1)
+(defun test-ssa-same (form &rest arguments)
+  "Checks that FORM compiled by the optimizing compiler returns the values it
+returns compiled by the current compiler, for ARGUMENTS."
+  (check (list 'ssa-bytecode form)
+         (multiple-value-list (apply (let ((eigl:*optimizing-compiler* nil)) (compile nil form)) arguments))
+         (multiple-value-list (apply (%ssa-compile-lambda form) arguments))))
+(test-ssa-same '(lambda (x) x) 5)
+(test-ssa-same '(lambda () (values)))
+(test-ssa-same '(lambda (n) (if (< n 2) n (* n 2))) 7)
+(test-ssa-same '(lambda (list) (let ((sum 0)) (dolist (x list sum) (setq sum (+ sum x))))) '(1 2 3 4))
+(test-ssa-same '(lambda (a b) (floor a b)) 7 2)
+(test-ssa-same '(lambda (x &optional (y 2 y-p) &rest r &key (z 3 z-p) &allow-other-keys &aux (w (list x y)))
+                 (list x y y-p r z z-p w))
+               1 5 :z 9 :q 0)
+(test-ssa-same '(lambda (x &optional (y x)) (list x y)) 1)
+(test-ssa-same '(lambda (f) (catch 'done (funcall f) :normal)) (lambda () (throw 'done (values 1 2))))
+(test-ssa-same '(lambda (n) (let ((g (lambda () (incf n)))) (funcall g) (funcall g) n)) 10)
+(test-ssa-same '(lambda (a b) (multiple-value-call #'list (values a b) (floor a b) (values))) 7 2)
+(test-ssa-same '(lambda (a) (multiple-value-prog1 (values a 2) (list a))) 1)
+(test-ssa-same '(lambda (x) (let ((log nil))
+                              (list (block b (unwind-protect (if x (return-from b :early) :late) (push :cleanup log)))
+                                    log)))
+               t)
+(test-ssa-same '(lambda (f) (let ((log nil))
+                              (list (catch 'c (unwind-protect (funcall f) (push :cleanup log))) log)))
+               (lambda () (throw 'c (values 3 4))))
+(test-ssa-same '(lambda (n) (let ((i 0)) (tagbody top (when (< i n) (incf i) (go top))) i)) 5)
+(test-ssa-same '(lambda (n) (let ((i 0)) (tagbody top (incf i) (when (< i n) (funcall (lambda () (go top))))) i)) 4)
+(test-ssa-same '(lambda (n) (labels ((ev (k) (if (= k 0) t (od (- k 1)))) (od (k) (if (= k 0) nil (ev (- k 1))))) (ev n))) 11)
+(test-ssa-same '(lambda (x) (block b (mapc (lambda (y) (when (eq y x) (return-from b (values y :found)))) '(1 2 3)) :none)) 2)
+(test-ssa-same '(lambda (v) (list (let ((*test-ssa-special* v)) (symbol-value '*test-ssa-special*)) *test-ssa-special*)) 9)
+(test-ssa-same '(lambda (*test-ssa-special*) (declare (special *test-ssa-special*)) (symbol-value '*test-ssa-special*)) 4)
+(test-ssa-same '(lambda (s v) (progv s v (list (symbol-value (car s)) (boundp (cadr s))))) '(*test-ssa-special* test-ssa-unbound) '(7))
+(test-ssa-same '(lambda (x) (let ((y 0)) (catch 'c (setq y 1) (throw 'c nil)) y)) 0)
+(test-ssa-same '(lambda (a b) (values (if a (values 1 2) (values 3 4)) b)) nil 5)
+(test-ssa-same '(lambda (a) (if a (values 1 2) (floor 7 2))) nil)
+(test-ssa-same '(lambda (x y) (rotatef x y) (list x y)) 1 2)
+(test-ssa-same '(lambda (n) (loop for i from 0 below n collect (* i i))) 5)
+(test-ssa-same '(lambda (h) (setf (gethash :k h) 3) (multiple-value-list (gethash :k h))) (make-hash-table))
+(test-ssa-same '(lambda (x) (handler-case (car x) (type-error () :bad))) 5)
+(test-ssa-same '(lambda (n) (let ((fs nil)) (dotimes (i n) (push (lambda () i) fs)) (mapcar #'funcall fs))) 3)
+(test-ssa-same '(lambda (x) (case x ((1 2) :low) (3 :three) (t :other))) 3)
+(test-ssa-same '(lambda (s) (with-output-to-string (o) (write-string s o) (write-char #\! o))) "hi")
+;; Bugs that ansi-test found on PR #31, reduced with a throw-away harness:
+;; a variable read at a tag that control cannot reach,
+(test-ssa-same '(lambda (a) (let ((r 0)) (tagbody (setq r a) (go t2) t1 (setq r (+ r a)) t2 (setq r (+ r 1))) r)) 5)
+;; a value kept on the stack across saved values (MULTIPLE-VALUE-PROG1.6, .7),
+(test-ssa-same '(lambda () (let ((x 0) (y 0))
+                             (multiple-value-call #'list (multiple-value-prog1 (values x y) (incf x) (incf y 2)) x y))))
+(test-ssa-same '(lambda () (let ((x 0) (y 0))
+                             (multiple-value-call #'list (multiple-value-prog1 (values (incf x) y) (incf x x) (incf y 10)) x y))))
+;; one value of a non-local exit, with other values in the values area (MISC.165, .171, .295),
+(test-ssa-same '(lambda (c) (block b3 (flet ((f (x &optional y) (return-from b3))) (multiple-value-call #'f (values 121 c))))) -5)
+(test-ssa-same '(lambda () (catch 'k (throw 'k (prog1 (floor 7 2))))))
+;; and two MULTIPLE-VALUE-CALLs, each opened and called in different blocks.
+(test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) t 7)
+(test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) nil 7)
+;; A function read by FUNCTION before its name is redefined stays the function
+;; that was read, which a rematerialization of GLOBAL-FUNCTION in the bytecode
+;; back end broke.
+(defun test-ssa-target (x)
+  "The function that the test of redefinition reads before redefining it."
+  (+ x 1))
+(defun test-ssa-other (x)
+  "The function that the test of redefinition puts in its place."
+  (- x 1))
+(test-ssa-same '(lambda (n)
+                  (let ((f #'test-ssa-target))
+                    (setf (symbol-function 'test-ssa-target) #'test-ssa-other)
+                    (unwind-protect (list (funcall f n) (test-ssa-target n) (funcall f n))
+                      (setf (symbol-function 'test-ssa-target) f))))
+               5)
+;; The propagation of constants leaves no CONSTANT instruction, and keeps the
+;; identity of a literal object; turned off, it leaves them.
+(defun test-ssa-constants (function)
+  "The number of CONSTANT instructions in the SSA function FUNCTION and the
+functions nested in it."
+  (+ (loop for block in (%ssa-function-blocks function)
+           sum (count 'constant (%ssa-block-instructions block) :key #'%ssa-instruction-operator))
+     (reduce #'+ (mapcar #'test-ssa-constants (%ssa-function-nested function)))))
+(check 'ssa-propagate-constants '(0 t)
+       (list (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda
+                                                 '(lambda (x) (list 1 x (lambda () (+ x 2)))))))
+             (plusp (let ((*%ssa-propagate-constants* nil))
+                      (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (list 1 x))))))))))
+(test-ssa-same '(lambda () (let ((x '(1 2))) (list (eq x x) (eq x (car (list x)))))))
+;; A constant that precedes a value kept on the stack in an operand list is
+;; pushed ahead, where that value's evaluation starts, so that the value stays
+;; on the stack after the propagation of constants; ansi-test's
+;; arrays/adjust-array.lsp, a large quasiquoted list, did not compile in its
+;; time limit without this.
+(check 'ssa-prepush '(t 1)
+       (let ((function (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (cons 'a (car x)))))))
+         (%ssa-split-critical-edges function)
+         (multiple-value-bind (stacked prepushes) (%ssa-schedule-stack function (%ssa-count-uses function))
+           (let ((car-value (loop for block in (%ssa-function-blocks function)
+                                  thereis (loop for instruction in (%ssa-block-instructions block)
+                                                when (eq (%ssa-instruction-operator instruction) 'car)
+                                                  return (%ssa-instruction-result instruction)))))
+             (list (and (gethash car-value stacked) t) (hash-table-count prepushes))))))
+(test-ssa-same '(lambda (x y) (list 'a (car x) "b" (cdr x) 3 (cons y 'c) (list 'd (car y) 'e))) '(1 . 2) '(3 . 4))
+;;; A seeded random differential test (design-specification, plan, phase 3,
+;;; compiler optimizations, section 2, item 4): integer lambdas over the forms
+;;; that the translation handles, after ansi-test's random-int-form. Wherever
+;;; the compiler of the boot's code returns, the optimizing compiler's code
+;;; must return the same values. The generator is a linear congruential one of
+;;; its own, so that the forms do not depend on RANDOM.
+(defvar *test-lcg* 0)
+(defun test-lcg-below (n)
+  "The next number below N from the generator of the test."
+  (setq *test-lcg* (mod (+ (* *test-lcg* 6364136223846793005) 1442695040888963407) (expt 2 64)))
+  (mod (ash *test-lcg* -33) n))
+(defvar *test-names* 0)
+(defun test-fresh (prefix)
+  "A new symbol named PREFIX and a number."
+  (intern (format nil "~A~D" prefix (incf *test-names*)) :eigenlisp-system))
+(defun test-random-form (depth variables blocks tags catches)
+  "An integer form of DEPTH over VARIABLES, which may exit to BLOCKS, to the
+TAGS of the enclosing tagbody, forward only, and to CATCHES."
+  (flet ((sub (&optional (vars variables) (blks blocks) (tgs tags) (cts catches))
+           (test-random-form (1- depth) vars blks tgs cts))
+         (pick (list) (nth (test-lcg-below (length list)) list)))
+    (if (or (<= depth 0) (< (test-lcg-below 10) 2))
+        (if (and variables (< (test-lcg-below 3) 2)) (pick variables) (- (test-lcg-below 41) 20))
+        (case (test-lcg-below 26)
+          (0 `(+ ,(sub) ,(sub)))
+          (1 `(- ,(sub) ,(sub)))
+          (2 `(if (< ,(sub) ,(sub)) ,(sub) ,(sub)))
+          (3 (let ((v (test-fresh "V"))) `(let ((,v ,(sub))) ,(sub (cons v variables)))))
+          (4 (let ((v (test-fresh "V")) (w (test-fresh "W")))
+               `(let* ((,v ,(sub)) (,w ,(sub (cons v variables)))) ,(sub (list* v w variables)))))
+          (5 (if variables `(setq ,(pick variables) ,(sub)) `(min ,(sub) ,(sub))))
+          (6 (let ((b (test-fresh "B"))) `(block ,b ,(sub variables (cons b blocks)))))
+          (7 (if blocks `(return-from ,(pick blocks) ,(sub)) `(max ,(sub) ,(sub))))
+          (8 (let ((r (test-fresh "R")) (t1 (test-fresh "T")) (t2 (test-fresh "T")))
+               `(let ((,r 0))
+                  (tagbody (setq ,r ,(sub (cons r variables) blocks (list t2)))
+                           (go ,t2)
+                           ,t1 (setq ,r ,(sub (cons r variables)))
+                           ,t2 (setq ,r (+ ,r ,(sub (cons r variables)))))
+                  ,r)))
+          (9 (if tags `(progn (go ,(pick tags)) ,(sub)) `(logand ,(sub) ,(sub))))
+          (10 (let ((k (test-fresh "K"))) `(catch ',k ,(sub variables blocks tags (cons k catches)))))
+          (11 (if catches `(throw ',(pick catches) ,(sub)) `(logior ,(sub) ,(sub))))
+          (12 (if variables
+                  (let ((v (pick variables))) `(unwind-protect ,(sub) (setq ,v ,(sub))))
+                  `(unwind-protect ,(sub) ,(sub))))
+          (13 `(multiple-value-call #'+ (multiple-value-prog1 (values ,(sub) ,(sub)) ,(sub)) ,(sub)))
+          (14 `(multiple-value-call #'+ (values ,(sub) ,(sub)) ,(sub)))
+          (15 (let ((f (test-fresh "F")) (x (test-fresh "X")) (y (test-fresh "Y")))
+                `(flet ((,f (,x &optional (,y ,(sub))) ,(sub (list* x y variables) nil nil nil)))
+                   (+ (,f ,(sub)) (,f ,(sub) ,(sub))))))
+          (16 (let ((f (test-fresh "F")) (x (test-fresh "X")))
+                `(labels ((,f (,x) (if (< ,x 1) ,(sub (cons x variables) nil nil nil) (,f (- ,x 1)))))
+                   (,f (mod ,(sub) 4)))))
+          (17 (if variables
+                  (let ((v (pick variables)) (g (test-fresh "G")))
+                    `(flet ((,g () (setq ,v (+ ,v ,(sub))) ,v)) (+ (,g) ,v)))
+                  `(* ,(sub) 2)))
+          (18 (let ((f (test-fresh "F")))
+                `(let ((,f #'test-ssa-target))
+                   (setf (symbol-function 'test-ssa-target) #'test-ssa-other)
+                   (unwind-protect (+ (funcall ,f ,(sub)) (test-ssa-target ,(sub)))
+                     (setf (symbol-function 'test-ssa-target) ,f)))))
+          ;; A closure over the variables, called through FUNCALL.
+          (19 (let ((f (test-fresh "F")) (z (test-fresh "Z")))
+                `(let ((,f (lambda (,z) (+ ,z ,(sub)))))
+                   (+ (funcall ,f ,(sub)) (funcall ,f ,(sub))))))
+          ;; A special variable, bound here and read by a global function.
+          (20 `(let ((*test-random-special* ,(sub)))
+                 (+ *test-random-special* (test-random-special-value) ,(sub))))
+          ;; A local function captured by FUNCTION and called both ways.
+          (21 (let ((g (test-fresh "G")) (x (test-fresh "X")) (h (test-fresh "H")))
+                `(flet ((,g (,x) (- ,x ,(sub (cons x variables) nil nil nil))))
+                   (let ((,h #',g)) (+ (funcall ,h ,(sub)) (,g ,(sub)))))))
+          ;; Lists and strings in between.
+          (22 `(+ (length (list ,(sub) 'a "s" ,(sub))) (car (last (list ,(sub) ,(sub))))))
+          (23 `(+ (length (format nil "~D" ,(sub))) (length (string-upcase (format nil "x~Ay" ,(sub))))))
+          ;; Multiple values, none among them.
+          (24 `(multiple-value-call #'+ (values) ,(sub) (values ,(sub) ,(sub))))
+          (25 (let ((q (test-fresh "Q")) (r (test-fresh "R")) (v (test-fresh "V")))
+                `(multiple-value-bind (,q ,r) (floor ,(sub) (let ((,v ,(sub))) (if (= ,v 0) 1 ,v)))
+                   (+ ,q ,r))))
+          (t (let ((v (test-fresh "V")))
+               `(nth-value 1 (floor ,(sub) (let ((,v ,(sub))) (if (= ,v 0) 1 ,v))))))))))
+(defvar *test-random-special* 0
+  "The special variable that the random forms bind.")
+(defun test-random-special-value ()
+  "The value of *TEST-RANDOM-SPECIAL*, read by a global function."
+  *test-random-special*)
+(defun test-ssa-agree (form arguments)
+  "Checks that FORM returns the same values compiled by both compilers, when
+the compiler of the boot's code returns at all."
+  (flet ((run (optimizing)
+           (handler-case (multiple-value-list
+                          (apply (let ((eigl:*optimizing-compiler* optimizing)) (compile nil form)) arguments))
+             (error (c) (list :error (type-of c))))))
+    (let ((current (run nil)))
+      (unless (eq (car current) :error)
+        (check (list 'ssa-random form arguments) current (run t))))))
+(setq *test-lcg* 20261230)
+(dotimes (i 100)
+  (let ((*test-names* 0))
+    ;; A quarter of the forms return two values, a list with a string among them.
+    (test-ssa-agree (if (= (test-lcg-below 4) 0)
+                        `(lambda (a b c)
+                           (values ,(test-random-form 4 '(a b c) nil nil nil)
+                                   (list ,(test-random-form 3 '(a b c) nil nil nil) "s")))
+                        `(lambda (a b c) ,(test-random-form 5 '(a b c) nil nil nil)))
+                    (list (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10)))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

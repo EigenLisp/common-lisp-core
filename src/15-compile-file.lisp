@@ -73,7 +73,7 @@ same."
 
 (defun %compile-to-code (form)
   "A code object of a function of no arguments that evaluates FORM."
-  (compile-function-record (cadr (convert-lambda (list 'lambda nil form) (null-environment) nil))))
+  (%compile-record (cadr (convert-lambda (list 'lambda nil form) (null-environment) nil))))
 
 (defun %code-p (object) (eql (%widetag-of object) 79))
 (defun %code-constants (code) (%object-ref code 0))

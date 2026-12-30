@@ -11,8 +11,11 @@
 ;;;; reports its start: a kernel that reports no progress within the limit is
 ;;;; stopped. When a kernel stops during a test, by the limit or otherwise, that
 ;;;; test is recorded as having stopped the kernel, and the chapter is run again
-;;;; from the test after it. The results are written to RESULTS-DIRECTORY as
-;;;; summary.txt and one file of failing tests for each chapter.
+;;;; from the test after it. A test listed in expected-failures.sexp that fails
+;;;; is counted as expected, apart from the other failures. The results are
+;;;; written to RESULTS-DIRECTORY as summary.txt, one file of the tests that did
+;;;; not pass for each chapter, and expected.txt, the outcome of each listed
+;;;; test that was run: expected, or passed.
 ;;;;
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
@@ -129,11 +132,42 @@ such as the directory scratch/ that the chapter files makes, stays for the next.
     (dolist (file (uiop:directory-files (merge-pathnames "sandbox/" (uiop:ensure-directory-pathname root))))
       (uiop:copy-file file (merge-pathnames (file-namestring file) sandbox)))))
 
+(defun read-expected-failures (path)
+  "The names of the tests listed in the file PATH, in the format of ansi-test's
+expected-failures/: unqualified symbols, read without evaluation. Signals an
+error for a keyword, which there names a note to disable, since the runner
+disables no note."
+  (with-open-file (stream path)
+    (let ((*package* (or (find-package "ANSI-EXPECTED") (make-package "ANSI-EXPECTED" :use nil)))
+          (*read-eval* nil)
+          (names nil))
+      (loop for name = (read stream nil stream)
+            until (eq name stream)
+            do (when (or (not (symbolp name)) (keywordp name))
+                 (error "~A lists ~S, which is not a test name; notes are not disabled." path name))
+               (push (symbol-name name) names))
+      (nreverse names))))
+
+(defparameter *expected-failures*
+  (read-expected-failures (merge-pathnames "expected-failures.sexp" *here*))
+  "The names of the tests whose failure is expected.")
+
+(defun make-scratch-of-files (chapter)
+  "Makes the directory scratch/ in sandbox/ of the scratch directory, which
+the chapter files makes and the streams chapter uses, before a chapter that
+comes after files in the order of the suite. In a run of the whole suite the
+files chapter has made it by then; on GitHub Actions each chapter runs in a
+job of its own, without the chapters before it."
+  (when (< (position "files" *chapters* :test #'string=)
+           (or (position chapter *chapters* :test #'string=) 0))
+    (ensure-directories-exist (merge-pathnames "sandbox/scratch/" *scratch-directory*))))
+
 (defun run-chapter (root chapter)
   "Runs the tests of CHAPTER; returns an alist from test names to :PASS, :FAIL
 or :STOPPED and, for a failure, its reason; the number of tests; and the load
 failures."
   (refresh-scratch root)
+  (make-scratch-of-files chapter)
   (let ((results nil) (total nil) (load-failures nil) (skipped-files nil)
         (reasons (make-hash-table :test #'equal)))
     (dotimes (attempt *attempts*)
@@ -186,6 +220,7 @@ failures."
     (let ((root (namestring (uiop:ensure-directory-pathname (truename root))))
           (results (uiop:ensure-directory-pathname results)))
       (ensure-directories-exist results)
+      (uiop:delete-file-if-exists (merge-pathnames "expected.txt" results))
       ;; The banner of the kernel under test, which runs every test.
       (format t "~&The Lisp under test, ~A ~A:~%" *kernel* *core-image*)
       (dolist (line (run-kernel *core-image* ""))
@@ -197,28 +232,42 @@ failures."
       (build-suite root results)
       (refresh-scratch root t)
       (with-open-file (summary (merge-pathnames "summary.txt" results) :direction :output :if-exists :supersede)
-        (format summary "~&~24A ~7@A ~7@A ~7@A ~7@A ~7@A ~7@A~%"
-                "chapter" "tests" "passed" "failed" "stopped" "not-run" "unloaded")
-        (let ((sums (list 0 0 0 0 0 0)))
+        (format summary "~&~24A ~7@A ~7@A ~7@A ~8@A ~7@A ~7@A ~8@A~%"
+                "chapter" "tests" "passed" "failed" "expected" "stopped" "not-run" "unloaded")
+        (let ((sums (list 0 0 0 0 0 0 0)))
           (dolist (chapter (or chapters *chapters*))
             (format t "~&Chapter ~A~%" chapter)
             (multiple-value-bind (outcomes total load-failures) (run-chapter root chapter)
-              (let* ((passed (count :pass outcomes :key #'second))
+              (let* ((outcomes (mapcar (lambda (outcome)
+                                         (if (and (eq (second outcome) :fail)
+                                                  (member (first outcome) *expected-failures* :test #'string=))
+                                             (list* (first outcome) :expected (cddr outcome))
+                                             outcome))
+                                       outcomes))
+                     (passed (count :pass outcomes :key #'second))
                      (failed (count :fail outcomes :key #'second))
+                     (expected (count :expected outcomes :key #'second))
                      (stopped (count :stopped outcomes :key #'second))
-                     (not-run (max 0 (- total passed failed stopped)))
-                     (row (list total passed failed stopped not-run (length load-failures))))
+                     (not-run (max 0 (- total passed failed expected stopped)))
+                     (row (list total passed failed expected stopped not-run (length load-failures))))
                 (setq sums (mapcar #'+ sums row))
-                (format summary "~&~24A~{ ~7D~}~%" chapter row)
+                (format summary "~&~24A ~{~7D ~7D ~7D ~8D ~7D ~7D ~8D~}~%" chapter row)
                 (finish-output summary)
-                (format t "~&  ~{~A tests, ~A passed, ~A failed, ~A stopped, ~A not run, ~A forms not loaded~}~%" row)
+                (format t "~&  ~{~A tests, ~A passed, ~A failed, ~A expected, ~A stopped, ~A not run, ~A forms not loaded~}~%" row)
+                ;; The outcome of each listed test that was run.
+                (with-open-file (out (merge-pathnames "expected.txt" results)
+                                     :direction :output :if-exists :append :if-does-not-exist :create)
+                  (dolist (outcome outcomes)
+                    (when (member (first outcome) *expected-failures* :test #'string=)
+                      (format out "~A ~(~A~)~@[ ~A~]~%" (first outcome)
+                              (if (eq (second outcome) :pass) :passed (second outcome)) (third outcome)))))
                 (with-open-file (out (merge-pathnames (format nil "~A.txt" chapter) results)
                                      :direction :output :if-exists :supersede)
                   (dolist (outcome outcomes)
-                    (unless (eq (second outcome) :pass)
+                    (unless (member (second outcome) '(:pass :expected))
                       (format out "~A ~(~A~)~@[ ~A~]~%" (first outcome) (second outcome) (third outcome))))
                   (dolist (failure load-failures)
                     (format out "not-loaded ~A~%" failure))))))
-          (format summary "~&~24A~{ ~7D~}~%" "total" sums))))))
+          (format summary "~&~24A ~{~7D ~7D ~7D ~8D ~7D ~7D ~8D~}~%" "total" sums))))))
 
 (main (uiop:command-line-arguments))

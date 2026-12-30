@@ -129,11 +129,22 @@ such as the directory scratch/ that the chapter files makes, stays for the next.
     (dolist (file (uiop:directory-files (merge-pathnames "sandbox/" (uiop:ensure-directory-pathname root))))
       (uiop:copy-file file (merge-pathnames (file-namestring file) sandbox)))))
 
+(defun make-scratch-of-files (chapter)
+  "Makes the directory scratch/ in sandbox/ of the scratch directory, which
+the chapter files makes and the streams chapter uses, before a chapter that
+comes after files in the order of the suite. In a run of the whole suite the
+files chapter has made it by then; on GitHub Actions each chapter runs in a
+job of its own, without the chapters before it."
+  (when (< (position "files" *chapters* :test #'string=)
+           (or (position chapter *chapters* :test #'string=) 0))
+    (ensure-directories-exist (merge-pathnames "sandbox/scratch/" *scratch-directory*))))
+
 (defun run-chapter (root chapter)
   "Runs the tests of CHAPTER; returns an alist from test names to :PASS, :FAIL
 or :STOPPED and, for a failure, its reason; the number of tests; and the load
 failures."
   (refresh-scratch root)
+  (make-scratch-of-files chapter)
   (let ((results nil) (total nil) (load-failures nil) (skipped-files nil)
         (reasons (make-hash-table :test #'equal)))
     (dotimes (attempt *attempts*)

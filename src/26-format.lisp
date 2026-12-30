@@ -451,7 +451,11 @@ the default, and the digits of its exponent."
              (rounded-digits digits) (exponent 0))
         ;; Round to SIGNIFICANT digits, which may carry into one more.
         (multiple-value-bind (r p) (%round-digits digits 0 (max significant 0) (abs x) point)
-          (setq rounded-digits r)
+          ;; A carry, as 0.97 to 1.0, makes one digit more, a trailing zero: the
+          ;; point has moved, so the exponent counts it, and the digit goes.
+          (setq rounded-digits (if (and (plusp significant) (> (length r) significant))
+                                   (subseq r 0 significant)
+                                   r))
           (setq exponent (- (+ point p) k)))
         (when (zerop x) (setq exponent 0))
         (let* ((padded (concatenate 'string rounded-digits

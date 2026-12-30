@@ -2091,6 +2091,8 @@
        (handler-case (map '(or (vector bit) (vector t)) #'identity '(1 0 1)) (type-error () 'type-error)))
 (check 'format-e-exact-rounding "0.165981208606709e+120"
        (format nil "~,15,,0e" 1.659812086067095d119))
+(check 'format-e-carry "0.1e-97" (format nil "~,1,,0e" 9.717901137907437d-99))
+(check 'format-e-carry-k1 "1.0e+1" (format nil "~,1,,1e" 9.96d0))
 (check 'format-f-exact-rounding "2.67"
        (format nil "~,2f" 2.675d0))
 (defun test-read-special-x () (declare (special x)) x)

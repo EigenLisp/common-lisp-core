@@ -24,6 +24,10 @@
 (defparameter *%ssa-values-type* '(values &rest t)
   "The type of a values token: all the values of a form.")
 
+(defparameter *%ssa-call-type* '(:multiple-value-call)
+  "The type of the value that MVC-OPEN defines: a MULTIPLE-VALUE-CALL being
+made, which its MVC-PUSHes and its MVC-CALL name. It is not a Lisp object.")
+
 (defstruct (%ssa-builder (:constructor %make-ssa-builder (record function)))
   "The state of the translation of the function record RECORD into the SSA
 function FUNCTION: the CURRENT block, or NIL when control does not reach the
@@ -134,9 +138,14 @@ predecessor, or a phi-function of the values in its predecessors."
                        (let ((phi (%ssa-new-phi builder block)))
                          (push (cons variable phi) (gethash block (%ssa-builder-incomplete builder)))
                          (%ssa-phi-result phi)))
-                      ((null predecessors)
-                       (error "The variable ~S has no value in the block ~S."
-                              (variable-name variable) (%ssa-block-label block)))
+                      ((and (null predecessors)
+                            (eq block (car (last (%ssa-builder-blocks builder)))))
+                       (error "The variable ~S has no value in the entry of ~S."
+                              (variable-name variable) (%ssa-function-name (%ssa-builder-function builder))))
+                      ;; A block that control cannot reach, such as a tag after a GO:
+                      ;; an empty phi-function stands for the value, and goes with the
+                      ;; block when the unreachable blocks are removed.
+                      ((null predecessors) (%ssa-phi-result (%ssa-new-phi builder block)))
                       ((null (cdr predecessors))
                        (%ssa-read-variable builder variable (first predecessors)))
                       (t (let ((phi (%ssa-new-phi builder block)))
@@ -374,7 +383,8 @@ result: NIL for :EFFECT, a value for :VALUE, a value or values token for
            (unless (%ssa-dead-p tag)
              (let ((values (%ssa-translate builder (caddr node) :multiple)))
                (unless (%ssa-dead-p values)
-                 (%ssa-terminate builder (list 'throw tag values)))))
+                 ;; A single value is made a token, so that the count of values is one.
+                 (%ssa-terminate builder (list 'throw tag (%ssa-as-token builder values))))))
            :dead))
         ((:unwind-protect)
          (%ssa-translate-unwind-protect builder (cadr node) (caddr node) want))
@@ -503,19 +513,20 @@ value the first, or NIL."
           (t (%ssa-finish builder (%ssa-emit builder 'values values :type *%ssa-values-type*) want)))))
 
 (defun %ssa-translate-multiple-value-call (builder node want)
-  "Translates a :MULTIPLE-VALUE-CALL: MVC-OPEN of the callee, then MVC-PUSH of
-the values token of each argument form, as soon as it is made, then MVC-CALL,
-which calls the callee with all the values pushed."
+  "Translates a :MULTIPLE-VALUE-CALL: MVC-OPEN of the callee, which defines the
+call being made, then MVC-PUSH of the values token of each argument form, as
+soon as it is made, then MVC-CALL, which calls the callee with all the values
+pushed. MVC-PUSH and MVC-CALL name the call they belong to, which may be
+opened in another block."
   (let ((callee (%ssa-translate builder (cadr node) :value)))
     (if (%ssa-dead-p callee)
         :dead
-        (progn
-          (%ssa-emit builder 'mvc-open (list callee) :result nil)
+        (let ((call (%ssa-emit builder 'mvc-open (list callee) :type *%ssa-call-type*)))
           (dolist (argument (caddr node))
             (let ((result (%ssa-translate builder argument :multiple)))
               (when (%ssa-dead-p result) (return-from %ssa-translate-multiple-value-call :dead))
-              (%ssa-emit builder 'mvc-push (list (%ssa-as-token builder result)) :result nil)))
-          (%ssa-finish builder (%ssa-emit builder 'mvc-call nil :type *%ssa-values-type*) want)))))
+              (%ssa-emit builder 'mvc-push (list call (%ssa-as-token builder result)) :result nil)))
+          (%ssa-finish builder (%ssa-emit builder 'mvc-call (list call) :type *%ssa-values-type*) want)))))
 
 (defun %ssa-translate-multiple-value-prog1 (builder node want)
   "Translates a :MULTIPLE-VALUE-PROG1: the values of the first form are saved
@@ -610,7 +621,8 @@ exited non-locally, or a jump to the join of its block."
         (let ((tag (%ssa-read-lexical builder (record-ref record 3))))
           (let ((values (%ssa-translate builder value :multiple)))
             (unless (%ssa-dead-p values)
-              (%ssa-terminate builder (list 'exit-to tag values)))))
+              ;; A single value is made a token, so that the count of values is one.
+              (%ssa-terminate builder (list 'exit-to tag (%ssa-as-token builder values))))))
         (destructuring-bind (record join want arrivals entries) target
           (declare (ignore record arrivals))
           (let ((result (%ssa-translate builder value want)))

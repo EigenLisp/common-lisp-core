@@ -2303,6 +2303,20 @@ returns compiled by the current compiler, for ARGUMENTS."
 (test-ssa-same '(lambda (n) (let ((fs nil)) (dotimes (i n) (push (lambda () i) fs)) (mapcar #'funcall fs))) 3)
 (test-ssa-same '(lambda (x) (case x ((1 2) :low) (3 :three) (t :other))) 3)
 (test-ssa-same '(lambda (s) (with-output-to-string (o) (write-string s o) (write-char #\! o))) "hi")
+;; Bugs that ansi-test found on PR #31, reduced with a throw-away harness:
+;; a variable read at a tag that control cannot reach,
+(test-ssa-same '(lambda (a) (let ((r 0)) (tagbody (setq r a) (go t2) t1 (setq r (+ r a)) t2 (setq r (+ r 1))) r)) 5)
+;; a value kept on the stack across saved values (MULTIPLE-VALUE-PROG1.6, .7),
+(test-ssa-same '(lambda () (let ((x 0) (y 0))
+                             (multiple-value-call #'list (multiple-value-prog1 (values x y) (incf x) (incf y 2)) x y))))
+(test-ssa-same '(lambda () (let ((x 0) (y 0))
+                             (multiple-value-call #'list (multiple-value-prog1 (values (incf x) y) (incf x x) (incf y 10)) x y))))
+;; one value of a non-local exit, with other values in the values area (MISC.165, .171, .295),
+(test-ssa-same '(lambda (c) (block b3 (flet ((f (x &optional y) (return-from b3))) (multiple-value-call #'f (values 121 c))))) -5)
+(test-ssa-same '(lambda () (catch 'k (throw 'k (prog1 (floor 7 2))))))
+;; and two MULTIPLE-VALUE-CALLs, each opened and called in different blocks.
+(test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) t 7)
+(test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) nil 7)
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

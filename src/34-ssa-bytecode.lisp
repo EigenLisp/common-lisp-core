@@ -30,6 +30,10 @@
   "The operators of the SSA form that cannot overwrite the values area: they
 neither call nor allocate. Any other operator may.")
 
+(defparameter *%ssa-stack-barriers* '(save-values restore-values mvc-open mvc-push mvc-call)
+  "The operators that keep values of their own on the operand stack, which a
+value of the SSA form must not cross.")
+
 ;;; Uses
 
 (defun %ssa-phi-arguments-from (block successor)
@@ -69,6 +73,8 @@ instruction are not among them."
       ((constant global-function special-ref closure-ref argument rest-list check-arguments unbind
         catch-close block-close cleanup-close argument-count landing mvc-call restore-values)
        nil)
+      ;; The call being made is not on the stack: its local counts the values.
+      ((mvc-push) (cdr arguments))
       ((call) (cdr arguments))
       ;; The values of a closure go above its code object, pushed from locals.
       ((closure) nil)
@@ -167,6 +173,14 @@ values area may have been overwritten since its definition."
                (setq stack (nthcdr count stack)))))
       (dolist (instruction (%ssa-block-instructions block))
         (take (%ssa-instruction-operands instruction) (%ssa-instruction-operator instruction))
+        ;; These leave values of their own on the stack, under what follows, so no
+        ;; value of the SSA form may be on the stack across them.
+        (when (and stack (member (%ssa-instruction-operator instruction) *%ssa-stack-barriers*))
+          (let ((wrong (find-if-not #'%ssa-token-p stack)))
+            (if wrong
+                (return-from %ssa-simulate-block wrong)
+                (error "A values token is on the stack across ~A in ~S."
+                       (%ssa-instruction-operator instruction) (%ssa-function-name function)))))
         (unless (member (%ssa-instruction-operator instruction) *%ssa-transparent-operators*)
           (setq clobbered (append (remove-if-not #'%ssa-token-p stack) clobbered)))
         (let ((result (%ssa-instruction-result instruction)))
@@ -196,16 +210,14 @@ each block until none is wrong. A values token must stay on the stack."
 (defstruct (%ssa-emitter (:constructor %make-ssa-emitter (function record uses stacked)))
   "The state of the generation of bytecode for the SSA function FUNCTION into
 the function record RECORD of the current compiler: USES and STACKED, from
-SCHEDULE; LOCALS, from values to their locals; LABELS, from blocks to their
-labels; and COUNTS, the locals that count the values of the open
-MULTIPLE-VALUE-CALLs, innermost first."
+SCHEDULE; LOCALS, from values to their locals; and LABELS, from blocks to
+their labels."
   function
   record
   uses
   stacked
   (locals (make-hash-table :test 'eq))
-  (labels (make-hash-table :test 'eq))
-  (counts nil))
+  (labels (make-hash-table :test 'eq)))
 
 (defun %ssa-local (emitter value)
   "The local of the frame that holds VALUE, allocated on first need."
@@ -271,18 +283,17 @@ on the stack, stored or dropped."
       ((save-values) (%ssa-emit-code emitter '(push-values) 0))
       ((restore-values) (%ssa-emit-code emitter '(pop-values) 0))
       ((mvc-open)
-       (let ((count (allocate-local record)))
-         (push count (%ssa-emitter-counts emitter))
-         (%ssa-emit-code emitter '(push-fixnum 0) 1)
-         (%ssa-emit-code emitter (list 'local-set count) -1)))
+       ;; The callee stays on the stack; the local of the call counts the values.
+       (%ssa-emit-code emitter '(push-fixnum 0) 1)
+       (%ssa-emit-code emitter (list 'local-set (%ssa-local emitter (%ssa-instruction-result instruction))) -1))
       ((mvc-push)
-       (let ((count (first (%ssa-emitter-counts emitter))))
+       (let ((count (%ssa-local emitter (first arguments))))
          (%ssa-emit-code emitter '(push-values) 0)
          (%ssa-emit-code emitter (list 'local-ref count) 1)
          (%ssa-emit-code emitter '(fixnum-add) -1)
          (%ssa-emit-code emitter (list 'local-set count) -1)))
       ((mvc-call)
-       (%ssa-emit-code emitter (list 'local-ref (pop (%ssa-emitter-counts emitter))) 1)
+       (%ssa-emit-code emitter (list 'local-ref (%ssa-local emitter (first arguments))) 1)
        (%ssa-emit-code emitter '(call-dynamic) -1))
       ((argument) (%ssa-emit-code emitter (list 'argument-ref (first arguments)) 1))
       ((argument-count) (%ssa-emit-code emitter '(argument-count) 1))
@@ -294,7 +305,8 @@ on the stack, stored or dropped."
              (error "The bytecode back end does not know the instruction ~S."
                     (%ssa-instruction-operator instruction)))
            (generate-primitive-instructions (caddr entry) (length arguments) record))))
-    (when (%ssa-instruction-result instruction)
+    (when (and (%ssa-instruction-result instruction)
+               (not (eq (%ssa-instruction-operator instruction) 'mvc-open)))
       (%ssa-store-result emitter instruction))))
 
 (defun %ssa-emit-copies (emitter block successor)

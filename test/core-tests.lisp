@@ -2423,7 +2423,7 @@ TAGS of the enclosing tagbody, forward only, and to CATCHES."
          (pick (list) (nth (test-lcg-below (length list)) list)))
     (if (or (<= depth 0) (< (test-lcg-below 10) 2))
         (if (and variables (< (test-lcg-below 3) 2)) (pick variables) (- (test-lcg-below 41) 20))
-        (case (test-lcg-below 20)
+        (case (test-lcg-below 26)
           (0 `(+ ,(sub) ,(sub)))
           (1 `(- ,(sub) ,(sub)))
           (2 `(if (< ,(sub) ,(sub)) ,(sub) ,(sub)))
@@ -2463,8 +2463,32 @@ TAGS of the enclosing tagbody, forward only, and to CATCHES."
                    (setf (symbol-function 'test-ssa-target) #'test-ssa-other)
                    (unwind-protect (+ (funcall ,f ,(sub)) (test-ssa-target ,(sub)))
                      (setf (symbol-function 'test-ssa-target) ,f)))))
+          ;; A closure over the variables, called through FUNCALL.
+          (19 (let ((f (test-fresh "F")) (z (test-fresh "Z")))
+                `(let ((,f (lambda (,z) (+ ,z ,(sub)))))
+                   (+ (funcall ,f ,(sub)) (funcall ,f ,(sub))))))
+          ;; A special variable, bound here and read by a global function.
+          (20 `(let ((*test-random-special* ,(sub)))
+                 (+ *test-random-special* (test-random-special-value) ,(sub))))
+          ;; A local function captured by FUNCTION and called both ways.
+          (21 (let ((g (test-fresh "G")) (x (test-fresh "X")) (h (test-fresh "H")))
+                `(flet ((,g (,x) (- ,x ,(sub (cons x variables) nil nil nil))))
+                   (let ((,h #',g)) (+ (funcall ,h ,(sub)) (,g ,(sub)))))))
+          ;; Lists and strings in between.
+          (22 `(+ (length (list ,(sub) 'a "s" ,(sub))) (car (last (list ,(sub) ,(sub))))))
+          (23 `(+ (length (format nil "~D" ,(sub))) (length (string-upcase (format nil "x~Ay" ,(sub))))))
+          ;; Multiple values, none among them.
+          (24 `(multiple-value-call #'+ (values) ,(sub) (values ,(sub) ,(sub))))
+          (25 (let ((q (test-fresh "Q")) (r (test-fresh "R")) (v (test-fresh "V")))
+                `(multiple-value-bind (,q ,r) (floor ,(sub) (let ((,v ,(sub))) (if (= ,v 0) 1 ,v)))
+                   (+ ,q ,r))))
           (t (let ((v (test-fresh "V")))
                `(nth-value 1 (floor ,(sub) (let ((,v ,(sub))) (if (= ,v 0) 1 ,v))))))))))
+(defvar *test-random-special* 0
+  "The special variable that the random forms bind.")
+(defun test-random-special-value ()
+  "The value of *TEST-RANDOM-SPECIAL*, read by a global function."
+  *test-random-special*)
 (defun test-ssa-agree (form arguments)
   "Checks that FORM returns the same values compiled by both compilers, when
 the compiler of the boot's code returns at all."
@@ -2478,7 +2502,12 @@ the compiler of the boot's code returns at all."
 (setq *test-lcg* 20261230)
 (dotimes (i 100)
   (let ((*test-names* 0))
-    (test-ssa-agree `(lambda (a b c) ,(test-random-form 5 '(a b c) nil nil nil))
+    ;; A quarter of the forms return two values, a list with a string among them.
+    (test-ssa-agree (if (= (test-lcg-below 4) 0)
+                        `(lambda (a b c)
+                           (values ,(test-random-form 4 '(a b c) nil nil nil)
+                                   (list ,(test-random-form 3 '(a b c) nil nil nil) "s")))
+                        `(lambda (a b c) ,(test-random-form 5 '(a b c) nil nil nil)))
                     (list (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10)))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)

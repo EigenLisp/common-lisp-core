@@ -45,7 +45,7 @@ starts the REPL, with a banner; `--nologo` omits its art, and `--noinform` all o
 
 ## ansi-test and Benchmarks
 
-`test/ansi-test/run.lisp` runs ansi-test on the image, chapter by chapter, with a time limit for each test, and counts apart the failures that `test/ansi-test/expected-failures.sexp` lists, each with its reason; the workflow `ansi-test` runs it on GitHub Actions on a pull request labelled `ansi-test`, and posts the results there. `bench/workloads.lisp` measures the speed of Core; its results are recorded in [results/benchmarks](https://github.com/EigenLisp/design-specification/blob/main/results/benchmarks/README.md).
+`test/ansi-test/run.lisp` runs ansi-test on the image, chapter by chapter, with a time limit for each test, and counts apart the failures that `test/ansi-test/expected-failures.sexp` lists, each with its reason; the workflow `ansi-test` runs it on GitHub Actions on a pull request labelled `ansi-test`, and posts the results there. `bench/workloads.lisp` measures the speed of Core on workloads of the language, and `bench/kernels.lisp` on the numerical kernels by which the performance goal is judged, each of which checks its result; the kernels are portable Common Lisp, and run on other implementations too. The results, with those of SBCL for the kernels, are recorded in [results/benchmarks](https://github.com/EigenLisp/design-specification/blob/main/results/benchmarks/README.md).
 
 ## About
 

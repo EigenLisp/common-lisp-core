@@ -12,7 +12,13 @@
 calling FUNCTION with no arguments. Returns true when the image is written."
   ;; The local time zone is read again by the process that starts the image.
   (setq *%time-zone-rule* nil)
-  (%save-image function (%list-to-octets (append (%string-codes (%character-string path) 0) (list 0)))))
+  ;; The environment set by (SETF GETENV) belongs to this process: the image
+  ;; starts with that of the process that runs it. No dynamic frame, such as
+  ;; that of UNWIND-PROTECT, may be in effect when the image is saved.
+  (let ((table *%environment-table*))
+    (setq *%environment-table* nil)
+    (prog1 (%save-image function (%list-to-octets (append (%string-codes (%character-string path) 0) (list 0))))
+      (setq *%environment-table* table))))
 
 (defun save-image-and-quit (path function)
   "Saves an image to the file PATH, a string, that starts by calling FUNCTION,
@@ -22,8 +28,13 @@ form is abandoned, outside the special bindings of the loop."
   (throw '%save-image-request (list path function)))
 
 ;;; The extensions of EigenLisp, exported from the package EIGENLISP.
-(let ((names (list (intern "SAVE-IMAGE") (intern "SAVE-IMAGE-AND-QUIT") (intern "*EVALUATOR-MODE*")
-                   (intern "QUIT") (intern "WITH-FLOAT-TRAPS-MASKED"))))
+(let ((names (mapcar #'intern
+                     '("SAVE-IMAGE" "SAVE-IMAGE-AND-QUIT" "*EVALUATOR-MODE*" "QUIT" "WITH-FLOAT-TRAPS-MASKED"
+                       ;; The system interface (36-system-interface.lisp).
+                       "GETENV" "COMMAND-LINE-ARGUMENTS" "NATIVE-NAMESTRING" "PARSE-NATIVE-NAMESTRING"
+                       "FILE-KIND" "DELETE-DIRECTORY" "CURRENT-DIRECTORY" "RUN-PROGRAM" "PROCESS" "PROCESSP"
+                       "PROCESS-PID" "PROCESS-INPUT" "PROCESS-OUTPUT" "PROCESS-ERROR" "PROCESS-EXIT-CODE"
+                       "PROCESS-ALIVE-P" "PROCESS-WAIT" "PROCESS-KILL" "*STDIN*" "*STDOUT*" "*STDERR*"))))
   (import names "EIGENLISP")
   (export names "EIGENLISP"))
 

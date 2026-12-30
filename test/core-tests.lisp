@@ -911,19 +911,81 @@
 ;;; Processes and sockets. Output is compared without its line ending, LF or
 ;;; CR LF.
 (defun %trim-line-ending (string) (string-right-trim (list #\Return #\Newline) string))
+(defun test-read-all (stream)
+  "The characters of STREAM until its end, as a string; closes STREAM."
+  (prog1 (with-output-to-string (out)
+           (loop for line = (read-line stream nil) while line do (write-line line out)))
+    (close stream)))
+(defun test-shell (command &rest keys)
+  "Runs COMMAND by the shell of the host, with the keyword arguments KEYS of
+RUN-PROGRAM."
+  (apply #'eigl:run-program
+         (if (%host-windows-p) "cmd" "sh")
+         (list (if (%host-windows-p) "/c" "-c") command)
+         keys))
 (check 'run-program '(0 "hello world")
-       (multiple-value-bind (status output)
-           (if (%host-windows-p)
-               (run-program "cmd" '("/c" "echo hello world") :output :string)
-               (run-program "echo" '("hello" "world") :output :string))
-         (list status (%trim-line-ending output))))
-(check 'run-program-status 3
-       (if (%host-windows-p) (run-program "cmd" '("/c" "exit 3")) (run-program "sh" '("-c" "exit 3"))))
+       (let ((process (test-shell "echo hello world" :output :stream :wait nil)))
+         (let ((output (test-read-all (eigl:process-output process))))
+           (list (eigl:process-wait process) (%trim-line-ending output)))))
+(check 'run-program-status '(3 3 nil)
+       (let ((process (test-shell "exit 3")))
+         (list (eigl:process-exit-code process) (eigl:process-wait process)
+               (eigl:process-alive-p process))))
 (check 'run-program-input (if (%host-windows-p) "abc" "ABC")
-       (%trim-line-ending
-        (nth-value 1 (if (%host-windows-p)
-                         (run-program "findstr" '("b") :input "abc" :output :string)
-                         (run-program "tr" '("a-z" "A-Z") :input "abc" :output :string)))))
+       (let ((process (if (%host-windows-p)
+                          (eigl:run-program "findstr" '("b") :input :stream :output :stream :wait nil)
+                          (eigl:run-program "tr" '("a-z" "A-Z") :input :stream :output :stream :wait nil))))
+         (write-line "abc" (eigl:process-input process))
+         (close (eigl:process-input process))
+         (prog1 (%trim-line-ending (test-read-all (eigl:process-output process)))
+           (eigl:process-wait process))))
+(check 'run-program-error-to-output "oops"
+       (let ((process (test-shell "echo oops 1>&2" :output :stream :error :output :wait nil)))
+         (prog1 (%trim-line-ending (test-read-all (eigl:process-output process)))
+           (eigl:process-wait process))))
+(check 'run-program-kill '(t nil 137)
+       ;; A process that waits five seconds is running, then ended by the signal 9.
+       (let* ((process (test-shell (if (%host-windows-p) "ping -n 6 127.0.0.1 > NUL" "sleep 5") :wait nil))
+              (alive (eigl:process-alive-p process)))
+         (eigl:process-kill process 9)
+         (let ((code (eigl:process-wait process)))
+           (list alive (eigl:process-alive-p process) code))))
+(check 'run-program-environment '("set here" nil)
+       (let ((previous (eigl:getenv "EIGL_TEST_VARIABLE")))
+         (setf (eigl:getenv "EIGL_TEST_VARIABLE") "set here")
+         (unwind-protect
+              (list (%trim-line-ending
+                     (let ((process (test-shell (if (%host-windows-p) "echo %EIGL_TEST_VARIABLE%" "echo $EIGL_TEST_VARIABLE")
+                                                :output :stream :wait nil)))
+                       (prog1 (test-read-all (eigl:process-output process)) (eigl:process-wait process))))
+                    (progn (setf (eigl:getenv "EIGL_TEST_VARIABLE") nil)
+                           (eigl:getenv "EIGL_TEST_VARIABLE")))
+           (setf (eigl:getenv "EIGL_TEST_VARIABLE") previous))))
+(check 'run-program-directory t
+       ;; The program runs in the directory given, and this process stays in its own.
+       (let* ((here (eigl:current-directory))
+              (there (eigl:parse-native-namestring (if (%host-windows-p) "C:\\Windows" "/") :as-directory t))
+              (process (test-shell (if (%host-windows-p) "cd" "pwd") :output :stream :directory there :wait nil))
+              (output (%trim-line-ending (test-read-all (eigl:process-output process)))))
+         (eigl:process-wait process)
+         (and (string-equal (string-right-trim "/\\" output)
+                            (string-right-trim "/\\" (substitute #\\ #\/ (eigl:native-namestring there))))
+              (equal (eigl:current-directory) here))))
+(check 'system-interface-files '(:directory :file nil t nil)
+       (let* ((directory (merge-pathnames "eigl-system-interface-test/"
+                                          (eigl:parse-native-namestring (or (eigl:getenv "TMPDIR") (eigl:getenv "TEMP") "/tmp")
+                                                                        :as-directory t)))
+              (file (merge-pathnames "file.txt" directory)))
+         (ensure-directories-exist directory)
+         (with-open-file (stream file :direction :output :if-exists :supersede) (write-line "x" stream))
+         (let ((kinds (list (eigl:file-kind directory) (eigl:file-kind file))))
+           (delete-file file)
+           (append kinds (list (eigl:file-kind file) (eigl:delete-directory directory) (eigl:file-kind directory))))))
+(check 'system-interface-arguments t
+       (let ((arguments (eigl:command-line-arguments)))
+         (and (consp arguments) (every #'stringp arguments))))
+(check 'system-interface-standard-streams t
+       (and (output-stream-p eigl:*stdout*) (output-stream-p eigl:*stderr*) (input-stream-p eigl:*stdin*)))
 (check 'name-server 4 (length (%name-server)))
 (check 'sockets "hello over TCP"
        (let* ((listener (socket-listen "127.0.0.1" 0))

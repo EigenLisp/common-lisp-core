@@ -2,6 +2,31 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.19.0] - 2026-12-30
+
+[#31](https://github.com/EigenLisp/common-lisp-core/pull/31)
+
+### Added
+
+- The optimizing compiler generates bytecode from the SSA form (design-specification, `specification/compiler-ir-v0.md`, section 4; `35-ssa-bytecode.lisp`): out of SSA by parallel copies; values used once kept on the operand stack, with the constants and parameters that precede them in an operand list pushed ahead of them, and the others in frame locals; required parameters read from the arguments where they are used; values tokens saved explicitly where code that can overwrite the values area runs before their use.
+- The first optimization of the SSA form, the propagation of constants into their uses, between the translation and the back end (section 3.5; `34-ssa-optimize.lisp`), with a variable that turns it off.
+- The variable `eigl:*optimizing-compiler*`, true by default, selects the optimizing compiler for `compile`, `compile-file` and the REPL, or, when false, the compiler of the boot. Core's own functions are compiled again by the optimizing compiler before the image is saved, and the test suite checks that the compiler's compilation of itself is a fixed point.
+- Tests that compile the same forms by both compilers and compare their results: chosen forms, regression tests, and 100 seeded random forms on every run.
+- The ansi-test harness counts apart the failures listed with their reasons in `test/ansi-test/expected-failures.sexp`, and reports a listed test that passes or does not exist (decision 2.9, item 2).
+- A README.
+
+### Changed
+
+- An object without a `print-object` method of its own prints with its identity, as `#<PLAIN {12}>`.
+- Bignums are divided by Algorithm D of Knuth (*The Art of Computer Programming*, vol. 2, section 4.3.1), one digit of the quotient at a time, in place of bit by bit.
+- The shortest decimal of a float is found by an exact test of whether each candidate lies within half a unit in the last place of the float, in place of reading each candidate back; the results are unchanged.
+
+### Fixed
+
+- The expander of a local macro is defined in the local macros and symbol macros around the `macrolet`, not in the null lexical environment (CLHS, `macrolet`).
+- `~E` drops the digit into which rounding carries, so that it prints no more significant digits than requested.
+- The ansi-test harness makes the directory `scratch/` of the files chapter for the chapters after it, which each run in a job of its own on GitHub Actions.
+
 ## [0.18.0] - 2026-12-29
 
 [#30](https://github.com/EigenLisp/common-lisp-core/pull/30)
@@ -275,6 +300,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.19.0]: https://github.com/EigenLisp/common-lisp-core/pull/31
 [0.18.0]: https://github.com/EigenLisp/common-lisp-core/pull/30
 [0.17.0]: https://github.com/EigenLisp/common-lisp-core/pull/29
 [0.16.0]: https://github.com/EigenLisp/common-lisp-core/pull/28

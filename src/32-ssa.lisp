@@ -218,7 +218,8 @@ digits."
           (%ssa-compute-predecessors function))))))
 
 ;;; Dominators, by the iterative algorithm of K. D. Cooper, T. J. Harvey and
-;;; K. Kennedy, "A Simple, Fast Dominance Algorithm" (2001).
+;;; K. Kennedy, "A Simple, Fast Dominance Algorithm", Rice University,
+;;; Department of Computer Science, technical report TR-06-33870.
 
 (defun %ssa-reverse-postorder (function)
   "The blocks of FUNCTION reachable from its entry, in reverse postorder."

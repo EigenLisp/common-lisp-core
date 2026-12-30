@@ -739,8 +739,9 @@ forms of the parameters included; its other free declarations to the body."
   (let* ((function (make-function-record (environment-function environment) name))
          (parsed (parse-lambda-list (cadr form)))
          (body (cddr form))
-         (specials (body-specials body))
+         ;; The declarations may follow a documentation string (CLHS 3.4.11).
          (specifiers (body-declarations body t))
+         (specials (%declaration-specials specifiers))
          (inner (with-function-declarations
                  (make-environment (environment-variables environment)
                                   (environment-functions environment)

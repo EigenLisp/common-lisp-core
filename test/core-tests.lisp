@@ -2093,6 +2093,9 @@
        (format nil "~,15,,0e" 1.659812086067095d119))
 (check 'format-f-exact-rounding "2.67"
        (format nil "~,2f" 2.675d0))
+(defun test-read-special-x () (declare (special x)) x)
+(check 'special-declaration-after-documentation 5
+       (funcall (lambda (x) "Documentation." (declare (special x)) (test-read-special-x)) 5))
 ;;; Declarations and calls in the high-level representation (compiler-ir-v0, section 2)
 (defun test-hir (form) (convert form (null-environment)))
 (defun test-let-variables (node) (mapcar #'car (cadr node)))

@@ -89,7 +89,9 @@ local function shadows SYMBOL, and otherwise its global macro function."
                 (value (if (consp quality) (cadr quality) 3))
                 (entry (assoc name *%optimize*)))
            (if entry (setf (cdr entry) value) (push (cons name value) *%optimize*)))))
-      ((declaration) (dolist (name arguments) (pushnew name *%declarations*)))
+      ((declaration) (dolist (name arguments)
+                       (pushnew name *%declarations*)
+                       (%put-value name '%declaration-identifier t)))
       ((ignore ignorable dynamic-extent))
       (t (cond ((member identifier *%declarations*))
                ((%type-specifier-p identifier)
@@ -139,7 +141,7 @@ returns a function that signals an error when called."
 (defun lisp-implementation-version ()
   "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
 LISP-IMPLEMENTATION-VERSION)."
-  "0.17.0")
+  "0.18.0")
 (defun software-type ()
   "The operating system of the host (CLHS, SOFTWARE-TYPE)."
   (if (%host-windows-p) "Windows" "Linux"))

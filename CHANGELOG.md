@@ -2,6 +2,22 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.18.0] - 2026-12-29
+
+[#30](https://github.com/EigenLisp/common-lisp-core/pull/30)
+
+### Added
+
+- The SSA form of the optimizing compiler (design-specification, `specification/compiler-ir-v0.md`, sections 3, 5 and 6; `32-ssa.lisp`): functions with nested functions, blocks, phi-functions, instructions and terminators, among them the frames of catches, non-local blocks and tagbodies, and `unwind-protect`, with their landing blocks; a text form that prints and reads back; and a checker of its invariants, with dominators.
+- The translation of the conversion's nodes into the SSA form by the algorithm of Braun et al. (`33-ssa-translate.lisp`): variables become SSA values, or cells when captured and assigned or assigned within a frame narrower than their binding; trivial phi-functions are removed.
+- The conversion keeps declarations (section 2): `type`, `ignore`, `ignorable` and `dynamic-extent` on the variables they bind; `ftype`, `inline`, `notinline` and `optimize` in the environment and on function records; free type declarations, and `the`, as `:the` nodes. Each call of a global function records what may be assumed of it by the standard: standard, same file, inline or declared, or none.
+- `defun` keeps the lambda expression of a function proclaimed `inline` in the null lexical environment, and `compile-file` records the functions a file defines.
+- Every function of the compiler has a documentation string.
+
+### Fixed
+
+- A `special` declaration that follows the documentation string of a lambda body is obeyed (CLHS 3.4.11).
+
 ## [0.17.0] - 2026-12-29
 
 [#29](https://github.com/EigenLisp/common-lisp-core/pull/29)
@@ -259,6 +275,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.18.0]: https://github.com/EigenLisp/common-lisp-core/pull/30
 [0.17.0]: https://github.com/EigenLisp/common-lisp-core/pull/29
 [0.16.0]: https://github.com/EigenLisp/common-lisp-core/pull/28
 [0.15.1]: https://github.com/EigenLisp/common-lisp-core/pull/27

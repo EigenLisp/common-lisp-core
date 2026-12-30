@@ -455,6 +455,10 @@ COMPILE-TIME-TOO is true."
                  ((or ct (and e compile-time-too)) (dolist (subform (cddr form)) (eval subform))))))
         ((and (consp form) (symbolp (car form)) (macro-function (car form))
               (not (special-operator-p (car form))))
+         ;; A function defined in the file, which later calls in the file may
+         ;; refer to (CLHS 3.2.2.3).
+         (when (and (eq (car form) 'defun) (symbolp (cadr form)))
+           (push (cadr form) *%file-functions*))
          (%compile-file-form (macroexpand-1 form) compile-time-too))
         (t (when compile-time-too (eval form))
            (%compile-file-emit form))))
@@ -487,6 +491,7 @@ warnings were (CLHS, COMPILE-FILE)."
          (*%fasl-count* 0)
          (*%fasl-in-progress* nil)
          (*%fasl-deferred* nil)
+         (*%file-functions* nil)
          (*compile-file-pathname* input)
          (*compile-file-truename* truename)
          (*package* *package*))

@@ -348,14 +348,28 @@ and evaluates BODY."
 
 ;;; Functions
 
-(defmacro defun (name lambda-list &body body)
-  "Defines the function NAME, whose body is in a block named NAME."
+(defmacro defun (&environment environment name lambda-list &body body)
+  "Defines the function NAME, whose body is in a block named NAME. When NAME
+is proclaimed INLINE and the definition is in the null lexical environment, its
+lambda expression is kept, at compile time too, for the optimizing compiler
+(CLHS 3.2.2.3; design-specification, specification/compiler-ir-v0.md, section
+2)."
   (let* ((parsed (%parse-body body t))
          (block-name (if (consp name) (cadr name) name))
          (function `(lambda ,lambda-list ,@(first parsed) (block ,block-name ,@(third parsed)))))
-    (if (consp name)
-        `(progn (%set-setf-function ',(cadr name) ,function) ',name)
-        `(progn (fset ',name ,function) ',name))))
+    (cond ((consp name)
+           `(progn (%set-setf-function ',(cadr name) ,function) ',name))
+          ((and (eq (get name '%inline) 'inline) (%null-lexical-environment-p environment))
+           `(progn (eval-when (:compile-toplevel :load-toplevel :execute)
+                     (%put ',name '%inline-lambda ',function))
+                   (fset ',name ,function) ',name))
+          (t `(progn (fset ',name ,function) ',name)))))
+(defun %null-lexical-environment-p (environment)
+  "True when ENVIRONMENT, an environment of the compiler, binds no variables,
+functions, blocks or tags."
+  (or (null environment)
+      (and (null (environment-variables environment)) (null (environment-functions environment))
+           (null (environment-blocks environment)) (null (environment-tags environment)))))
 (%wrap-definer 'defun (lambda (form) (%record-form (second form) 'function (%body-documentation (cdddr form)))))
 
 ;;; Global variables

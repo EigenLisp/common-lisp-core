@@ -144,78 +144,151 @@ The tag of THROW and EXIT-TO is pushed under the values, so it is not one."
               (error "The values token ~A of ~S is not used once, from the top of the stack."
                      (%ssa-value-name value) (%ssa-function-name function)))))))))
 
-(defun %ssa-simulate-block (block function stacked)
-  "Runs the stack of BLOCK of FUNCTION with the values STACKED kept on it, and
-returns a value to keep off the stack when one must be, or NIL. Signals an
-error when a values token is not on top of the stack where it is used, or the
-values area may have been overwritten since its definition."
+(defun %ssa-free-operand-p (operand function)
+  "True when OPERAND can be pushed at any point of FUNCTION: a constant, or a
+required parameter, read from the arguments."
+  (or (not (%ssa-value-p operand))
+      (and (member operand (%ssa-function-parameters function)) t)))
+
+(defun %ssa-plan-prepushes (block function stacked)
+  "Plans the pre-pushes of BLOCK of FUNCTION with the values STACKED kept on
+the stack. Operands are pushed in order, and a value kept on the stack is
+there from its definition, so an operand that precedes such a value in an
+operand list must be pushed before that value's evaluation starts: at the
+first instruction whose pushes are part of it. A constant or a parameter can
+be pushed there; another operand cannot, and the value it precedes is then
+returned, to be kept off the stack. Returns a hash table from instructions to
+the groups of operands pushed before them, in the order of pushing, each
+operand as a list (:PRE operand consumer value), where VALUE is the value
+kept on the stack whose start it precedes; and the value to keep off the
+stack, or NIL."
+  (let ((start (make-hash-table :test 'eq))
+        (table (make-hash-table :test 'eq)))
+    (flet ((stackedp (operand) (and (%ssa-value-p operand) (gethash operand stacked))))
+      (flet ((consume (operands consumer)
+               (let ((run nil))
+                 (dolist (operand operands)
+                   (if (stackedp operand)
+                       (when run
+                         (let ((point (gethash operand start)))
+                           (unless (and point (every (lambda (o) (%ssa-free-operand-p o function)) run))
+                             (return-from %ssa-plan-prepushes (values table operand)))
+                           ;; A later consumer's group is pushed before an earlier one's.
+                           (push (mapcar (lambda (o) (list :pre o consumer operand)) (reverse run))
+                                 (gethash point table))
+                           (setq run nil)))
+                       (push operand run))))))
+        (dolist (instruction (%ssa-block-instructions block))
+          (let ((operands (%ssa-instruction-operands instruction)))
+            (consume operands instruction)
+            (let ((result (%ssa-instruction-result instruction)))
+              (when (and result (stackedp result))
+                (let ((first (find-if #'stackedp operands)))
+                  (setf (gethash result start) (if first (gethash first start) instruction)))))))
+        (consume (%ssa-terminator-operands block function) :terminator)))
+    (values table nil)))
+
+(defun %ssa-stack-item-value (item)
+  "The value that ITEM of a simulated stack stands for: the value itself, or,
+for an operand pushed ahead, the value kept on the stack whose start it
+precedes."
+  (if (and (consp item) (eq (first item) :pre)) (fourth item) item))
+
+(defun %ssa-simulate-block (block function stacked prepushes)
+  "Runs the stack of BLOCK of FUNCTION with the values STACKED kept on it and
+the operands PREPUSHES pushed ahead, and returns a value to keep off the stack
+when one must be, or NIL. Signals an error when a values token is not on top
+of the stack where it is used, or the values area may have been overwritten
+since its definition."
   (let ((stack nil)
         (clobbered nil))
     (dolist (phi (%ssa-block-phis block))
       (when (%ssa-token-p (%ssa-phi-result phi)) (push (%ssa-phi-result phi) stack)))
-    (flet ((take (operands where)
-             (let* ((count (or (position-if-not (lambda (operand) (gethash operand stacked)) operands)
-                               (length operands)))
-                    (prefix (subseq operands 0 count)))
-               (dolist (operand (nthcdr count operands))
-                 (when (and (%ssa-value-p operand) (gethash operand stacked))
-                   (return-from %ssa-simulate-block operand)))
-               (unless (equal (reverse prefix) (subseq stack 0 (min count (length stack))))
-                 (let ((wrong (find-if-not #'%ssa-token-p prefix)))
+    (flet ((take (operands consumer where)
+             ;; The operands up to the last kept on the stack must be on top of
+             ;; it in order, those before it pushed ahead; the rest are pushed here.
+             (let* ((last (position-if (lambda (o) (and (%ssa-value-p o) (gethash o stacked)))
+                                       operands :from-end t))
+                    (count (if last (+ last 1) 0))
+                    (expected (subseq operands 0 count))
+                    (top (reverse (subseq stack 0 (min count (length stack))))))
+               (unless (and (= (length top) count)
+                            (every (lambda (operand item)
+                                     (if (and (%ssa-value-p operand) (gethash operand stacked))
+                                         (eq item operand)
+                                         (and (consp item) (eq (first item) :pre)
+                                              (eq (second item) operand) (eq (third item) consumer))))
+                                   expected top))
+                 (let ((wrong (find-if (lambda (o) (and (%ssa-value-p o) (gethash o stacked)
+                                                        (not (%ssa-token-p o))))
+                                       expected)))
                    (if wrong
                        (return-from %ssa-simulate-block wrong)
                        (error "A values token is not on top of the stack at ~A of ~S." where
                               (%ssa-function-name function)))))
-               (dolist (operand prefix)
+               (dolist (operand expected)
                  (when (and (%ssa-token-p operand) (member operand clobbered))
                    (error "The values token ~A may be overwritten before ~A of ~S."
                           (%ssa-value-name operand) where (%ssa-function-name function))))
                (setq stack (nthcdr count stack)))))
       (dolist (instruction (%ssa-block-instructions block))
-        (take (%ssa-instruction-operands instruction) (%ssa-instruction-operator instruction))
+        (dolist (group (gethash instruction prepushes))
+          (dolist (item group) (push item stack)))
+        (take (%ssa-instruction-operands instruction) instruction (%ssa-instruction-operator instruction))
         ;; These leave values of their own on the stack, under what follows, so no
-        ;; value of the SSA form may be on the stack across them.
+        ;; value of the SSA form, nor an operand pushed ahead, may be on the stack
+        ;; across them.
         (when (and stack (member (%ssa-instruction-operator instruction) *%ssa-stack-barriers*))
           (let ((wrong (find-if-not #'%ssa-token-p stack)))
             (if wrong
-                (return-from %ssa-simulate-block wrong)
+                (return-from %ssa-simulate-block (%ssa-stack-item-value wrong))
                 (error "A values token is on the stack across ~A in ~S."
                        (%ssa-instruction-operator instruction) (%ssa-function-name function)))))
         (unless (member (%ssa-instruction-operator instruction) *%ssa-transparent-operators*)
           (setq clobbered (append (remove-if-not #'%ssa-token-p stack) clobbered)))
         (let ((result (%ssa-instruction-result instruction)))
           (when (and result (gethash result stacked)) (push result stack))))
-      (take (%ssa-terminator-operands block function) (car (%ssa-block-terminator block)))
+      (take (%ssa-terminator-operands block function) :terminator (car (%ssa-block-terminator block)))
       (when stack
         (error "Values are left on the stack at the end of block ~A of ~S."
                (%ssa-block-label block) (%ssa-function-name function))))
     nil))
 
 (defun %ssa-schedule-stack (function uses)
-  "The values of FUNCTION kept on the stack: the candidates, less those whose
-place on the stack does not suit their use, found by running the stack of
-each block until none is wrong. A values token must stay on the stack."
-  (let ((stacked (%ssa-stack-candidates function uses)))
-    (loop
-      (let ((wrong (some (lambda (block) (%ssa-simulate-block block function stacked))
-                         (%ssa-function-blocks function))))
-        (unless wrong (return stacked))
-        (when (%ssa-token-p wrong)
-          (error "The values token ~A cannot stay on the stack in ~S."
-                 (%ssa-value-name wrong) (%ssa-function-name function)))
-        (remhash wrong stacked)))))
+  "The values of FUNCTION kept on the stack, and the operands pushed ahead of
+them: the candidates, less those whose place on the stack does not suit their
+use, found by planning and running the stack of each block until none is
+wrong. A value kept on the stack is used in its own block, so each block is
+settled on its own. A values token must stay on the stack. Returns the values,
+as a hash table, and the pre-pushes of every block, as %SSA-PLAN-PREPUSHES
+gives them."
+  (let ((stacked (%ssa-stack-candidates function uses))
+        (prepushes (make-hash-table :test 'eq)))
+    (dolist (block (%ssa-function-blocks function))
+      (loop
+        (multiple-value-bind (table wrong) (%ssa-plan-prepushes block function stacked)
+          (let ((wrong (or wrong (%ssa-simulate-block block function stacked table))))
+            (unless wrong
+              (maphash (lambda (instruction groups) (setf (gethash instruction prepushes) groups)) table)
+              (return))
+            (when (%ssa-token-p wrong)
+              (error "The values token ~A cannot stay on the stack in ~S."
+                     (%ssa-value-name wrong) (%ssa-function-name function)))
+            (remhash wrong stacked)))))
+    (values stacked prepushes)))
 
 ;;; Emission
 
-(defstruct (%ssa-emitter (:constructor %make-ssa-emitter (function record uses stacked)))
+(defstruct (%ssa-emitter (:constructor %make-ssa-emitter (function record uses stacked prepushes)))
   "The state of the generation of bytecode for the SSA function FUNCTION into
-the function record RECORD of the current compiler: USES and STACKED, from
-SCHEDULE; LOCALS, from values to their locals; and LABELS, from blocks to
-their labels."
+the function record RECORD of the current compiler: USES, STACKED and
+PREPUSHES, from scheduling; LOCALS, from values to their locals; and LABELS,
+from blocks to their labels."
   function
   record
   uses
   stacked
+  prepushes
   (locals (make-hash-table :test 'eq))
   (labels (make-hash-table :test 'eq)))
 
@@ -249,8 +322,14 @@ value."
           (t (%ssa-emit-code emitter (list 'local-ref (%ssa-local emitter operand)) 1)))))
 
 (defun %ssa-push-operands (emitter operands)
-  "Pushes OPERANDS in order, as %SSA-PUSH does."
-  (dolist (operand operands) (%ssa-push emitter operand)))
+  "Pushes those of OPERANDS that follow the last value kept on the stack, in
+order, as %SSA-PUSH does: those before it are on the stack already, kept
+there or pushed ahead of it."
+  (let ((last (position-if (lambda (operand)
+                             (and (%ssa-value-p operand) (gethash operand (%ssa-emitter-stacked emitter))))
+                           operands :from-end t)))
+    (dolist (operand (if last (nthcdr (+ last 1) operands) operands))
+      (%ssa-push emitter operand))))
 
 (defun %ssa-label (emitter block)
   "The label of BLOCK."
@@ -268,9 +347,12 @@ stored in its local, or dropped when it is not used."
 
 (defun %ssa-emit-instruction (emitter instruction)
   "Emits INSTRUCTION: its operands, then its code; a value it defines is left
-on the stack, stored or dropped."
+on the stack, stored or dropped. The operands pushed ahead of the values kept
+on the stack whose evaluation starts here are pushed first."
   (let ((arguments (%ssa-instruction-arguments instruction))
         (record (%ssa-emitter-record emitter)))
+    (dolist (group (gethash instruction (%ssa-emitter-prepushes emitter)))
+      (dolist (item group) (%ssa-push emitter (second item))))
     (%ssa-push-operands emitter (%ssa-instruction-operands instruction))
     (case (%ssa-instruction-operator instruction)
       ((constant) (emit-constant record (first arguments)))
@@ -383,10 +465,16 @@ terminator; NEXT is the block emitted after it."
   "The code object of the SSA function FUNCTION, and of the functions nested in
 it as its closures make them."
   (%ssa-split-critical-edges function)
-  (let* ((uses (%ssa-count-uses function))
-         (stacked (%ssa-schedule-stack function uses))
-         (record (make-function-record nil (%ssa-function-name function)))
-         (emitter (%make-ssa-emitter function record uses stacked))
+  (let ((uses (%ssa-count-uses function)))
+    (multiple-value-bind (stacked prepushes) (%ssa-schedule-stack function uses)
+      (%ssa-emit-function function uses stacked prepushes))))
+
+(defun %ssa-emit-function (function uses stacked prepushes)
+  "The code object of FUNCTION, whose values are used as USES counts and whose
+stack is scheduled as STACKED and PREPUSHES give it, and of the functions
+nested in it."
+  (let* ((record (make-function-record nil (%ssa-function-name function)))
+         (emitter (%make-ssa-emitter function record uses stacked prepushes))
          (entry (first (%ssa-function-blocks function)))
          (check (find 'check-arguments (%ssa-block-instructions entry) :key #'%ssa-instruction-operator)))
     (record-set record 5 nil)

@@ -2385,6 +2385,21 @@ functions nested in it."
              (plusp (let ((*%ssa-propagate-constants* nil))
                       (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (list 1 x))))))))))
 (test-ssa-same '(lambda () (let ((x '(1 2))) (list (eq x x) (eq x (car (list x)))))))
+;; A constant that precedes a value kept on the stack in an operand list is
+;; pushed ahead, where that value's evaluation starts, so that the value stays
+;; on the stack after the propagation of constants; ansi-test's
+;; arrays/adjust-array.lsp, a large quasiquoted list, did not compile in its
+;; time limit without this.
+(check 'ssa-prepush '(t 1)
+       (let ((function (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (cons 'a (car x)))))))
+         (%ssa-split-critical-edges function)
+         (multiple-value-bind (stacked prepushes) (%ssa-schedule-stack function (%ssa-count-uses function))
+           (let ((car-value (loop for block in (%ssa-function-blocks function)
+                                  thereis (loop for instruction in (%ssa-block-instructions block)
+                                                when (eq (%ssa-instruction-operator instruction) 'car)
+                                                  return (%ssa-instruction-result instruction)))))
+             (list (and (gethash car-value stacked) t) (hash-table-count prepushes))))))
+(test-ssa-same '(lambda (x y) (list 'a (car x) "b" (cdr x) 3 (cons y 'c) (list 'd (car y) 'e))) '(1 . 2) '(3 . 4))
 ;;; A seeded random differential test (design-specification, plan, phase 3,
 ;;; compiler optimizations, section 2, item 4): integer lambdas over the forms
 ;;; that the translation handles, after ansi-test's random-int-form. Wherever

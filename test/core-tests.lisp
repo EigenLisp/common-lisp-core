@@ -815,7 +815,7 @@
        (handler-case (eval '(defmethod ordinary-function-for-methods ((x t)) x)) (error () :error)))
 (defmethod print-object ((p point) stream) (format stream "#<POINT ~D ~D>" (point-x p) (point-y p)))
 (check 'print-object "#<POINT 100 0>" (prin1-to-string (make-instance 'point)))
-(check 'print-default t (let ((s (prin1-to-string (make-instance (progn (defclass plain () ()) 'plain))))) (string= s "#<PLAIN >")))
+(check 'print-default t (let ((s (prin1-to-string (make-instance (progn (defclass plain () ()) 'plain))))) (and (string= s "#<PLAIN {" :end1 (min 9 (length s))) (char= (char s (- (length s) 1)) #\>))))
 ;; The type is followed by a space even when the body prints nothing, and one
 ;; space separates the type from the identity when there is no body (CLHS,
 ;; PRINT-UNREADABLE-OBJECT; ansi-test PRINT-UNREADABLE-OBJECT.2).

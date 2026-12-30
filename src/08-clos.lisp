@@ -1319,7 +1319,11 @@ true."
 
 (defgeneric print-object (object stream))
 (defmethod print-object ((object t) stream)
-  (print-unreadable-object (object stream :type t :identity nil))
+  "Writes OBJECT, for which no more specific method is defined, as #<, the
+name of its class and its identity, and >, so that two objects of the same
+class are told apart; the standard leaves the form to the implementation
+(CLHS, PRINT-OBJECT)."
+  (print-unreadable-object (object stream :type t :identity t))
   object)
 
 

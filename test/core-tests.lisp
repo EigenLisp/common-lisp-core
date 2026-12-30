@@ -940,7 +940,7 @@ RUN-PROGRAM."
          (prog1 (%trim-line-ending (test-read-all (eigl:process-output process)))
            (eigl:process-wait process))))
 (check 'run-program-error-to-output "oops"
-       (let ((process (test-shell "echo oops 1>&2" :output :stream :error :output :wait nil)))
+       (let ((process (test-shell "1>&2 echo oops" :output :stream :error :output :wait nil)))
          (prog1 (%trim-line-ending (test-read-all (eigl:process-output process)))
            (eigl:process-wait process))))
 (check 'run-program-kill '(t nil 137)
@@ -2445,7 +2445,7 @@ functions nested in it."
        (list (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda
                                                  '(lambda (x) (list 1 x (lambda () (+ x 2)))))))
              (plusp (let ((*%ssa-propagate-constants* nil))
-                      (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (list 1 x))))))))))
+                      (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (list 1 x)))))))))
 (test-ssa-same '(lambda () (let ((x '(1 2))) (list (eq x x) (eq x (car (list x)))))))
 ;; A constant that precedes a value kept on the stack in an operand list is
 ;; pushed ahead, where that value's evaluation starts, so that the value stays

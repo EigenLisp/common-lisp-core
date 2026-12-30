@@ -15,7 +15,7 @@ Core is booted from source by the seed of the VLM, without a host Lisp: the seed
 | `src/00-bootstrap.lisp`, `src/01-compiler.lisp` | The bootstrap layer and the compiler to VLM bytecode, in the language of the seed |
 | `src/02-macros.lisp` to `src/30-pathnames.lisp` | The rest of the language, in Common Lisp |
 | `src/31-native.lisp` | Native code, translated from bytecode by the templates of the VLM |
-| `src/32-ssa.lisp` to `src/34-ssa-bytecode.lisp` | The optimizing compiler: the SSA form, the translation into it, and the generation of bytecode from it |
+| `src/32-ssa.lisp` to `src/35-ssa-bytecode.lisp` | The optimizing compiler: the SSA form, the translation into it, its optimizations, and the generation of bytecode from it |
 | `src/99-image.lisp`, `src/boot.lisp` | The saving of the image, and the driver of the boot |
 
 ## Building and Testing

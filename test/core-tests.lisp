@@ -2319,6 +2319,35 @@ returns compiled by the current compiler, for ARGUMENTS."
 ;; and two MULTIPLE-VALUE-CALLs, each opened and called in different blocks.
 (test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) t 7)
 (test-ssa-same '(lambda (c b) (list (if c (multiple-value-call #'+ (floor b 2)) (multiple-value-call #'list (values 1 2))))) nil 7)
+;; A function read by FUNCTION before its name is redefined stays the function
+;; that was read, which a rematerialization of GLOBAL-FUNCTION in the bytecode
+;; back end broke.
+(defun test-ssa-target (x)
+  "The function that the test of redefinition reads before redefining it."
+  (+ x 1))
+(defun test-ssa-other (x)
+  "The function that the test of redefinition puts in its place."
+  (- x 1))
+(test-ssa-same '(lambda (n)
+                  (let ((f #'test-ssa-target))
+                    (setf (symbol-function 'test-ssa-target) #'test-ssa-other)
+                    (unwind-protect (list (funcall f n) (test-ssa-target n) (funcall f n))
+                      (setf (symbol-function 'test-ssa-target) f))))
+               5)
+;; The propagation of constants leaves no CONSTANT instruction, and keeps the
+;; identity of a literal object; turned off, it leaves them.
+(defun test-ssa-constants (function)
+  "The number of CONSTANT instructions in the SSA function FUNCTION and the
+functions nested in it."
+  (+ (loop for block in (%ssa-function-blocks function)
+           sum (count 'constant (%ssa-block-instructions block) :key #'%ssa-instruction-operator))
+     (reduce #'+ (mapcar #'test-ssa-constants (%ssa-function-nested function)))))
+(check 'ssa-propagate-constants '(0 t)
+       (list (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda
+                                                 '(lambda (x) (list 1 x (lambda () (+ x 2)))))))
+             (plusp (let ((*%ssa-propagate-constants* nil))
+                      (test-ssa-constants (%ssa-optimize (%ssa-translate-lambda '(lambda (x) (list 1 x))))))))))
+(test-ssa-same '(lambda () (let ((x '(1 2))) (list (eq x x) (eq x (car (list x)))))))
 ;;; A seeded random differential test (design-specification, plan, phase 3,
 ;;; compiler optimizations, section 2, item 4): integer lambdas over the forms
 ;;; that the translation handles, after ansi-test's random-int-form. Wherever
@@ -2342,7 +2371,7 @@ TAGS of the enclosing tagbody, forward only, and to CATCHES."
          (pick (list) (nth (test-lcg-below (length list)) list)))
     (if (or (<= depth 0) (< (test-lcg-below 10) 2))
         (if (and variables (< (test-lcg-below 3) 2)) (pick variables) (- (test-lcg-below 41) 20))
-        (case (test-lcg-below 19)
+        (case (test-lcg-below 20)
           (0 `(+ ,(sub) ,(sub)))
           (1 `(- ,(sub) ,(sub)))
           (2 `(if (< ,(sub) ,(sub)) ,(sub) ,(sub)))
@@ -2377,6 +2406,11 @@ TAGS of the enclosing tagbody, forward only, and to CATCHES."
                   (let ((v (pick variables)) (g (test-fresh "G")))
                     `(flet ((,g () (setq ,v (+ ,v ,(sub))) ,v)) (+ (,g) ,v)))
                   `(* ,(sub) 2)))
+          (18 (let ((f (test-fresh "F")))
+                `(let ((,f #'test-ssa-target))
+                   (setf (symbol-function 'test-ssa-target) #'test-ssa-other)
+                   (unwind-protect (+ (funcall ,f ,(sub)) (test-ssa-target ,(sub)))
+                     (setf (symbol-function 'test-ssa-target) ,f)))))
           (t (let ((v (test-fresh "V")))
                `(nth-value 1 (floor ,(sub) (let ((,v ,(sub))) (if (= ,v 0) 1 ,v))))))))))
 (defun test-ssa-agree (form arguments)

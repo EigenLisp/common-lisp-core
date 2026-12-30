@@ -1,4 +1,4 @@
-;;;; 34-ssa-bytecode.lisp
+;;;; 35-ssa-bytecode.lisp
 ;;;; The generation of the VLM's bytecode from the SSA form (design-specification,
 ;;;; specification/compiler-ir-v0.md, section 4).
 ;;;;
@@ -229,30 +229,21 @@ their labels."
   "Emits the VLM INSTRUCTION, whose effect on the depth of the stack is DELTA."
   (emit (%ssa-emitter-record emitter) instruction delta))
 
-(defun %ssa-remade-p (value)
-  "True when VALUE is made by CONSTANT or GLOBAL-FUNCTION, and so is made again
-at each use instead of being kept in a local."
-  (and (%ssa-instruction-p (%ssa-value-definition value))
-       (member (%ssa-instruction-operator (%ssa-value-definition value)) '(constant global-function))))
-
 (defun %ssa-parameter-index (emitter value)
   "The index among the arguments of the required parameter VALUE of the
 function being emitted, or NIL when VALUE is not one. A parameter is read from
-the arguments at each use instead of being copied into a local."
+the arguments at each use instead of being copied into a local: this is the
+back end's assignment of storage, which the native back end makes in its own
+terms (design-specification, specification/compiler-ir-v0.md, section 4)."
   (position value (%ssa-function-parameters (%ssa-emitter-function emitter))))
 
 (defun %ssa-push (emitter operand)
   "Pushes OPERAND, unless it is a value kept on the stack, which is already
-there: a constant; a value made again; a parameter, read from the arguments;
-or the local of a value."
+there: a constant; a parameter, read from the arguments; or the local of a
+value."
   (let ((index nil))
     (cond ((not (%ssa-value-p operand)) (emit-constant (%ssa-emitter-record emitter) operand))
           ((gethash operand (%ssa-emitter-stacked emitter)) nil)
-          ((%ssa-remade-p operand)
-           (let ((instruction (%ssa-value-definition operand)))
-             (emit-constant (%ssa-emitter-record emitter) (first (%ssa-instruction-arguments instruction)))
-             (when (eq (%ssa-instruction-operator instruction) 'global-function)
-               (%ssa-emit-code emitter '(symbol-function) 0))))
           ((setq index (%ssa-parameter-index emitter operand))
            (%ssa-emit-code emitter (list 'argument-ref index) 1))
           (t (%ssa-emit-code emitter (list 'local-ref (%ssa-local emitter operand)) 1)))))
@@ -277,12 +268,7 @@ stored in its local, or dropped when it is not used."
 
 (defun %ssa-emit-instruction (emitter instruction)
   "Emits INSTRUCTION: its operands, then its code; a value it defines is left
-on the stack, stored or dropped. A value made again at each use is emitted
-where it is used instead, unless it is kept on the stack."
-  (when (and (%ssa-instruction-result instruction)
-             (%ssa-remade-p (%ssa-instruction-result instruction))
-             (not (gethash (%ssa-instruction-result instruction) (%ssa-emitter-stacked emitter))))
-    (return-from %ssa-emit-instruction nil))
+on the stack, stored or dropped."
   (let ((arguments (%ssa-instruction-arguments instruction))
         (record (%ssa-emitter-record emitter)))
     (%ssa-push-operands emitter (%ssa-instruction-operands instruction))
@@ -421,8 +407,9 @@ it as its closures make them."
 
 (defun %ssa-compile-lambda (form)
   "Compiles the lambda expression FORM, in the null lexical environment, by
-the optimizing compiler: through the SSA form to bytecode. Returns a function."
-  (%make-function (%ssa-compile-function (%ssa-translate-lambda form))))
+the optimizing compiler: through the SSA form and its optimizations to
+bytecode. Returns a function."
+  (%make-function (%ssa-compile-function (%ssa-optimize (%ssa-translate-lambda form)))))
 
 ;;; The switch, and Core compiled again (compiler-ir-v0, section 1)
 
@@ -437,7 +424,7 @@ boot, so that the two can be compared on the same programs.")
 top level: by the optimizing compiler when EIGL:*OPTIMIZING-COMPILER* is true,
 else by the compiler of the boot."
   (if eigenlisp::*optimizing-compiler*
-      (%ssa-compile-function (%ssa-translate-function function))
+      (%ssa-compile-function (%ssa-optimize (%ssa-translate-function function)))
       (compile-function-record function)))
 
 (defun %definition-lambda (form)

@@ -153,9 +153,16 @@ jobs:
             echo
             echo '```'
             for file in "$results"/*.txt; do
-              case "$(basename "$file")" in summary.txt) continue ;; esac
+              case "$(basename "$file")" in summary.txt|expected.txt) continue ;; esac
               if [ -s "$file" ]; then echo "## $(basename "$file" .txt)"; cat "$file"; fi
             done | head -c 60000
+            echo '```'
+            echo '</details>'
+            echo
+            echo '<details><summary>Expected failures (test/ansi-test/expected-failures.sexp): expected, passed or unknown</summary>'
+            echo
+            echo '```'
+            cat "$results/expected.txt"
             echo '```'
             echo '</details>'
           } > "$RUNNER_TEMP/comment.md"

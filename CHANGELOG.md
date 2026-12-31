@@ -2,6 +2,14 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.21.1] - 2026-12-31
+
+[#37](https://github.com/EigenLisp/common-lisp-core/pull/37)
+
+### Fixed
+
+- `room` reports the size of the current space of the dynamic space, which now grows (VLM 0.11.0), and with the argument T its cap, where it reported a fixed size of 64 MiB. Core requires VLM 0.11.0, for the instruction `heap-size`.
+
 ## [0.21.0] - 2026-12-31
 
 [#36](https://github.com/EigenLisp/common-lisp-core/pull/36)
@@ -332,6 +340,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.21.1]: https://github.com/EigenLisp/common-lisp-core/pull/37
 [0.21.0]: https://github.com/EigenLisp/common-lisp-core/pull/36
 [0.20.0]: https://github.com/EigenLisp/common-lisp-core/pull/34
 [0.19.0]: https://github.com/EigenLisp/common-lisp-core/pull/31

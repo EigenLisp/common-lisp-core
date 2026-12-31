@@ -90,6 +90,14 @@ hidden variables for collection and for MAXIMIZE and MINIMIZE.")
       (%loop-error "LOOP: the variable ~S is bound twice" variable))
     (push variable *%loop-variables*)))
 
+(defun %loop-pattern-bindings (pattern form)
+  "Bindings that give each variable of the destructuring PATTERN its part of
+the value of FORM, a variable, which each binding reads."
+  (cond ((null pattern) nil)
+        ((symbolp pattern) (list (list pattern form)))
+        (t (append (%loop-pattern-bindings (car pattern) `(car ,form))
+                   (%loop-pattern-bindings (cdr pattern) `(cdr ,form))))))
+
 (defun %loop-destructure (pattern value)
   "A form that assigns VALUE to the destructuring PATTERN."
   (cond ((null pattern) nil)
@@ -352,8 +360,10 @@ bindings and the forms of their iterations."
 
 (defun %loop-with-clause ()
   "Parses WITH subclauses joined by AND, bound in parallel when there is more
-than one."
-  (let ((bindings nil) (assignments nil))
+than one. The variables of a destructuring pattern are bound, in a group
+within that of the values, to their parts of its value, so that the forms of
+later WITH clauses see them (CLHS 6.1.2.2)."
+  (let ((bindings nil) (destructured nil))
     (loop
       (let* ((pattern (%loop-pop))
              (type (%loop-parse-destructuring-type pattern))
@@ -364,14 +374,13 @@ than one."
               (form-p
                (let ((temporary (gensym "WITH")))
                  (push (list temporary value) bindings)
-                 (dolist (v (%loop-pattern-variables pattern)) (push (list v nil) bindings))
-                 (push (%loop-destructure pattern temporary) assignments)))
+                 (setq destructured (append destructured (%loop-pattern-bindings pattern temporary)))))
               ;; Without a form, each variable of the pattern takes the
               ;; initial value of its own type (CLHS 6.1.2.2).
               (t (dolist (binding (%loop-typed-variables pattern type)) (push binding bindings)))))
       (unless (%loop-next-is "AND") (return)))
     (%loop-bind-group (if (cdr bindings) 'let 'let*) (nreverse bindings))
-    (when assignments (push `(progn ,@(nreverse assignments)) *%loop-initially*))))
+    (when destructured (%loop-bind-group 'let* destructured))))
 
 ;;; Accumulation
 

@@ -13,6 +13,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 ### Fixed
 
 - `eval`, `load` of source and the REPL evaluate the subforms of a top-level `eval-when` with `:execute`, and of a top-level `locally` without declarations, one after another as top-level forms, as they did those of `progn` and as `compile-file` does (CLHS 3.2.3.1), so that a macro defined by one is in effect for the next. UIOP depends on it.
+- The variables of a destructuring `with` clause of `loop` are bound to their parts of its value before the forms of later `with` clauses are evaluated, as sequential binding requires (CLHS 6.1.2.2); they were NIL until the prologue. UIOP's `resolve-location` depends on it.
 - Compiled files have the type `efasl`, the type that the plan gives the EigenLisp FASL format (design-specification, `plan/08-naming-and-identifiers.md`, 8.3), not `fasl`.
 
 ## [0.20.0] - 2026-12-31

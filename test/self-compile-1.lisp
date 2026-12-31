@@ -6,6 +6,8 @@
 ;;;; Copyright (c) 2026 The EigenLisp Contributors. MIT License.
 
 (defun read-source ()
+  "Read forms from the standard input up to the keyword :END-OF-SOURCE, and
+return them as a list."
   (let ((form (read)))
     (if (eq form :end-of-source) nil (cons form (read-source)))))
 

@@ -167,6 +167,8 @@ jobs:
           }
           $core = [string](Get-Content core-out.txt -Raw)
           if ($core -notmatch 'core tests: \d+ run, 0 failed') { $failures += 'the core tests failed' }
+          # The error output is merged into core-out.txt: an error reported by the REPL there fails the run.
+          if ($core -match '(?m)^Error: ') { $failures += 'the REPL reported an error in the core tests' }
           $out = [string](Get-Content repl-out.txt -Raw)
           $err = [string](Get-Content repl-err.txt -Raw)
           foreach ($expected in '* 3', '* 1', ':TWO', '"three"', '* (1 3)') {

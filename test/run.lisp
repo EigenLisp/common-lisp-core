@@ -90,14 +90,18 @@ Return its output, error output and exit status."
 
 (defun run-test (name kernel arguments &rest parts)
   "Run the program of PARTS on KERNEL with the command-line ARGUMENTS, print
-its output, and return true when its exit status is 0."
+its output, and return true when its exit status is 0 and it wrote nothing to
+its error output, where the REPL reports an error in a top-level form even
+when the forms after it run."
   (format t "~&~A~%" name)
   (multiple-value-bind (output error status)
       (run-kernel kernel arguments (apply #'program-octets parts))
     (format t "~A" output)
-    (unless (zerop status)
-      (format t "~A~&exit status ~D~%" error status))
-    (zerop status)))
+    (let ((passed (and (zerop status) (zerop (length error)))))
+      (unless passed
+        (format t "~A~&exit status ~D~@[, and output on the error output~]~%"
+                error status (plusp (length error))))
+      passed)))
 
 (defun run-repl-test (kernel image)
   "Run a session of the REPL from IMAGE on KERNEL, and return true when its

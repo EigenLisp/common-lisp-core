@@ -2,6 +2,21 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.21.0] - 2026-12-31
+
+[#36](https://github.com/EigenLisp/common-lisp-core/pull/36)
+
+### Added
+
+- `:unix` in `*features*` on Linux, as SBCL, Clozure CL and ECL have, for programs that test for the family of the host, such as UIOP.
+
+### Fixed
+
+- `eval`, `load` of source and the REPL evaluate the subforms of a top-level `eval-when` with `:execute`, and of a top-level `locally` without declarations, one after another as top-level forms, as they did those of `progn` and as `compile-file` does (CLHS 3.2.3.1), so that a macro defined by one is in effect for the next. UIOP depends on it.
+- The variables of a destructuring `with` clause of `loop` are bound to their parts of its value before the forms of later `with` clauses are evaluated, as sequential binding requires (CLHS 6.1.2.2); they were NIL until the prologue. UIOP's `resolve-location` depends on it.
+- A failure of the operating system on a named file or directory, in `delete-file`, `rename-file`, `open`, `ensure-directories-exist`, `eigl:delete-directory` and `(setf eigl:current-directory)`, signals an error of type `file-error`, as the standard requires of the functions on files, of a new subtype of both `file-error` and the internal `operating-system-error`. `delete-file` signaled an `operating-system-error` only, which UIOP's `delete-file-if-exists` does not handle.
+- Compiled files have the type `efasl`, the type that the plan gives the EigenLisp FASL format (design-specification, `plan/08-naming-and-identifiers.md`, 8.3), not `fasl`.
+
 ## [0.20.0] - 2026-12-31
 
 [#34](https://github.com/EigenLisp/common-lisp-core/pull/34)
@@ -317,6 +332,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.21.0]: https://github.com/EigenLisp/common-lisp-core/pull/36
 [0.20.0]: https://github.com/EigenLisp/common-lisp-core/pull/34
 [0.19.0]: https://github.com/EigenLisp/common-lisp-core/pull/31
 [0.18.0]: https://github.com/EigenLisp/common-lisp-core/pull/30

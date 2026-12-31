@@ -49,11 +49,19 @@
                            "unknown error")
                        code)))))
 
-(defun %check-system-result (result operation)
-  "RESULT, unless it is negative, when an error is signaled for OPERATION."
-  (if (minusp result)
-      (error 'operating-system-error :operation operation :code (- result))
-      result))
+(define-condition operating-system-file-error (operating-system-error file-error) ()
+  (:documentation "The failure of an operation of the operating system on a named
+file or directory: a FILE-ERROR, as the standard requires of the functions on
+files (CLHS 20.2), and an OPERATING-SYSTEM-ERROR, which gives the code."))
+
+(defun %check-system-result (result operation &optional pathname)
+  "RESULT, unless it is negative, when an error is signaled for OPERATION: of
+type OPERATING-SYSTEM-FILE-ERROR, with PATHNAME, when PATHNAME is given, and
+otherwise of type OPERATING-SYSTEM-ERROR."
+  (cond ((not (minusp result)) result)
+        (pathname (error 'operating-system-file-error :operation operation :code (- result)
+                                                      :pathname pathname))
+        (t (error 'operating-system-error :operation operation :code (- result)))))
 ;;; Octets: strings are passed to the system as UTF-8, ended by a zero octet.
 
 (defun %string-octets (string &optional (terminate t))
@@ -95,7 +103,7 @@
 (defun %open-file-descriptor (path mode)
   "A descriptor of the file PATH opened in MODE, a combination of the bits
 +OPEN-READ+ and the others."
-  (%check-system-result (%open-file (%string-octets path) mode) (format nil "Opening ~S" path)))
+  (%check-system-result (%open-file (%string-octets path) mode) (format nil "Opening ~S" path) path))
 (defun %close-file-descriptor (descriptor) (%close-file descriptor))
 
 (defun %read-into (descriptor buffer start count)
@@ -131,7 +139,7 @@ number read, 0 at the end of the file."
 (defun %directory-entries (path)
   "The names of the entries of the directory PATH, without . and .."
   (let ((handle (%check-system-result (%os-open-directory (%string-octets path))
-                                      (format nil "Opening the directory ~S" path)))
+                                      (format nil "Opening the directory ~S" path) path))
         (buffer (%make-octet-buffer 8192))
         (names nil))
     (unwind-protect
@@ -147,15 +155,16 @@ number read, 0 at the end of the file."
     (nreverse names)))
 
 (defun %delete-file (path)
-  (%check-system-result (%os-delete-file (%string-octets path)) (format nil "Deleting ~S" path)))
+  (%check-system-result (%os-delete-file (%string-octets path)) (format nil "Deleting ~S" path) path))
 (defun %rename-file (from to)
   (%check-system-result (%os-rename-file (%string-octets from) (%string-octets to))
-                        (format nil "Renaming ~S" from)))
+                        (format nil "Renaming ~S" from) from))
 (defun %make-directory (path)
   (let ((result (%os-make-directory (%string-octets path))))
-    (unless (%file-status path) (%check-system-result result (format nil "Making the directory ~S" path)))))
+    (unless (%file-status path)
+      (%check-system-result result (format nil "Making the directory ~S" path) path))))
 (defun %change-directory (path)
-  (%check-system-result (%os-change-directory (%string-octets path)) (format nil "Changing to ~S" path)))
+  (%check-system-result (%os-change-directory (%string-octets path)) (format nil "Changing to ~S" path) path))
 
 ;;; Time
 

@@ -85,10 +85,10 @@ kind, or NIL when there is no such file. A symbolic link is followed."
 
 (defun delete-directory (pathname)
   "Deletes the empty directory of PATHNAME, and returns T. Signals an error of
-type OPERATING-SYSTEM-ERROR when it cannot be deleted."
+type FILE-ERROR when it cannot be deleted."
   (let ((name (string-right-trim "/" (native-namestring (merge-pathnames pathname)))))
     (%check-system-result (%os-remove-directory (%string-octets name))
-                          (format nil "Deleting the directory ~S" name))
+                          (format nil "Deleting the directory ~S" name) name)
     t))
 
 (defun current-directory ()

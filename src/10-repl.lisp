@@ -14,13 +14,31 @@ of concept.")
   "Evaluates FORM in the null lexical environment."
   (compile-toplevel-values form))
 
-;;; Like COMPILE-TOPLEVEL, but returns the values of the last form evaluated.
+(defun %compile-toplevel-forms (forms)
+  "Evaluates FORMS in order as top-level forms, and returns the values of the
+last, or NIL when there are none."
+  (let ((results (list nil)))
+    (dolist (form forms (values-list results))
+      (setq results (multiple-value-list (compile-toplevel-values form))))))
+
 (defun compile-toplevel-values (form)
+  "Evaluates the top-level FORM, as COMPILE-TOPLEVEL does, and returns the
+values of the last form evaluated. The subforms of PROGN, of LOCALLY without
+declarations and of EVAL-WHEN with the situation :EXECUTE are themselves
+evaluated as top-level forms, one after another, as COMPILE-FILE processes
+them (CLHS 3.2.3.1), so that a macro that one defines is in effect for the
+next."
   (cond ((and (consp form) (eq (car form) 'progn))
          ;; A PROGN of no forms returns NIL (CLHS PROGN).
-         (let ((results (list nil)))
-           (dolist (subform (cdr form) (values-list results))
-             (setq results (multiple-value-list (compile-toplevel-values subform))))))
+         (%compile-toplevel-forms (cdr form)))
+        ((and (consp form) (eq (car form) 'locally)
+              (not (and (consp (cadr form)) (eq (car (cadr form)) 'declare))))
+         (%compile-toplevel-forms (cdr form)))
+        ((and (consp form) (eq (car form) 'eval-when) (consp (cdr form)) (listp (cadr form)))
+         ;; Outside COMPILE-FILE, only :EXECUTE (or EVAL) matters (CLHS EVAL-WHEN).
+         (if (or (member :execute (cadr form)) (member 'eval (cadr form)))
+             (%compile-toplevel-forms (cddr form))
+             nil))
         ((and (consp form) (symbolp (car form)) (not (%special-form-p (car form)))
               (get (car form) '%macro-function))
          (compile-toplevel-values (macroexpand-1 form)))
@@ -141,7 +159,7 @@ returns a function that signals an error when called."
 (defun lisp-implementation-version ()
   "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
 LISP-IMPLEMENTATION-VERSION)."
-  "0.20.0")
+  "0.21.0")
 (defun software-type ()
   "The operating system of the host (CLHS, SOFTWARE-TYPE)."
   (if (%host-windows-p) "Windows" "Linux"))
@@ -238,4 +256,7 @@ and prints forms from the standard input until its end, and exits with status
   (format *error-output* "~&Error: ~A~%" (%condition-report condition))
   (%halt 1))
 
-(defun quit (&optional (status 0)) (%halt status))
+(defun quit (&optional (status 0))
+  "Ends the process with the exit status STATUS, without finishing output on
+streams."
+  (%halt status))

@@ -21,7 +21,11 @@
   "When true, the reader reads tokens and dispatching macros as NIL (CLHS,
 *READ-SUPPRESS*).")
 (defvar *features*
-  (list :eigenlisp :common-lisp :ansi-cl :x86-64 (if (= (%os-host-system) 1) :windows :linux) :64-bit)
+  (append (list :eigenlisp :common-lisp :ansi-cl :x86-64)
+          ;; :UNIX names the family of the host, as in SBCL, Clozure CL and
+          ;; ECL, for programs that test for it, such as UIOP.
+          (if (= (%os-host-system) 1) (list :windows) (list :unix :linux))
+          (list :64-bit))
   "The features of this implementation, as keywords.")
 
 ;;; The source of characters: :STANDARD-INPUT, or a cons of a string and the

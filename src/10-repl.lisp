@@ -149,9 +149,20 @@ returns a function that signals an error when called."
   name)
 (defun makunbound (symbol) (%object-set (%check-symbol symbol) 1 (%unbound)) symbol)
 (defun room (&optional (detail :default))
-  "Collects garbage and prints the octets of the heap in use (CLHS, ROOM)."
+  "Collects garbage and prints the octets of the heap in use (CLHS, ROOM): with
+DETAIL NIL, only those; with :DEFAULT, also the size of the current space of the
+dynamic space; with T, also its cap, set by the runtime option
+--dynamic-space-size. The size grows as the program needs, up to the cap and
+the limit of the host, whichever is lower (VLM draft 0, 4.2)."
   (%collect-garbage)
-  (format t "~&The heap holds ~D octets of ~D.~%" (%heap-in-use) 67108864)
+  (format t "~&The heap holds ~D octets~:[.~;~:* of a space of ~D octets.~]~%"
+          (%heap-in-use) (and detail (%heap-size 0)))
+  (when (eq detail t)
+    (let ((cap (%heap-size 1)))
+      (if (zerop cap)
+          (format t "The space may grow up to the limit of the host.~%")
+          (format t "The space may grow up to ~D octets, or the limit of the host if that is lower.~%"
+                  cap))))
   (values))
 (defun lisp-implementation-type ()
   "The name of the implementation (CLHS, LISP-IMPLEMENTATION-TYPE)."
@@ -159,7 +170,7 @@ returns a function that signals an error when called."
 (defun lisp-implementation-version ()
   "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
 LISP-IMPLEMENTATION-VERSION)."
-  "0.21.0")
+  "0.21.1")
 (defun software-type ()
   "The operating system of the host (CLHS, SOFTWARE-TYPE)."
   (if (%host-windows-p) "Windows" "Linux"))

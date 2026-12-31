@@ -384,6 +384,9 @@ invokes the debugger."
         ((16) (error 'floating-point-underflow :operands (list object)))
         ((17) (error 'division-by-zero :operands (list object)))
         ((18) (error 'floating-point-invalid-operation :operands (list object)))
+        ;; An operand of an instruction that is a fixnum out of the range that
+        ;; the instruction accepts, such as a selector of HEAP-SIZE.
+        ((19) (error "~S is out of the range of an operand of the VLM." object))
         (t (error "Trap" code object)))
     (use-value (value) :report "Use a value in place of the result." value)))
 

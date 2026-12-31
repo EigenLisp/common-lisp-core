@@ -9,6 +9,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 ### Fixed
 
 - `room` reports the size of the current space of the dynamic space, which now grows (VLM 0.11.0), and with the argument T its cap, where it reported a fixed size of 64 MiB. Core requires VLM 0.11.0, for the instruction `heap-size`.
+- The trap handler reports the trap code 19 of VLM 0.11.0, an operand out of range, as an error naming the operand.
 
 ## [0.21.0] - 2026-12-31
 

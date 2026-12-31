@@ -226,7 +226,7 @@ failures."
       (dolist (line (run-kernel *core-image* ""))
         (write-line line))
       ;; Compiled files that an earlier image wrote do not load in this one.
-      (dolist (fasl (directory (merge-pathnames "**/*.fasl" root)))
+      (dolist (fasl (directory (merge-pathnames "**/*.efasl" root)))
         (delete-file fasl))
       (format t "~&Building the suite image~%")
       (build-suite root results)

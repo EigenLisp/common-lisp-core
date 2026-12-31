@@ -141,7 +141,7 @@ returns a function that signals an error when called."
 (defun lisp-implementation-version ()
   "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
 LISP-IMPLEMENTATION-VERSION)."
-  "0.20.0")
+  "0.21.0")
 (defun software-type ()
   "The operating system of the host (CLHS, SOFTWARE-TYPE)."
   (if (%host-windows-p) "Windows" "Linux"))

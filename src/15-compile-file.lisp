@@ -25,7 +25,9 @@
 ;;;; is compiled and called when the file is loaded.
 
 (defconstant +fasl-version+ 4 "The version of the format of FASL files.")
-(defvar *fasl-type* "fasl" "The type of the pathnames of compiled files.")
+(defvar *fasl-type* "efasl"
+  "The type of the pathnames of compiled files, which are in the EigenLisp FASL
+format.")
 
 ;;; The operations of a FASL.
 (defconstant +fasl-nil+ 0)

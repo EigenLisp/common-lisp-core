@@ -554,7 +554,7 @@ function, or a :GLOBAL-FUNCTION node."
         (%os-clock 1 clock) (%os-sleep 1 sleep) (%os-argument-count 0 process-argument-count)
         (%os-argument 2 process-argument) (%os-environment-count 0 environment-count)
         (%os-environment-entry 2 environment-entry) (%os-make-pipe 1 make-pipe) (%os-spawn 6 spawn)
-        (%os-wait-process 1 wait-process) (%os-socket-connect 2 socket-connect)
+        (%os-wait-process 1 wait-process) (%os-poll-process 1 poll-process) (%os-kill-process 2 kill-process) (%os-socket-connect 2 socket-connect)
         (%os-socket-listen 3 socket-listen) (%os-socket-accept 1 socket-accept)
         (%os-socket-local-port 1 socket-local-port) (%os-udp-socket 0 udp-socket) (%os-send-to 4 send-to)
         (%os-receive 2 receive) (%os-host-system 0 host-system) (%os-name-server 2 name-server) (%heap-in-use 0 heap-in-use)

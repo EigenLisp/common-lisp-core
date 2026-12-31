@@ -370,36 +370,6 @@ file that COMPILE-FILE wrote is loaded as compiled code. *READTABLE* and
             (let ((values (multiple-value-list (eval form))))
               (when print (format t "~&~{~S~^ ~}~%" values)))))))
 
-;;; Processes
-
-(defun run-program (program arguments &key input (output nil) (error nil))
-  "Runs PROGRAM, found through PATH, with ARGUMENTS, strings, and waits for it.
-OUTPUT and ERROR are NIL to discard the stream, T to share this process's, or
-:STRING to collect it; INPUT is NIL, T, or a string given to the program.
-Returns the exit status, and the output and error output collected."
-  (multiple-value-bind (output-read output-write) (if (eq output :string) (%pipe) (values nil nil))
-    (multiple-value-bind (error-read error-write) (if (eq error :string) (%pipe) (values nil nil))
-      (multiple-value-bind (input-read input-write) (if (stringp input) (%pipe) (values nil nil))
-        (let* ((null (%open-file-descriptor (%null-device) (logior +open-read+ +open-write+)))
-               (pid (%spawn program arguments
-                            :input (cond (input-read input-read) ((eq input t) nil) (t null))
-                            :output (cond (output-write output-write) ((eq output t) nil) (t null))
-                            :error (cond (error-write error-write) ((eq error t) nil) (t null)))))
-          (%close-file-descriptor null)
-          (dolist (d (list output-write error-write input-read)) (when d (%close-file-descriptor d)))
-          (when input-write
-            (%write-all input-write (%string-octets input nil))
-            (%close-file-descriptor input-write))
-          (let ((output-string (and output-read (%drain-descriptor output-read)))
-                (error-string (and error-read (%drain-descriptor error-read))))
-            (values (%wait-process pid) output-string error-string)))))))
-
-(defun %drain-descriptor (descriptor)
-  (let ((stream (%make-stream :fd :descriptor descriptor)) (codes nil))
-    (loop (let ((code (%stream-read-code stream)))
-            (when (< code 0) (close stream) (return (map 'string #'code-char (nreverse codes))))
-            (push code codes)))))
-
 ;;; Sockets
 
 (defun socket-connect (host port)

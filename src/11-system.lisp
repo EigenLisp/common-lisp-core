@@ -260,20 +260,34 @@ directory, otherwise the first match in the directories of PATH."
                 (when (>= end (length path)) (return program))
                 (setq start (+ end 1)))))))
 
-(defun %spawn (program arguments &key input output error)
+(defun %spawn (program arguments &key input output error (environment (%environment)))
   "Runs PROGRAM with ARGUMENTS, strings, with the descriptors INPUT, OUTPUT and
-ERROR as its standard streams (NIL shares the stream of this process); returns
-the identifier of the process."
+ERROR as its standard streams (NIL shares the stream of this process), and the
+ENVIRONMENT, a list of strings NAME=VALUE; returns the identifier of the
+process."
   (%check-system-result
    (%os-spawn (%string-octets (%search-path program))
               (coerce (mapcar #'%string-octets (cons program arguments)) 'vector)
-              (coerce (mapcar #'%string-octets (%environment)) 'vector)
+              (coerce (mapcar #'%string-octets environment) 'vector)
               (or input -1) (or output -1) (or error -1))
    (format nil "Running ~S" program)))
 
 (defun %wait-process (pid)
   "Waits for the process PID to end; returns its exit status."
   (%check-system-result (%os-wait-process pid) "Waiting for a process"))
+
+(defun %poll-process (pid)
+  "The exit status of the process PID if it has ended, and otherwise NIL, at
+once, without waiting."
+  (let ((result (%os-poll-process pid)))
+    (if (= result -11)
+        nil
+        (%check-system-result result "Polling a process"))))
+
+(defun %kill-process (pid signal)
+  "Sends the signal SIGNAL, a number, to the process PID; on Windows, ends it
+with the exit code 128 plus SIGNAL."
+  (%check-system-result (%os-kill-process pid signal) "Killing a process"))
 
 (defun %exit (status) (%halt status))
 

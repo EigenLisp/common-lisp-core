@@ -2,6 +2,23 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.20.0] - 2026-12-31
+
+[#34](https://github.com/EigenLisp/common-lisp-core/pull/34)
+
+### Added
+
+- A public interface to the host system, exported from `eigl` (`36-system-interface.lisp`; design-specification, decision 2.26), for libraries ported to Core: `getenv` and `(setf getenv)`, `command-line-arguments`; `native-namestring`, `parse-native-namestring`, `file-kind`, `delete-directory`, `current-directory` and its setf; `run-program`, the structure `process`, `process-exit-code`, `process-alive-p`, `process-wait` and `process-kill`; `*stdin*`, `*stdout*` and `*stderr*`.
+- The primitives `%os-poll-process` and `%os-kill-process`, for the VLM instructions `poll-process` and `kill-process` (virtual-lisp-machine #15, version 0.9.0, which Core now requires).
+
+### Changed
+
+- `run-program` replaces the internal function of the same name in `13-files.lisp`. Changes made by `(setf getenv)` are passed to the programs it launches, and are not kept in a saved image.
+
+### Fixed
+
+- A stray parenthesis in the tests, which made the REPL signal an error after the last check, unreported because the harness shows the error output only of a failing run.
+
 ## [0.19.0] - 2026-12-30
 
 [#31](https://github.com/EigenLisp/common-lisp-core/pull/31)
@@ -300,6 +317,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.20.0]: https://github.com/EigenLisp/common-lisp-core/pull/34
 [0.19.0]: https://github.com/EigenLisp/common-lisp-core/pull/31
 [0.18.0]: https://github.com/EigenLisp/common-lisp-core/pull/30
 [0.17.0]: https://github.com/EigenLisp/common-lisp-core/pull/29

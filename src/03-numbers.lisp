@@ -30,8 +30,8 @@
 
 (setq *inline-primitives*
       (append *inline-primitives*
-              '((%double-high-bits 1 (double-bits drop))
-                (%double-low-bits 1 (double-bits swap drop)))))
+              '((%double-high-bits 1 double-high-bits)
+                (%double-low-bits 1 double-low-bits))))
 
 (defconstant most-positive-fixnum 4611686018427387903)
 (defconstant most-negative-fixnum (%fixnum-sub (%fixnum-sub 0 4611686018427387903) 1))

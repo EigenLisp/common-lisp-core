@@ -17,6 +17,7 @@ Core is booted from source by the seed of the VLM, without a host Lisp: the seed
 | `src/31-native.lisp` | Native code, translated from bytecode by the templates of the VLM |
 | `src/32-ssa.lisp` to `src/35-ssa-bytecode.lisp` | The optimizing compiler: the SSA form, the translation into it, its optimizations, and the generation of bytecode from it |
 | `src/99-image.lisp`, `src/boot.lisp` | The saving of the image, and the driver of the boot |
+| `contrib/asdf/asdf.lisp` | ASDF 3.3.7 with UIOP, built from the fork [EigenLisp/asdf](https://github.com/EigenLisp/asdf), commit `b4aaaf42` of its branch `eigenlisp-port`; distributed under its own MIT-style license, in its header |
 
 ## Building and Testing
 
@@ -26,7 +27,7 @@ The build requires SBCL, the repositories [metamachine](https://github.com/Eigen
 sbcl --script test/run.lisp
 ```
 
-builds the kernel into `build/`, boots Core and saves `build/core.image`, and runs the tests: those of the compiler, its self-compilation, the boot, the tests of Core, a session of the REPL, the banner, the self-compilation of the optimizing compiler, and the documentation of the standard symbols. Its exit status is 0 when every test passes. Environment variables change the build:
+builds the kernel into `build/`, boots Core and saves `build/core.image`, and runs the tests: those of the compiler, its self-compilation, the boot, the tests of Core, a session of the REPL, the banner, the self-compilation of the optimizing compiler, and the documentation of the standard symbols; on Linux, it then compiles ASDF into `build/contrib/asdf.efasl` and loads it by `require`. Its exit status is 0 when every test passes. Environment variables change the build:
 
 | Variable | Effect |
 |---|---|
@@ -41,7 +42,7 @@ builds the kernel into `build/`, boots Core and saves `build/core.image`, and ru
 build/eigenlisp build/core.image
 ```
 
-starts the REPL, with a banner; `--nologo` omits its art, and `--noinform` all of it.
+starts the REPL, with a banner; `--nologo` omits its art, and `--noinform` all of it. `(require "asdf")` loads ASDF from the directory `contrib/` beside the image, or in the directory named by `EIGENLISP_HOME`; the functions in `eigl:*module-provider-functions*` decide where `require` finds a module, and ASDF adds one that loads its systems.
 
 ## ansi-test and Benchmarks
 

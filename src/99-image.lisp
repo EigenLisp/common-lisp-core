@@ -17,8 +17,19 @@ calling FUNCTION with no arguments. Returns true when the image is written."
   ;; that of UNWIND-PROTECT, may be in effect when the image is saved.
   (let ((table *%environment-table*))
     (setq *%environment-table* nil)
-    (prog1 (%save-image function (%list-to-octets (append (%string-codes (%character-string path) 0) (list 0))))
+    (prog1 (%save-image (lambda ()
+                          (%note-image-start)
+                          (funcall function))
+                        (%list-to-octets (append (%string-codes (%character-string path) 0) (list 0))))
       (setq *%environment-table* table))))
+
+(defun %note-image-start ()
+  "Records, as the image starts, the truename of the image, the second argument
+of the command line, before the program can change the current directory."
+  (let ((arguments (command-line-arguments)))
+    (setq *image-pathname*
+          (and (cdr arguments)
+               (ignore-errors (truename (parse-native-namestring (second arguments))))))))
 
 (defun save-image-and-quit (path function)
   "Saves an image to the file PATH, a string, that starts by calling FUNCTION,
@@ -29,7 +40,8 @@ form is abandoned, outside the special bindings of the loop."
 
 ;;; The extensions of EigenLisp, exported from the package EIGENLISP.
 (let ((names (mapcar #'intern
-                     '("SAVE-IMAGE" "SAVE-IMAGE-AND-QUIT" "*EVALUATOR-MODE*" "QUIT" "WITH-FLOAT-TRAPS-MASKED"
+                     '("SAVE-IMAGE" "SAVE-IMAGE-AND-QUIT" "*EVALUATOR-MODE*" "*IMAGE-PATHNAME*"
+                       "*MODULE-PROVIDER-FUNCTIONS*" "QUIT" "WITH-FLOAT-TRAPS-MASKED"
                        ;; The system interface (36-system-interface.lisp).
                        "GETENV" "COMMAND-LINE-ARGUMENTS" "NATIVE-NAMESTRING" "PARSE-NATIVE-NAMESTRING"
                        "FILE-KIND" "DELETE-DIRECTORY" "CURRENT-DIRECTORY" "RUN-PROGRAM" "PROCESS" "PROCESSP"

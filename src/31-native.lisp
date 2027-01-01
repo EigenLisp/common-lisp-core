@@ -120,7 +120,7 @@ native code can be installed; its bytecode is kept, and serves when it cannot
 (plan decision 2.22, item 5)."
   (when (and *%native-code* (%native-table))
     (multiple-value-bind (native relocations) (%translate-to-native code)
-      (%install-code code native relocations)))
+      (%install-code code native relocations nil)))
   code)
 
 (defun %nativize-image ()
@@ -135,5 +135,5 @@ code cannot be made or installed keep running their bytecode."
         (dotimes (index (%code-objects vector) installed)
           (let ((code (svref vector index)))
             (multiple-value-bind (native relocations) (ignore-errors (%translate-to-native code))
-              (when (and native (%install-code code native relocations))
+              (when (and native (%install-code code native relocations nil))
                 (incf installed))))))))

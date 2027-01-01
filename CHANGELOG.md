@@ -2,6 +2,16 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.22.0] - 2027-01-01
+
+[#39](https://github.com/EigenLisp/common-lisp-core/pull/39)
+
+### Added
+
+- `(require "asdf")` loads ASDF, with UIOP, distributed with Core (plan decision 2.26, item 5). The file `contrib/asdf/asdf.lisp` is built from the fork EigenLisp/asdf, commit `b4aaaf42` of its branch `eigenlisp-port`. The build compiles it into `contrib/asdf.efasl` beside the image, on Linux; UIOP is not yet ported to Windows.
+- `require` without pathnames calls the functions of `eigl:*module-provider-functions*` in order, each with the name of the module, until one loads it (CLHS, REQUIRE: the mechanism is implementation-dependent). An error is signaled when none does. By default, the modules distributed with Core are loaded from `contrib/` in the directory named by the environment variable `EIGENLISP_HOME`, or else in the directory of the image: the file of the module's name in lower case, of type `efasl`, or else `lisp`. ASDF adds its own provider, which loads its systems.
+- `eigl:*image-pathname*`: the truename of the image from which Core was started, recorded as the image starts, or NIL.
+
 ## [0.21.2] - 2027-01-01
 
 [#38](https://github.com/EigenLisp/common-lisp-core/pull/38)
@@ -349,6 +359,7 @@ The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](http
 
 - The Core of the proof-of-concept pass: the bootstrap layer, the compiler to VLM bytecode, which compiles itself, and the rest of Core, compiled.
 
+[0.22.0]: https://github.com/EigenLisp/common-lisp-core/pull/39
 [0.21.2]: https://github.com/EigenLisp/common-lisp-core/pull/38
 [0.21.1]: https://github.com/EigenLisp/common-lisp-core/pull/37
 [0.21.0]: https://github.com/EigenLisp/common-lisp-core/pull/36

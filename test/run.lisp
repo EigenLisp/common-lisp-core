@@ -293,6 +293,41 @@ RUN-REPL-TEST."
       (write-octets "repl-input.lisp" (program-octets "(+ 1 2)" "(values 1 :two \"three\")" "(car 5)"
                                                       "(list * **)")))))
 
+(defun build-contrib (kernel image)
+  "Compiles, from IMAGE on KERNEL, the modules distributed with Core into the
+directory contrib/ beside the image, and returns true when each is compiled:
+ASDF, from contrib/asdf/asdf.lisp of this repository (plan decision 2.26,
+item 5)."
+  (format t "~&Compilation of the modules of Core, from the image~%")
+  (let* ((directory (merge-pathnames "contrib/" *build-directory*))
+         (output (host-path (merge-pathnames "asdf.efasl" directory))))
+    (ensure-directories-exist directory)
+    (multiple-value-bind (text error status)
+        (run-kernel kernel (list image "--noinform")
+                    (program-octets
+                     (format nil "(eigl:quit (if (compile-file ~S :output-file ~S) 0 1))"
+                             (host-path (source-file "contrib/asdf/asdf.lisp")) output)))
+      (declare (ignore text))
+      (let ((passed (and (zerop status) (zerop (length error)) (probe-file output))))
+        (format t "~:[failed~%~A~;passed~%~]" passed error)
+        passed))))
+
+(defun run-require-test (kernel image)
+  "Loads ASDF by REQUIRE, from IMAGE on KERNEL, and returns true when its
+version is that of the fork, REQUIRE does not load it twice, and ASDF has
+added its provider of modules, which loads systems, to those of Core."
+  (format t "~&ASDF by REQUIRE, from the image~%")
+  (let* ((output (run-kernel kernel (list image "--noinform")
+                             (program-octets "(require \"asdf\")"
+                                             "(format t \"~&version: ~A~%\" (funcall (find-symbol \"ASDF-VERSION\" \"ASDF\")))"
+                                             "(format t \"~&again: ~S~%\" (multiple-value-list (require :asdf)))"
+                                             "(format t \"~&hooked: ~S~%\" (and (member (find-symbol \"MODULE-PROVIDE-ASDF\" \"ASDF\") eigl:*module-provider-functions*) t))")))
+         (passed (and (search (format nil "version: 3.3.7~%") output)
+                      (search "again: NIL" output)
+                      (search "hooked: T" output))))
+    (format t "~:[failed: ~A~%~;passed~%~]" passed output)
+    passed))
+
 (defun main ()
   "Build the kernel, run the tests and exit with their status."
   (ensure-directories-exist *build-directory*)
@@ -322,7 +357,13 @@ RUN-REPL-TEST."
                    (run-repl-test kernel image)
                    (run-banner-test kernel image)
                    (run-optimizing-self-compilation-test kernel image)
-                   (run-documentation-test kernel image))))
+                   (run-documentation-test kernel image)
+                   ;; UIOP is not yet ported to Windows (the fork of ASDF, pull
+                   ;; request 1), so ASDF is built and loaded on Linux only.
+                   (if (eq *os* :windows)
+                       (progn (format t "~&ASDF by REQUIRE: skipped on Windows, where UIOP is not yet ported~%") t)
+                       (and (build-contrib kernel image)
+                            (run-require-test kernel image))))))
       (uiop:quit (if (every #'identity results) 0 1)))))
 
 (main)

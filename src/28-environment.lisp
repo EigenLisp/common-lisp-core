@@ -594,13 +594,53 @@ one, to *STANDARD-OUTPUT*."
   (pushnew (string module-name) *modules* :test #'string=)
   t)
 
+(defvar *image-pathname* nil
+  "The truename of the image from which Core was started, or NIL when Core was
+started from its seed or the image cannot be found.")
+
+(defun %contrib-directory ()
+  "The directory of the modules distributed with Core: contrib/ in the
+directory named by the environment variable EIGENLISP_HOME, or else in the
+directory of the image; NIL when neither is known."
+  (let ((home (getenv "EIGENLISP_HOME")))
+    (cond ((and home (plusp (length home)))
+           (merge-pathnames "contrib/" (parse-native-namestring home :as-directory t)))
+          (*image-pathname*
+           (merge-pathnames "contrib/" (make-pathname :name nil :type nil :version nil
+                                                       :defaults *image-pathname*))))))
+
+(defun %contrib-module-provider (name)
+  "Loads the module NAME from the directory of the modules of Core: the file of
+its name in lower case and of type efasl, or else of type lisp. Returns true
+when it loads one, and NIL otherwise."
+  (let ((directory (%contrib-directory)))
+    (when directory
+      (dolist (type '("efasl" "lisp") nil)
+        (let ((file (probe-file (make-pathname :name (string-downcase name) :type type
+                                               :defaults directory))))
+          (when file
+            (load file)
+            (return t)))))))
+
+(defvar *module-provider-functions* (list '%contrib-module-provider)
+  "The functions that REQUIRE calls in order, each with the name of a module, a
+string, when it is given no pathnames, until one returns true: each loads the
+module and returns true, or returns NIL. By default, the modules distributed
+with Core are loaded from its directory of modules (see %CONTRIB-DIRECTORY).")
+
 (defun require (module-name &optional pathnames)
-  "Loads the files PATHNAMES, unless the module MODULE-NAME is provided."
+  "Loads the module MODULE-NAME, unless it is provided: from the files
+PATHNAMES, or, when none are given, by the first function of
+*MODULE-PROVIDER-FUNCTIONS* that loads it. An error is signaled when none
+does (CLHS, REQUIRE: without PATHNAMES, the mechanism is
+implementation-dependent)."
   (let ((name (string module-name)))
     (unless (member name *modules* :test #'string=)
-      (unless pathnames (error "No pathnames are given to load the module ~S." name))
-      (dolist (pathname (if (listp pathnames) pathnames (list pathnames)))
-        (load pathname)))
+      (if pathnames
+          (dolist (pathname (if (listp pathnames) pathnames (list pathnames)))
+            (load pathname))
+          (unless (some (lambda (provider) (funcall provider name)) *module-provider-functions*)
+            (error "No provider of modules loads the module ~S." name))))
     (values)))
 
 ;;; The environment and the machine (CLHS 25.1)

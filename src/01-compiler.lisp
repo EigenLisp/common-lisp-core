@@ -561,8 +561,8 @@ function, or a :GLOBAL-FUNCTION node."
         (%os-entropy 1 entropy) (%os-time-zone 1 time-zone) (%forward-object 2 forward-object)
         (%collect-garbage 0 collect)
         (%set-car 2 set-car) (%set-cdr 2 set-cdr)
-        (%fixnum-quotient 2 (fixnum-truncate drop))
-        (%fixnum-remainder 2 (fixnum-truncate swap drop))))
+        (%fixnum-quotient 2 fixnum-quotient)
+        (%fixnum-remainder 2 fixnum-remainder)))
 
 ;;; The instructions that make values, not one value.
 (setq *multiple-value-instructions* (quote (values-list apply-list)))

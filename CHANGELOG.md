@@ -2,6 +2,14 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.22.1] - 2027-01-01
+
+[#40](https://github.com/EigenLisp/common-lisp-core/pull/40)
+
+### Fixed
+
+- The value of a trap handler that returns, as `use-value` makes, takes the place of the result of the inline primitive that trapped, and the values computed before it are kept. Before, `(handler-bind ((type-error (lambda (c) (use-value 2d0 c)))) (list 10 20 (%double-add 'a 1d0) 30))` signaled that 10 was not a function, and `use-value` after `(%fixnum-quotient 5 0)` inside a `list` form signaled that 1 was not a stream. The VLM fixed the instructions in 0.15.0; Core's inline primitives `%fixnum-quotient`, `%fixnum-remainder`, `%double-high-bits` and `%double-low-bits` now use its new instructions `fixnum-quotient`, `fixnum-remainder`, `double-high-bits` and `double-low-bits`. Requires VLM 0.15.0.
+
 ## [0.22.0] - 2027-01-01
 
 [#39](https://github.com/EigenLisp/common-lisp-core/pull/39)

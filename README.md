@@ -16,6 +16,8 @@ Core is booted from source by the seed of the VLM, without a host Lisp: the seed
 | `src/02-macros.lisp` to `src/30-pathnames.lisp` | The rest of the language, in Common Lisp |
 | `src/31-native.lisp` | Native code, translated from bytecode by the templates of the VLM |
 | `src/32-ssa.lisp` to `src/35-ssa-bytecode.lisp` | The optimizing compiler: the SSA form, the translation into it, its optimizations, and the generation of bytecode from it |
+| `src/36-system-interface.lisp` | The system interface of the package `EIGENLISP`, which UIOP calls: the environment, files and directories, processes and the standard streams |
+| `src/37-native-lowering.lisp` | The native back end of the optimizing compiler, its first stages: the SSA form lowered to machine operations, taken out of SSA and allocated |
 | `src/99-image.lisp`, `src/boot.lisp` | The saving of the image, and the driver of the boot |
 | `contrib/asdf/asdf.lisp` | ASDF 3.3.7 with UIOP, built from the fork [EigenLisp/asdf](https://github.com/EigenLisp/asdf), commit `b4aaaf42` of its branch `eigenlisp-port`; distributed under its own MIT-style license, in its header |
 

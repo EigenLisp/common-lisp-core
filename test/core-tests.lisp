@@ -2293,6 +2293,14 @@ RUN-PROGRAM."
     (block done () (return %3))))
 (check 'ssa-text-round-trip *test-ssa-sum* (%ssa-print (%ssa-read *test-ssa-sum*)))
 (check 'ssa-check-loop nil (%ssa-check (%ssa-read *test-ssa-sum*)))
+;; Constant propagation leaves constants as the arguments of phi-functions.
+(check 'ssa-phi-constant-round-trip
+       '(function f (%1) (block entry () (jump head))
+         (block head ((%2 (phi (entry 0) (head %3)))) (%3 (%fixnum-add %2 %1)) (branch %3 head done))
+         (block done () (return %2)))
+       (%ssa-print (%ssa-read '(function f (%1) (block entry () (jump head))
+                                (block head ((%2 (phi (entry 0) (head %3)))) (%3 (%fixnum-add %2 %1)) (branch %3 head done))
+                                (block done () (return %2))))))
 (check 'ssa-predecessors '(entry body)
        (mapcar #'%ssa-block-label
                (%ssa-block-predecessors (%ssa-find-block 'head (%ssa-function-blocks (%ssa-read *test-ssa-sum*))))))
@@ -2608,6 +2616,184 @@ the compiler of the boot's code returns at all."
                                    (list ,(test-random-form 3 '(a b c) nil nil nil) "s")))
                         `(lambda (a b c) ,(test-random-form 5 '(a b c) nil nil nil)))
                     (list (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10) (- (test-lcg-below 21) 10)))))
+;;; The native back end, its first stages (native back end draft 0, sections 3
+;;; and 4): a function lowered to machine operations, out of SSA and allocated
+;;; computes, run by an evaluator of the operations over its locations, what the
+;;; function computes compiled to bytecode. The evaluator runs on words of 64
+;;; bits, a fixnum N as the word 2N, NIL and T as their tagged addresses.
+(defparameter *test-native-addresses* '(("nil-object" . #x10000) ("t-object" . #x20000))
+  "The addresses of the items of the kernel's data, in the evaluator.")
+
+(defun test-native-word (integer)
+  "INTEGER reduced to a word of 64 bits."
+  (ldb (byte 64 0) integer))
+
+(defun test-native-signed (word)
+  "The signed value of WORD."
+  (if (logbitp 63 word) (- word (expt 2 64)) word))
+
+(defun test-native-encode (object)
+  "The word of OBJECT, a fixnum, NIL or T, in the evaluator."
+  (cond ((null object) (+ (cdr (assoc "nil-object" *test-native-addresses* :test #'string=)) 9))
+        ((eq object t) (+ (cdr (assoc "t-object" *test-native-addresses* :test #'string=)) 9))
+        (t (test-native-word (* 2 object)))))
+
+(defun test-native-decode (word)
+  "The object of WORD, a fixnum, NIL or T, in the evaluator."
+  (cond ((evenp word) (/ (test-native-signed word) 2))
+        ((= word (test-native-encode nil)) nil)
+        ((= word (test-native-encode t)) t)
+        (t (list :word word))))
+
+(defun test-native-operator (name)
+  "The function of two words that the machine operation NAME computes, as the
+Metamachine's evaluators of actions define it."
+  (labels ((truth (boolean) (if boolean 1 0))
+           (overflow (value) (truth (not (<= (- (expt 2 63)) value (- (expt 2 63) 1))))))
+    (case name
+      ((:add) (lambda (a b) (test-native-word (+ a b))))
+      ((:sub) (lambda (a b) (test-native-word (- a b))))
+      ((:mul) (lambda (a b) (test-native-word (* a b))))
+      ((:and) #'logand)
+      ((:or) #'logior)
+      ((:xor) #'logxor)
+      ((:shl) (lambda (a b) (test-native-word (ash a (mod b 64)))))
+      ((:shr) (lambda (a b) (ash a (- (mod b 64)))))
+      ((:sar) (lambda (a b) (test-native-word (ash (test-native-signed a) (- (mod b 64))))))
+      ((:eq) (lambda (a b) (truth (= a b))))
+      ((:ne) (lambda (a b) (truth (/= a b))))
+      ((:lt-s) (lambda (a b) (truth (< (test-native-signed a) (test-native-signed b)))))
+      ((:le-s) (lambda (a b) (truth (<= (test-native-signed a) (test-native-signed b)))))
+      ((:lt-u) (lambda (a b) (truth (< a b))))
+      ((:le-u) (lambda (a b) (truth (<= a b))))
+      ((:div-s) (lambda (a b) (test-native-word (truncate (test-native-signed a) (test-native-signed b)))))
+      ((:rem-s) (lambda (a b) (test-native-word (rem (test-native-signed a) (test-native-signed b)))))
+      ((:add-overflow-p) (lambda (a b) (overflow (+ (test-native-signed a) (test-native-signed b)))))
+      ((:sub-overflow-p) (lambda (a b) (overflow (- (test-native-signed a) (test-native-signed b)))))
+      ((:mul-overflow-p) (lambda (a b) (overflow (* (test-native-signed a) (test-native-signed b)))))
+      (t nil))))
+
+(defun test-native-run (native arguments)
+  "Runs the lowered function NATIVE on ARGUMENTS, fixnums, NIL or T: its value,
+:TRAP when it traps, :ARGUMENTS when their number is wrong, or :RUNAWAY when it
+runs more than 100000 operations."
+  (let* ((operations (coerce (loop for block in (%native-function-blocks native) append (second block))
+                             'simple-vector))
+         (registers (make-array 8 :initial-element :unset))
+         (slots (make-array (%native-function-slots native) :initial-element :unset))
+         (words (mapcar #'test-native-encode arguments))
+         (index 0)
+         (steps 0))
+    (labels ((read-operand (operand)
+               (let ((value (ecase (first operand)
+                              (:register (svref registers (second operand)))
+                              (:slot (svref slots (second operand)))
+                              (:argument (nth (second operand) words))
+                              (:constant (test-native-word (second operand))))))
+                 (when (eq value :unset) (error "The location ~S is read before it is set." operand))
+                 value))
+             (put (location value)
+               (ecase (first location)
+                 (:register (setf (svref registers (second location)) value))
+                 (:slot (setf (svref slots (second location)) value))))
+             (jump (label) (setq index (position (list :label label) operations :test #'equal))))
+      (loop
+        (let* ((operation (svref operations index))
+               (kind (first operation)))
+          (setq index (+ index 1) steps (+ steps 1))
+          (when (> steps 100000) (return :runaway))
+          (case kind
+            ((:label))
+            ((:jump) (jump (second operation)))
+            ((:branch-zero) (when (zerop (read-operand (second operation))) (jump (third operation))))
+            ((:move :constant) (put (second operation) (read-operand (third operation))))
+            ((:address) (put (second operation)
+                             (cdr (assoc (third operation) *test-native-addresses* :test #'string=))))
+            ((:check-arguments)
+             (unless (and (<= (second operation) (length arguments))
+                          (or (null (third operation)) (<= (length arguments) (third operation))))
+               (return :arguments)))
+            ((:native-trap) (return :trap))
+            ((:return) (return (test-native-decode (read-operand (second operation)))))
+            ((:not) (put (second operation) (test-native-word (lognot (read-operand (third operation))))))
+            ((:neg) (put (second operation) (test-native-word (- (read-operand (third operation))))))
+            (t (let* ((name (symbol-name kind))
+                      (suffix "-CONSTANT")
+                      (base (if (and (> (length name) (length suffix))
+                                     (string= suffix name :start2 (- (length name) (length suffix))))
+                                (intern (subseq name 0 (- (length name) (length suffix))) :keyword)
+                                kind))
+                      (function (test-native-operator base)))
+                 (unless function (error "The evaluator has no operation ~S." kind))
+                 (put (second operation)
+                      (funcall function (read-operand (third operation)) (read-operand (fourth operation))))))))))))
+
+(defun test-native-lower (form)
+  "The lowering of the lambda expression FORM, or NIL and the reason."
+  (%native-lower (%ssa-optimize (%ssa-translate-lambda form))))
+
+(defun test-native-same (form &rest argument-lists)
+  "Checks that FORM is lowered, and that its lowering computes, for each list of
+ARGUMENT-LISTS, what FORM compiled to bytecode returns, or traps or rejects the
+number of the arguments where that signals an error."
+  (multiple-value-bind (native reason) (test-native-lower form)
+    (check (list 'native-lowered form) nil reason)
+    (when native
+      (let ((compiled (%ssa-compile-lambda form)))
+        (dolist (arguments argument-lists)
+          (check (list 'native-lowering form arguments)
+                 (handler-case (apply compiled arguments) (error () :error))
+                 (let ((result (test-native-run native arguments)))
+                   (if (member result '(:trap :arguments)) :error result))))))))
+
+(when (boundp '*native-lowered-actions*)
+  ;; Branches, comparison, and the trap of a primitive.
+  (test-native-same '(lambda (x y) (if (%fixnum-less x y) (%fixnum-sub y x) (%fixnum-sub x y)))
+                    '(3 10) '(10 3) '(-5 5) '(7 7))
+  (test-native-same '(lambda (x) (%fixnum-add x 1)) '(41) '(-1) (list most-positive-fixnum))
+  ;; The test of BRANCH against NIL, and constants NIL and T.
+  (test-native-same '(lambda (x) (if x t nil)) '(nil) '(5) '(t))
+  (test-native-same '(lambda (x) (if x 1 2)) '(nil) '(0))
+  ;; A loop: phi-functions of constants and values, and a values token of one value.
+  (test-native-same '(lambda (n) (let ((s 0) (i 0))
+                                   (loop (when (%fixnum-equal i n) (return s))
+                                         (setq s (%fixnum-add s i) i (%fixnum-add i 1)))))
+                    '(0) '(1) '(10) '(100))
+  ;; A cycle of copies, broken by a temporary.
+  (test-native-same '(lambda (a b n) (loop (when (%fixnum-equal n 0) (return (%fixnum-sub a b)))
+                                          (psetq a b b a)
+                                          (setq n (%fixnum-sub n 1))))
+                    '(10 3 0) '(10 3 1) '(10 3 2) '(10 3 5))
+  ;; Three values rotated, a cycle of three copies.
+  (test-native-same '(lambda (a b c n) (loop (when (%fixnum-equal n 0)
+                                                (return (%fixnum-add (%fixnum-shift a 4) (%fixnum-add (%fixnum-shift b 2) c))))
+                                              (psetq a b b c c a)
+                                              (setq n (%fixnum-sub n 1))))
+                    '(1 2 3 0) '(1 2 3 1) '(1 2 3 2) '(1 2 3 4))
+  ;; Logic and shifts.
+  (test-native-same '(lambda (a b) (%fixnum-logxor (%fixnum-logand a b) (%fixnum-logior (%fixnum-shift a 3) b)))
+                    '(12 10) '(-7 100) '(0 0))
+  ;; Values used far from their definitions, which live in slots.
+  (test-native-same '(lambda (a b c)
+                      (let* ((p (%fixnum-add a b)) (q (%fixnum-sub p c)) (r (%fixnum-add q a))
+                             (s (%fixnum-logxor r p)) (u (%fixnum-add s q)))
+                        (%fixnum-add (%fixnum-add p q) (%fixnum-add (%fixnum-sub r s) u))))
+                    '(1 2 3) '(-40 17 5))
+  ;; The number of the arguments.
+  (test-native-same '(lambda (a b) (%fixnum-add a b)) '(1 2) '(1) '(1 2 3))
+  ;; What this step does not translate is reported, and falls back to templates.
+  (check 'native-not-translated-call t (stringp (nth-value 1 (test-native-lower '(lambda (x) (list x))))))
+  (check 'native-not-translated-values t (stringp (nth-value 1 (test-native-lower '(lambda (x) (values x x))))))
+  ;; Every location is a register of the eight, a slot of the frame or an argument.
+  (check 'native-locations t
+         (let ((native (test-native-lower '(lambda (a b c) (let* ((p (%fixnum-add a b)) (q (%fixnum-sub p c))) (%fixnum-add p q))))))
+           (labels ((valid (form)
+                      (cond ((atom form) t)
+                            ((eq (first form) :register) (< -1 (second form) 8))
+                            ((eq (first form) :slot) (< -1 (second form) (%native-function-slots native)))
+                            ((eq (first form) :v) nil)
+                            (t (every #'valid form)))))
+             (every (lambda (block) (valid (second block))) (%native-function-blocks native))))))
 (%write-string 1 "core tests: ")
 (%write-fixnum 1 *tests*)
 (%write-string 1 " run, ")

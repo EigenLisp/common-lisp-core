@@ -2,6 +2,24 @@
 
 The versions of EigenLisp Core. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html), by the rule of the [plan](https://github.com/EigenLisp/design-specification/blob/main/plan/02-decisions.md), decision 2.4, item 7: each merged pull request that changes Core gives it a new version. The interface of Core is the ANSI Common Lisp standard: behavior of the standard that Core lacked is added, and behavior that it had wrong is fixed. The versions up to 0.15.1 were assigned on 2026-12-29 by that rule; until 0.16.0, `lisp-implementation-version` stated `0.1.0 (proof of concept)`.
 
+## [0.23.0] - 2027-01-02
+
+[#41](https://github.com/EigenLisp/common-lisp-core/pull/41)
+
+### Added
+
+- The first stages of the native back end of the optimizing compiler (design-specification, native back end draft 0, sections 3 and 4), in `src/37-native-lowering.lisp`. `%native-lower` lowers a function of the SSA form to machine operations over virtual registers, takes it out of SSA, and gives the virtual registers registers and slots by the simple allocation. It returns the function as machine operations over locations, or `nil` and the reason when the function uses what this step does not translate, so that it falls back to templates (section 7). Nothing uses it yet: selection, encoding, maps and installation are the next step.
+  - An SSA instruction is lowered from the instructions of the VLM that the bytecode back end emits for it (section 3.2, item 8). Core simulates the bytecode's stack over operands and puts in place of each instruction the lowering of its action, with fresh virtual registers and labels. Constants are lowered from the actions that push them, and so is the test of `branch` against `nil`.
+  - Translated in this step: the inline primitives, constants that are fixnums, `nil` or `t`, required parameters, `check-arguments`, branches, jumps, phi-functions, and the return of one value, a values token of exactly one value included. Calls, closures, special variables, multiple values and dynamic frames are not, and neither are other constants.
+  - Phi-functions become parallel copies at the ends of the predecessors, sequenced, with a temporary to break a cycle.
+  - The simple allocation (section 4, item 5) gives one of the eight allocatable registers to a virtual register that lives within one unit (an SSA instruction, a terminator or the copies of an edge), or within a unit and the next of the same block with no collector point between them, when a register is free for the whole of its life. Every other virtual register has a slot of the frame of its own, never shared, which keeps its value reachable at least until its last use.
+- The build writes the lowering of the actions with the VLM's `write-lowered-actions` (VLM 0.16.0), and the boot loads it with the native templates, into `*native-lowered-actions*`.
+- Tests: an evaluator of the machine operations over their locations, in the tests, runs the lowering of functions of fixnum primitives, branches and loops, and checks it against the same functions compiled to bytecode. They include cycles of two and of three copies, values in slots, a trap, and the number of the arguments. With the copies made in order without a temporary, 5 checks fail; with every value given the same register, 22 fail.
+
+### Fixed
+
+- `%ssa-print` and `%ssa-read` accept a constant as the argument of a phi-function, which constant propagation makes; `%ssa-print` signaled that the constant was not a value.
+
 ## [0.22.1] - 2027-01-01
 
 [#40](https://github.com/EigenLisp/common-lisp-core/pull/40)

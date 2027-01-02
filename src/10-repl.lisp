@@ -170,7 +170,7 @@ the limit of the host, whichever is lower (VLM draft 0, 4.2)."
 (defun lisp-implementation-version ()
   "The version of EigenLisp Core, as its CHANGELOG.md records it (CLHS,
 LISP-IMPLEMENTATION-VERSION)."
-  "0.22.1")
+  "0.23.0")
 (defun software-type ()
   "The operating system of the host (CLHS, SOFTWARE-TYPE)."
   (if (%host-windows-p) "Windows" "Linux"))

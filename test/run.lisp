@@ -128,13 +128,18 @@ output shows the values and the report of an error it expects."
         "src/06-reader.lisp" "src/07-printer.lisp" "src/08-clos.lisp" "src/09-conditions.lisp"
         "src/10-repl.lisp" "src/11-system.lisp" "src/12-streams.lisp" "src/13-files.lisp"
         "src/14-loop.lisp" "src/15-compile-file.lisp" "src/16-irrational.lisp" "src/17-random.lisp"
-        "src/18-sequences.lisp" "src/19-types.lisp" "src/20-numbers.lisp" "src/21-places.lisp" "src/22-streams.lisp" "src/23-printer.lisp" "src/24-documentation.lisp" "src/25-pretty.lisp" "src/26-format.lisp" "src/27-restarts.lisp" "src/28-environment.lisp" "src/29-objects.lisp" "src/30-pathnames.lisp" "src/31-native.lisp" "src/32-ssa.lisp" "src/33-ssa-translate.lisp" "src/34-ssa-optimize.lisp" "src/35-ssa-bytecode.lisp" "src/36-system-interface.lisp"
+        "src/18-sequences.lisp" "src/19-types.lisp" "src/20-numbers.lisp" "src/21-places.lisp" "src/22-streams.lisp" "src/23-printer.lisp" "src/24-documentation.lisp" "src/25-pretty.lisp" "src/26-format.lisp" "src/27-restarts.lisp" "src/28-environment.lisp" "src/29-objects.lisp" "src/30-pathnames.lisp" "src/31-native.lisp" "src/32-ssa.lisp" "src/33-ssa-translate.lisp" "src/34-ssa-optimize.lisp" "src/35-ssa-bytecode.lisp" "src/36-system-interface.lisp" "src/37-native-lowering.lisp"
         "src/99-image.lisp")
   "The source files of Core proper, in the order of the boot.")
 
 (defun native-table ()
   "The pathname of the native code of the instructions, written by MAIN."
   (merge-pathnames "vlm-native.lisp" *build-directory*))
+
+(defun lowered-actions ()
+  "The pathname of the lowering of the actions of the instructions into machine
+operations, for the native back end, written by MAIN."
+  (merge-pathnames "vlm-lowered-actions.lisp" *build-directory*))
 
 (defun run-banner-test (kernel image)
   "Starts the REPL from IMAGE on KERNEL without arguments, with --nologo and
@@ -253,7 +258,8 @@ string of its definition."
 (defun core-boot-parts (table)
   "Return the parts of the input of the kernel that boot Core, as boot.lisp
 describes, with the instruction table TABLE, the native code of the
-instructions before 99-image.lisp, and a form that gives Core's own code
+instructions and the lowering of their actions before 99-image.lisp, and a
+form that gives Core's own code
 native code; with bytecode only, a form that turns native code off before
 99-image.lisp. The input that follows is read and compiled by Core."
   (let ((bootstrap (source-file "src/00-bootstrap.lisp"))
@@ -268,7 +274,7 @@ native code; with bytecode only, a form that turns native code off before
                           (format t \"~&Compiled again by the optimizing compiler: ~D~@[, not: ~S~]~%\" count failed))")
                 (list "(setq eigenlisp::*optimizing-compiler* nil)"))
             (if *native-code*
-                (list (native-table) (source-file (car (last *core-files*)))
+                (list (native-table) (lowered-actions) (source-file (car (last *core-files*)))
                       ;; Core's own code is given native code before the image is saved.
                       "(%nativize-image)")
                 (list "(setq *%native-code* nil)" (source-file (car (last *core-files*))))))))
@@ -335,6 +341,7 @@ added its provider of modules, which loads systems, to those of Core."
         (table (merge-pathnames "vlm-instructions.lisp" *build-directory*)))
     (eigl-vlm:write-instruction-table table)
     (eigl-vlm:write-native-table (native-table) :os *os*)
+    (eigl-vlm:write-lowered-actions (lowered-actions) :os *os*)
     (let ((native (uiop:getenv "EIGL_NATIVE_INPUTS")))
       (when (and native (plusp (length native))) (write-native-inputs native kernel table)))
     (let* ((bootstrap (source-file "src/00-bootstrap.lisp"))

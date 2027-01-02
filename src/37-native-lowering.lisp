@@ -337,8 +337,8 @@ each virtual register to its location, and the number of slots. A virtual
 register is given a register when all its occurrences are in one unit, or in a
 unit and the next of the same block with no collector point between them, and
 a register is free for the whole of its life; every other is given a slot of
-its own, never shared, so that the value of a variable stays in it to the end
-of its scope."
+its own, never shared, which keeps its value reachable at least until its last
+use, as the compiler plan's decision on reachability requires."
   (let* ((operations (coerce (loop for block in blocks append (second block)) 'simple-vector))
          (occurrences (%native-occurrences blocks))
          (locations (make-hash-table :test 'equal))
